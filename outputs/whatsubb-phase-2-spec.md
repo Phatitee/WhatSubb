@@ -100,3 +100,5 @@ flowchart LR
 | ข้อมูลสำหรับ Dashboard | Tech Lead และ Product | ประวัติใบเสร็จที่ยืนยันแล้วมีวันจ่าย รอบ สกุล และที่มาที่จำเป็น Phase 3 อ่านข้อมูลนี้ได้โดยไม่อ่านอีเมลต้นฉบับ |
 
 รายละเอียดสัญญาข้อมูล การย้ายรุ่น และการรันงานอยู่ใน [Architecture Phase 2](./whatsubb-phase-2-architecture.md)
+
+[กลับไปสารบัญเอกสาร WhatSubb](./whatsubb-phase-documents.md)

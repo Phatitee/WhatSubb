@@ -96,3 +96,5 @@ flowchart TD
 **Runbook** เมื่อโมเดลผิดปกติ ให้ปิด AI fallback และใช้ rules กับ manual ได้ เมื่อ Gmail ถูกจำกัดสิทธิ์หรือเสียหาย ให้หยุดคิว Gmail ขณะรักษา Forward ถ้าราคาเก่าหรือแหล่งปิด ให้หยุดแหล่งนั้นและแสดงเวลาตรวจล่าสุดหรือปิดผลเทียบที่ได้รับผลกระทบ ระบุเจ้าของ alert และคิว retry ใน staging ก่อน production และบันทึกผลทดสอบกู้คืน
 
 **เจ้าของการตัดสินใจ** Product ยืนยันตลาด ขอบเขตสินค้า และเกณฑ์คุณภาพ Tech Lead ดูแล integration contracts การแยกข้อมูล และการเปลี่ยนโมเดล ผู้รับผิดชอบข้อมูลดูนโยบาย Google/PDPA และสัญญาผู้ประมวลผล QA ถือชุดใบเสร็จและราคาอ้างอิง ผู้ดูแลระบบถือ kill switches, cost budget และ incident response
+
+[กลับไปสารบัญเอกสาร WhatSubb](./whatsubb-phase-documents.md)

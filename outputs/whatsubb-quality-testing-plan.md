@@ -4,7 +4,7 @@
 
 **แนวทาง** ใช้รหัสข้อกำหนดผูกตัวอย่าง BDD เข้ากับเทสต์ที่ชั้นเหมาะกับความเสี่ยง ใช้ Cucumber กับกติกาที่ต้องการให้ Product และ QA อ่านร่วมกัน ใช้ Vitest ตรวจสูตร และใช้ Playwright ตรวจเส้นทางผ่านเว็บ เพิ่ม PostgreSQL จริง อีเมล sandbox และชุดประเมิน AI เมื่อเริ่มใช้ระบบนั้นในแต่ละ Phase
 
-**เอกสารฐาน** [สารบัญ WhatSubb](./whatsubb-phase-documents.md) · [Phase 1 BRD](./subscription-hub-phase-1-brd.md) · [Phase 2 Specification](./whatsubb-phase-2-spec.md) · [Phase 3 BRD](./whatsubb-phase-3-brd.md) · [Phase 4 Notes](./whatsubb-phase-4-notes.md)
+**เอกสารฐาน** [สารบัญ WhatSubb](./whatsubb-phase-documents.md) · [Task Breakdown Phase 1–3](./whatsubb-task-breakdown-phase-1-3.md) · [Phase 1 BRD](./subscription-hub-phase-1-brd.md) · [Phase 2 Specification](./whatsubb-phase-2-spec.md) · [Phase 3 BRD](./whatsubb-phase-3-brd.md) · [Phase 4 Notes](./whatsubb-phase-4-notes.md)
 
 ## จุดเริ่มเมื่อกลับมาทำต่อ
 
@@ -19,7 +19,7 @@
 - [x] **QA1-03 · เบราว์เซอร์** ใช้ `tests/e2e/tracker.spec.ts` และ `playwright.config.ts` ตรวจ `/tracker/` บน static build ผ่านทั้ง Chromium desktop และ mobile emulation ครอบคลุมเพิ่ม แก้ ลบ รีโหลด ย้ายข้อมูลเดิม และกรอกค้างไว้เมื่อลองบันทึกซ้ำหลัง `localStorage` ปฏิเสธ ตาม BR-01, BR-02 และ BR-05 [Playwright Test Best Practices](https://playwright.dev/docs/best-practices)
 - [x] **QA1-04 · Workflow** เพิ่ม `.github/workflows/quality.yml` กับ job `Phase 1 quality` ซึ่งติดตั้งจาก lockfile ตรวจทั้งสามชั้นและบิลด์เว็บ เก็บ trace ที่ล้มเหลวจากข้อมูลจำลอง ตรวจ YAML และขั้นตอนในเครื่องแล้ว การรันบน GitHub อยู่ใน QA1-06 [Playwright CI](https://playwright.dev/docs/ci)
 - [ ] **QA1-05 · ตรวจ release** ชุด Playwright ตรวจการใช้งานด้วยแป้นพิมพ์ ลิงก์จากหน้าแนะนำ และจอ 320 px แล้ว แก้การส่งโฟกัสจากลิงก์ข้ามไปเนื้อหา การคืนโฟกัสเมื่อปิดฟอร์ม และข้อความยืนยันที่ล้นหน้าจอ ผลตรวจ layout รอบล่าสุดอยู่ท้ายเอกสาร Product ยังต้องยืนยันเกณฑ์ Pilot และเก็บหลักฐานจากผู้ใช้จริง [Architecture Phase 1](./whatsubb-phase-1-architecture.md)
-- [ ] **QA1-06 · GitHub** เมื่อ workflow ถูกนำขึ้น repo และมี PR run เห็นชื่อ check จริง ให้ผู้ดูแลตั้ง required check บน branch ที่ใช้ merge (`develop` และ `main` ตามรูปแบบส่งมอบ) เปิด PR ทดสอบหนึ่งรอบเพื่อยืนยันว่า check ล้มเหลวแล้ว merge ไม่ได้
+- [ ] **QA1-06 · GitHub** ทั้ง Phase 1 quality และ PostgreSQL integration ผ่านใน push run ของ `develop` แล้ว ยังต้องยืนยัน required checks ใน PR และตรวจว่ากรณี check ล้มเหลวถูกบล็อกตามกติกาของ branch [ผลรัน GitHub Actions](https://github.com/Phatitee/WhatSubb/actions/runs/46166013901)
 
 **พร้อมสำหรับ pilot Phase 1** ให้ผู้เข้าทดลองแต่ละคนเปิด Tracker ในเบราว์เซอร์เดิม จับเวลาตั้งแต่เริ่มจนบันทึกบริการแรก แล้วให้ตอบว่าจ่ายเฉลี่ยต่อเดือนเท่าไรในแต่ละสกุลและบิลถัดไปคืออะไร บันทึกรหัสผู้เข้าร่วม ผลสำเร็จ เวลา และจุดที่ติดขัด โดยไม่เก็บชื่อบริการหรือยอดจ่ายส่วนตัว นำจำนวนผู้ทำสำเร็จเทียบกับข้อเสนอ 10 จาก 15 คน ผลจาก Playwright ใช้ตรวจ release ส่วนผลการใช้งานเก็บจากกลุ่ม pilot
 
@@ -36,6 +36,15 @@ npm run test:e2e
 ```
 
 ผลที่คาดคือ TypeScript ตรวจผ่าน Vitest และ Cucumber รายงานผลของกรณีที่รัน Next.js สร้าง static build และ Playwright ผ่านบน Chromium จาก build ที่เพิ่งสร้าง หาก Chromium ของเครื่องขาด OS dependency ให้ใช้ `npx playwright install --with-deps chromium` บน CI Linux
+
+## Cucumber และเกณฑ์ตรวจรับตาม Phase
+
+| Phase | สถานะ | กติกาที่ผูกกับเทสต์ |
+|---|---|---|
+| 1 | รันได้ 1 scenario | BR-03 และ BR-04 ตรวจยอดเฉลี่ยแยกสกุลและรายการที่ไม่ทราบวันบิล [Scenario](../tests/bdd/tracker.feature) · [Step definitions](../tests/bdd/tracker.steps.ts) |
+| 2 | มี Gherkin ในแผน | P2-04 ทดสอบว่ายอด Tracker เปลี่ยนหลังยืนยันใบเสร็จ เพิ่ม step definitions เมื่อมี API สำหรับตรวจและยืนยันใบเสร็จ |
+| 3 | เกณฑ์ตรวจรับใน BRD | BR3-01 และ BR3-05 ใช้ยอดจ่ายจริงคนละชุดกับผลจำลอง และการจำลองคงสถานะ Tracker กับ Reminder ตรวจ API ร่วมกับเว็บและแอปเมื่อ Dashboard พร้อม |
+| 4 | เกณฑ์ตรวจรับในร่าง | P4-02 และ P4-04 ตรวจหลักฐานก่อนบันทึกยอด และคำนวณข้อเสนอจากราคาที่ตรวจได้ แยกชุดประเมินความแม่นยำของโมเดลไว้ใน QA4-02 |
 
 ## Phase 2 · บัญชี ฐานข้อมูล Forward และอีเมลเตือน
 
@@ -95,9 +104,10 @@ Scenario: P2-04 ใบเสร็จที่ยังรอตรวจคง�
 |---|---|
 | Branch | `develop` |
 | Phase 1 | แก้ปัญหาแป้นพิมพ์และข้อความยืนยันที่ล้น 320 px แล้ว `npm test` ผ่าน Vitest 13 กรณีและ Cucumber 1 ฉาก 5 ขั้น `npm run test:e2e` ผ่าน 14 กรณีบน Chromium desktop และ mobile emulation `npm run build` และ TypeScript ผ่าน |
-| Phase 2 | `npm run test:integration` ผ่าน 7 กรณีบน PostgreSQL 16 ด้วย Testcontainers ครอบคลุม migration ใหม่และอัปเกรด, constraints, rollback, concurrent import key และ backup/restore ยืนยัน `npm run db:migrate` จาก CLI บนฐานทดสอบและรันซ้ำได้ มี job `PostgreSQL integration` ใน working tree |
+| Phase 2 | `npm run test:integration` ผ่าน 7 กรณีบน PostgreSQL 16 ด้วย Testcontainers ครอบคลุม migration ใหม่และอัปเกรด, constraints, rollback, concurrent import key และ backup/restore ยืนยัน `npm run db:migrate` จาก CLI บนฐานทดสอบและรันซ้ำได้ |
+| GitHub Actions | ทั้ง `Phase 1 quality` และ `PostgreSQL integration` ผ่านใน commit `0b2a669` บน `develop` การตรวจ required checks ใน PR อยู่ใน QA1-06 |
 | Dependency | `npm ci` และ `npm audit` ผ่านในเครื่อง ใช้ override เฉพาะ `glob` ที่มาจากเครื่องมือ migration และ Testcontainers จากนั้นรันชุด PostgreSQL ซ้ำบน lockfile ที่ติดตั้งสะอาด |
-| จุดตรวจครั้งต่อไป | QA1-05 เก็บผล pilot และทบทวนข้อสังเกตด้าน layout QA1-06 ตรวจ workflow บน GitHub และเปิด required checks QA2-02 เริ่ม API บัญชีและ Tracker พร้อมเทสต์สองบัญชี ก่อนต่อ import เข้ากับ route จริง |
+| จุดตรวจครั้งต่อไป | QA1-05 เก็บผล pilot และทบทวนข้อสังเกตด้าน layout QA1-06 ตรวจ required checks ใน PR เริ่ม T2-02 และ T2-03 สำหรับ API บัญชีและ Tracker พร้อมเทสต์สองบัญชีตาม QA2-02 ก่อนต่อ import เข้ากับ route จริง |
 
 **ผลทบทวน layout** Quick audit ของหน้าแรกที่ 1440 และ 390 px พบ 5 FAIL จากเดิม 8 จุด โดยข้อสะดุดจากแผ่นหลังใบเสร็จและตำแหน่งลิงก์ข้ามเมนูถูกปิดในรอบตรวจ สิ่งที่ยังเปิดคือวิธีตรวจ CTA ในส่วนคู่มือ ขนาดกล่องตัวอย่าง การจัดระดับบนของสองคอลัมน์ และโครงชั้น animation ในส่วนคู่มือสองข้อ Playwright ยืนยันว่าลิงก์ในคู่มือเปิด Tracker และลิงก์ข้ามเมนูส่งโฟกัสถึงเนื้อหาได้จริง QA1-05 ยังเปิดเพื่อเก็บผลจากคนทดลองใช้
 

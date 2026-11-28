@@ -90,3 +90,5 @@ flowchart LR
 - **เจ้าของ** Tech Lead ดูแลสัญญาข้อมูลและการรีวิวสิทธิ์ Backend ดูแลคิวและ email adapters ผู้ดูแลระบบดูแล deploy, alerts และ restore QA ถือชุดหลักฐานตรวจรับ Product ตัดสิน scope ของ providers, เวลาเตือน และเกณฑ์ pilot
 
 **จุดส่งต่อ** Phase 3 อ่าน Subscription ปัจจุบันและ Receipt ที่ยืนยันแล้วผ่านสัญญาใน backend Phase 4 เพิ่มแหล่งนำเข้าและ parser ที่สร้าง Candidate ผ่านกติกาเดียวกัน
+
+[กลับไปสารบัญเอกสาร WhatSubb](./whatsubb-phase-documents.md)

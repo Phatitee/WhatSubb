@@ -76,3 +76,5 @@ API, ฐานข้อมูล, worker รับไฟล์และอีเ
 **หลักฐาน ณ วันที่ทบทวนเอกสาร** `npm run build` บน Node.js 22 สร้างหน้า static `/` และ `/tracker/` สำเร็จ Playwright ตรวจการย้ายโฟกัสผ่านลิงก์ข้ามไปเนื้อหา การคืนโฟกัสให้ปุ่มเดิมหลังปิดฟอร์ม และรายการชื่อยาวพร้อมยอดสูงสุดบนจอ 320 px ผลตรวจ layout แบบ quick และสถานะ pilot อยู่ใน [แผนทดสอบและส่งมอบ](./whatsubb-quality-testing-plan.md)
 
 **การตัดสินใจ** ใช้ static hosting และ browser persistence ให้สอดคล้องกับขอบเขต manual-only การเพิ่มบัญชีและการเขียนพร้อมกันข้ามอุปกรณ์เป็นเงื่อนไขที่ทำให้ source of truth ย้ายไป server ใน [Architecture Phase 2](./whatsubb-phase-2-architecture.md)
+
+[กลับไปสารบัญเอกสาร WhatSubb](./whatsubb-phase-documents.md)

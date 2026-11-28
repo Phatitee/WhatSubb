@@ -1,0 +1,28 @@
+# Working on WhatSubb
+
+Applies to this repository. Human setup and runnable commands are in the [README](README.md).
+
+## Start or resume
+
+1. Run `git status --short --branch` and inspect the relevant diff. Preserve changes already in the working tree.
+2. For continuation or a handoff, read [Task Breakdown Phase 1–3](outputs/whatsubb-task-breakdown-phase-1-3.md) and the latest checkpoint in the [quality plan](outputs/whatsubb-quality-testing-plan.md). Match the request to a task and requirement ID before editing. Start with an open task whose dependencies are available.
+3. Read the requirement and Architecture for the Phase you touch. Use the routing table for cross-Phase changes. Verify current implementation in code and tests before treating a design as shipped.
+
+## Read by task
+
+| Task | Read before changing code or requirements |
+|---|---|
+| Phase 1 web, manual CRUD, money, billing dates or localStorage | [Phase 1 BRD](outputs/subscription-hub-phase-1-brd.md) and [Architecture](outputs/whatsubb-phase-1-architecture.md) |
+| Accounts, import, database, forwarding, reminders or data deletion | [Phase 2 Specification](outputs/whatsubb-phase-2-spec.md) and [Architecture](outputs/whatsubb-phase-2-architecture.md) |
+| Dashboard, receipt comparisons, review status, usage or simulation | [Phase 3 BRD](outputs/whatsubb-phase-3-brd.md) and [Architecture](outputs/whatsubb-phase-3-architecture.md) |
+| Mobile App or cross-device behavior | Read the Mobile App section of the [Task Breakdown](outputs/whatsubb-task-breakdown-phase-1-3.md), the [Phase 2 Architecture](outputs/whatsubb-phase-2-architecture.md) for account/API behavior, and the Phase 3 BRD when editing Dashboard. Confirm the platform choice from project decisions before adding a mobile framework. |
+| Gmail, AI, external price sources or policy | [Phase 4 requirements and policy notes](outputs/whatsubb-phase-4-notes.md) and [Architecture](outputs/whatsubb-phase-4-architecture.md) |
+| Cucumber, release checks, CI or incident recovery | [Quality and release plan](outputs/whatsubb-quality-testing-plan.md), the relevant requirement IDs, and [workflow](.github/workflows/quality.yml) |
+| Roadmap, BRD handoff or presentation | [Phase 1–4 document index](outputs/whatsubb-phase-documents.md) and [Task Breakdown](outputs/whatsubb-task-breakdown-phase-1-3.md) |
+
+## Verify and record
+
+- Use the [README test commands](README.md) for the changed layer. Check shared money/date rules in Vitest, acceptance rules with executable Cucumber scenarios when warranted, browser flows in Playwright, and migrations or account constraints against real PostgreSQL in the integration suite.
+- Count a Cucumber scenario as implemented when a `.feature` has matching step definitions and passes `npm run test:bdd`. Record proposed Gherkin in the [quality plan](outputs/whatsubb-quality-testing-plan.md) until its implementation is testable.
+- Keep status and next-work updates in the Task Breakdown and the quality checkpoint. Include the task ID, evidence or commands run, and remaining dependencies. Update the relevant requirement and Architecture when the task changes their contract.
+- Link tasks by ID in the project documents or GitHub. Commit or push when the user asks. Use synthetic data for tests, traces and demos.

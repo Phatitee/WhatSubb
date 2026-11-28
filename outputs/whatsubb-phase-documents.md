@@ -4,12 +4,18 @@
 
 ใช้ข้อกำหนดเพื่อทบทวนประสบการณ์ผู้ใช้และเกณฑ์ตรวจรับ ใช้ Architecture เพื่อวางสัญญาข้อมูล การส่งมอบ การแก้ปัญหา และการเปิดใช้แต่ละช่วง ข้อเสนอในเอกสารยังต้องผ่านการยืนยันตามสถานะของ Phase
 
+เริ่มรันโครงการจาก [README](../README.md) และเริ่มงานพัฒนาหรือส่งต่อให้ agent จาก [AGENTS.md](../AGENTS.md)
+
 ติดตามชุดทดสอบ ผลรันล่าสุด และงานที่พร้อมเริ่มเมื่อกลับมาทำต่อใน [แผนทดสอบและส่งมอบ Phase 1–4](./whatsubb-quality-testing-plan.md)
+
+[Task Breakdown Phase 1–3](./whatsubb-task-breakdown-phase-1-3.md) ระบุลำดับงานและเกณฑ์ตรวจรับ รวมขอบเขต Mobile App ที่เพิ่มล่าสุด โดยเสนอให้เริ่ม Tracker บนแอปหลัง Phase 2 มี API บัญชีและซิงก์ แล้วต่อ Dashboard ใน Phase 3
+
+[สไลด์นำเสนอ WhatSubb ใน Spaces](page://page_76a3b8864ea48191b6d6e9d48d04915e) สรุป BRD ทั้งสี่ Phase พร้อมโน้ตพูดและแผน Mobile App เปิดด้วยบัญชีที่เข้าถึงสไลด์ได้
 
 | Phase | ข้อกำหนด | สถาปัตยกรรม | สถานะและหลักฐานก่อนขยาย |
 |---|---|---|---|
 | **1 · Manual Tracker** | [BRD](./subscription-hub-phase-1-brd.md) | [Architecture](./whatsubb-phase-1-architecture.md) | เว็บและ Tracker แบบ local มีใน repo ผล pilot และการปิดข้อบกพร่อง UI ยังต้องยืนยัน |
-| **2 · บัญชี ใบเสร็จ และอีเมลเตือน** | [Specification](./whatsubb-phase-2-spec.md) | [Architecture](./whatsubb-phase-2-architecture.md) | ร่าง เริ่มจากบัญชีและการย้ายข้อมูล ตามด้วย Forward และ reminder หลักฐานเปิดใช้ต้องครอบคลุมสิทธิ์ข้ามบัญชีและอีเมลซ้ำ |
+| **2 · บัญชี ใบเสร็จ และอีเมลเตือน** | [Specification](./whatsubb-phase-2-spec.md) | [Architecture](./whatsubb-phase-2-architecture.md) | มี migrations และเทสต์ PostgreSQL งานถัดไปคือ API บัญชีและ Tracker ตามด้วยซิงก์เว็บกับแอป Forward และ reminder |
 | **3 · Dashboard ทบทวนค่าใช้จ่าย** | [BRD](./whatsubb-phase-3-brd.md) | [Architecture](./whatsubb-phase-3-architecture.md) | ร่าง ใช้ Tracker และใบเสร็จยืนยันจาก Phase 2 เปิดให้ pilot เมื่อผู้ใช้แยกยอดจริง ยอดคาดการณ์ และผลจำลองได้ |
 | **4 · AI, Gmail และเทียบข้อเสนอ** | [ข้อกำหนดฉบับร่าง](./whatsubb-phase-4-notes.md) | [Architecture](./whatsubb-phase-4-architecture.md) | แนวทางที่เสนอ เดโม AI จาก Forward และทดลองเทียบราคาก่อนเปิด Gmail สาธารณะตามเงื่อนไข Google |
 
