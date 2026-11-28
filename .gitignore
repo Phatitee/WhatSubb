@@ -1,0 +1,7 @@
+node_modules/
+.next/
+out/
+.taste-skill/
+work/
+*.tsbuildinfo
+.DS_Store
