@@ -63,7 +63,7 @@ summary:focus-visible {
   width: min(1200px, calc(100% - 112px));
   margin-inline: auto;
 }
-.skip,
+.skip-link,
 .sr {
   position: absolute;
   clip-path: inset(50%);
@@ -71,7 +71,7 @@ summary:focus-visible {
   height: 1px;
   overflow: hidden;
 }
-.skip:focus {
+.skip-link:focus {
   z-index: 9;
   clip-path: none;
   width: auto;
@@ -112,6 +112,9 @@ summary:focus-visible {
   gap: 9px;
   line-height: 1.2;
 }
+.navInner .brand {
+  min-height: 44px;
+}
 .brandMark {
   display: grid;
   place-items: center;
@@ -124,7 +127,7 @@ summary:focus-visible {
 .nav nav {
   gap: 32px;
 }
-.nav a:not(.brand),
+.navInner a:not(.brand),
 .footer a:not(.brand) {
   font-size: 14px;
   font-weight: 580;
@@ -233,15 +236,15 @@ summary:focus-visible {
   mask-image: linear-gradient(transparent, #000 4%, #000 96%, transparent);
 }
 .receipt,
-.paperBack {
+.receiptStage::before {
+  grid-area: 1 / 1;
   width: min(355px, 88%);
 }
-.paperBack {
-  position: absolute;
-  top: 13%;
-  bottom: 14%;
+.receiptStage::before {
+  content: "";
+  align-self: stretch;
   background: #b7d8bb;
-  transform: translate(14px, 10px) rotate(7deg);
+  transform: translate(10px, 10px);
   border: 1px solid #9fbea9;
   box-shadow: 0 12px 20px #3146380c;
 }
@@ -565,6 +568,9 @@ h2 {
   padding: 15px;
   border-radius: 8px;
 }
+.message {
+  overflow-wrap: anywhere;
+}
 .secondary {
   min-height: 44px;
 }
@@ -583,7 +589,7 @@ h2 {
   .receipt {
     color-scheme: light;
   }
-  .paperBack {
+  .receiptStage::before {
     background: #59936a;
   }
   .brandMark {
@@ -651,8 +657,11 @@ h2 {
     min-height: 0;
     padding: 24px 0 30px;
   }
-  .receipt {
+  .receipt,
+  .receiptStage::before {
     width: min(310px, 86%);
+  }
+  .receipt {
     padding: 14px 17px 10px;
   }
   .receiptMeta {
@@ -730,11 +739,6 @@ html {
 .heroInner {
   min-height: 100svh;
   padding-top: 126px;
-}
-.paperBack {
-  transform: translate(10px, 10px);
-  top: 13%;
-  bottom: 12%;
 }
 .receiptTotal strong {
   font-size: clamp(36px, 3.5vw, 50px);

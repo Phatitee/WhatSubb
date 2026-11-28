@@ -13,7 +13,6 @@ export function Receipt() {
   const [added, setAdded] = useState(false);
   return (
     <div className="receiptStage" aria-label="ตัวอย่างใบสรุปที่ทดลองกดได้">
-      <div className="paperBack" aria-hidden="true"></div>
       <article className="receipt">
         <header className="receiptMeta">
           <span>

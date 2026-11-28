@@ -7,11 +7,17 @@ import {
   PlusIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
-import { type Bill, money } from "../lib/bills";
+import {
+  type Bill,
+  getUpcomingBills,
+  isValidBill,
+  maxBillAmount,
+  money,
+  monthlyTotalsByCurrency,
+} from "../lib/bills";
 
 const storageKey = "whatsubb.bills.v2";
 const legacyKey = "whatsubb.bills.v1";
-const maxAmount = 99999999;
 const dateFormat = new Intl.DateTimeFormat("th-TH", {
   day: "numeric",
   month: "short",
@@ -21,31 +27,6 @@ const dateFormat = new Intl.DateTimeFormat("th-TH", {
 const asDate = (value: string) =>
   dateFormat.format(new Date(value + "T00:00:00Z"));
 
-function validDate(value: string) {
-  if (value === "") return true;
-  const parsed = new Date(value + "T00:00:00Z");
-  return (
-    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
-    Number.isFinite(+parsed) &&
-    parsed.toISOString().slice(0, 10) === value
-  );
-}
-function validBill(b: Partial<Bill>) {
-  return (
-    b &&
-    typeof b.id === "string" &&
-    typeof b.name === "string" &&
-    !!b.name.trim() &&
-    typeof b.amountInMinorUnits === "number" &&
-    Number.isSafeInteger(b.amountInMinorUnits) &&
-    b.amountInMinorUnits > 0 &&
-    b.amountInMinorUnits <= maxAmount * 100 &&
-    (b.currency === "THB" || b.currency === "USD") &&
-    (b.cycle === "monthly" || b.cycle === "annual") &&
-    typeof b.nextBillingDate === "string" &&
-    validDate(b.nextBillingDate)
-  );
-}
 function localToday() {
   const now = new Date();
   return [
@@ -63,8 +44,16 @@ export function Tracker() {
   const [formOpen, setFormOpen] = useState(false);
   const [today, setToday] = useState("");
   const nameInput = useRef<HTMLInputElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const formTrigger = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (formOpen) nameInput.current?.focus();
+    if (formOpen) {
+      nameInput.current?.focus();
+    } else if (formTrigger.current) {
+      const target = formTrigger.current.isConnected ? formTrigger.current : addButton.current;
+      target?.focus();
+      formTrigger.current = null;
+    }
   }, [formOpen, editing]);
   useEffect(() => {
     try {
@@ -84,7 +73,7 @@ export function Tracker() {
               nextBillingDate: "",
             }))
         : data;
-      if (!restored.every(validBill)) throw Error();
+      if (!restored.every(isValidBill)) throw Error();
       if (legacy) {
         localStorage.setItem(storageKey, JSON.stringify(restored));
         localStorage.removeItem(legacyKey);
@@ -113,7 +102,8 @@ export function Tracker() {
     setNotice(message);
     return true;
   }
-  function openForm(bill: Bill | null) {
+  function openForm(bill: Bill | null, trigger: HTMLButtonElement) {
+    formTrigger.current = trigger;
     setEditing(bill);
     setFormOpen(true);
     setError("");
@@ -131,7 +121,7 @@ export function Tracker() {
       cycle: fields.get("cycle") as Bill["cycle"],
       nextBillingDate: String(fields.get("nextBillingDate") ?? ""),
     };
-    if (!/^\d+(\.\d{1,2})?$/.test(amount) || !validBill(item)) {
+    if (!/^\d+(\.\d{1,2})?$/.test(amount) || !isValidBill(item)) {
       setError("กรุณาตรวจชื่อบริการ ยอดเงิน และวันที่ก่อนบันทึก");
       return;
     }
@@ -146,16 +136,8 @@ export function Tracker() {
     )
       setFormOpen(false);
   }
-  const totals = new Map<Bill["currency"], number>();
-  for (const bill of bills)
-    totals.set(
-      bill.currency,
-      (totals.get(bill.currency) ?? 0) +
-        bill.amountInMinorUnits * (bill.cycle === "annual" ? 1 : 12),
-    );
-  const upcoming = bills
-    .filter((b) => b.nextBillingDate && b.nextBillingDate >= today)
-    .sort((a, b) => a.nextBillingDate.localeCompare(b.nextBillingDate));
+  const totals = monthlyTotalsByCurrency(bills);
+  const upcoming = getUpcomingBills(bills, today);
   return (
     <>
       <div className="workspace">
@@ -166,9 +148,9 @@ export function Tracker() {
           </h2>
           <div className="summaryNumbers" aria-live="polite">
             {totals.size ? (
-              Array.from(totals, ([currency, annualMinor]) => (
+              Array.from(totals, ([currency, amount]) => (
                 <strong key={currency}>
-                  {money(annualMinor / 1200, currency)}{" "}
+                  {money(amount, currency)}{" "}
                   <small>{currency}</small>
                 </strong>
               ))
@@ -210,7 +192,8 @@ export function Tracker() {
           <button
             className="primary"
             disabled={!ready}
-            onClick={() => openForm(null)}
+            ref={addButton}
+            onClick={(event) => openForm(null, event.currentTarget)}
           >
             <PlusIcon />
             เพิ่มบริการ
@@ -235,7 +218,7 @@ export function Tracker() {
                 name="amount"
                 type="number"
                 min=".01"
-                max={maxAmount}
+                max={maxBillAmount}
                 step=".01"
                 required
                 defaultValue={
@@ -320,7 +303,7 @@ export function Tracker() {
                 <button
                   className="iconButton"
                   aria-label={"แก้ไข " + b.name}
-                  onClick={() => openForm(b)}
+                  onClick={(event) => openForm(b, event.currentTarget)}
                 >
                   <PencilSimpleIcon />
                 </button>

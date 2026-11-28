@@ -14,6 +14,9 @@ export default function Home() {
   return (
     <>
       <header className="nav homeNav">
+        <a className="skip-link" href="#main">
+          ข้ามไปเนื้อหา
+        </a>
         <div className="wrap navInner">
           <Brand />
           <nav aria-label="เมนูหลัก">
@@ -24,7 +27,7 @@ export default function Home() {
           </nav>
         </div>
       </header>
-      <main id="main">
+      <main id="main" tabIndex={-1}>
         <section className="hero" data-enter>
           <div className="wrap heroInner">
             <div className="heroCopy hero-text">
