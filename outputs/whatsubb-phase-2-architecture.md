@@ -1,94 +1,130 @@
 # WhatSubb · สถาปัตยกรรม Phase 2
-**บัญชี ซิงก์ Tracker รับใบเสร็จที่ส่งต่อ และอีเมลเตือน**
+**บัญชี ใช้หลายเครื่อง ย้ายข้อมูล ลบข้อมูล และอีเมลเตือน**
 
-สถานะ แบบออกแบบที่เสนอ · อ้างอิง [Phase 2 specification](./whatsubb-phase-2-spec.md) และ [Architecture Phase 1](./whatsubb-phase-1-architecture.md)
+สถานะ แบบออกแบบที่เสนอ · ปรับปรุง 15 ธันวาคม 2026 · อ้างอิง [Phase 2 specification](./whatsubb-phase-2-spec.md), [Architecture Phase 1](./whatsubb-phase-1-architecture.md) และ [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit) (C-16 ถึง C-21)
+
+การรับใบเสร็จทางอีเมล การอ่านเอกสาร และการเก็บไฟล์ ย้ายไป [Architecture Phase 4](./whatsubb-phase-4-architecture.md) แล้ว
 
 ## 1. โครงระบบและการ deploy
 
-ใช้ monorepo เดียวสำหรับ Next.js และ NestJS ตัว backend เป็น modular monolith ที่ build ครั้งเดียวแล้วรันสองโปรเซส ได้แก่ HTTP API และ worker แยกกันเพื่อให้สเกลงานและ restart ได้โดยไม่ตัด request ผู้ใช้ PostgreSQL เป็นแหล่งข้อมูลหลักและคิวในช่วง pilot พื้นที่ต้นฉบับแยกจากฐานข้อมูลและกำหนดอายุได้ โครงที่เสนอคือ `apps/web`, `apps/api` และแชร์เฉพาะ API contracts หรือสูตรที่มีผู้เรียกจริงผ่าน package เมื่อจำเป็น
+ใช้ repo เดียวสำหรับเว็บและ API backend เป็น modular monolith ที่ build ครั้งเดียวแล้วรันสองโปรเซส คือ HTTP API และ worker สำหรับงานส่งอีเมล เพื่อให้ restart worker ได้โดยไม่ตัด request ของผู้ใช้ PostgreSQL เป็นทั้งแหล่งข้อมูลหลักและคิวงานในช่วง pilot
 
-เสนอให้เสิร์ฟเว็บบน origin เดิม ใช้ reverse proxy ส่ง `/api/v1/*` ไป NestJS เมื่อ login เสร็จ Tracker โหลดข้อมูลจาก API และเก็บ state ฝั่งเว็บเท่าที่จำเป็นต่อหน้าที่เปิดอยู่ ตัว static export ใช้ต่อได้หากโฮสต์ route ตาม path และ proxy ได้ หากต้องเปลี่ยน origin ให้ปล่อยหน้าช่วยย้ายข้อมูลบน origin เดิมก่อน
+**ยังรอตัดสินใจ** เฟรมเวิร์ก API: NestJS (แผนเดิม) หรือ Next.js Route Handlers ร่วมกับ worker แยก ข้อกำหนดด้านล่างใช้ได้ทั้งสองทาง
+
+เสิร์ฟเว็บบน origin เดิม และส่ง `/api/v1/*` ไปที่ API เพื่อให้ cookie อยู่ origin เดียวและหน้าเว็บอ่านข้อมูล Phase 1 ใน localStorage ได้ระหว่างย้าย ถ้าต้องเปลี่ยน origin ให้ปล่อยหน้าช่วยย้ายข้อมูลบน origin เดิมก่อน
 
 ```mermaid
 flowchart LR
-    B["Browser / Next.js"] -->|"/api/v1"| A["NestJS API"]
-    F["Inbound email provider"] -->|"Signed webhook"| A
-    A --> D[("PostgreSQL · business data and jobs")]
-    A --> S[("Temporary encrypted objects")]
-    W["NestJS worker"] --> D
-    W --> S
-    W --> O["Outbound email provider"]
+    B["Browser / Next.js"] -->|"/api/v1"| A["API"]
+    A --> D[("PostgreSQL · ข้อมูลและคิวงาน")]
+    W["Worker"] --> D
+    W --> O["ผู้ให้บริการส่งอีเมล"]
     O -->|"Delivery events"| A
+    O -->|"อีเมลยืนยันและอีเมลเตือน"| U["ผู้ใช้"]
 ```
 
-| โมดูล | สัญญาและเจ้าของข้อมูล |
+| โมดูล | หน้าที่ | รหัส |
+|---|---|---|
+| Identity | สมัคร ยืนยันอีเมล session เขตเวลา ลบบัญชี | C-16, C-19 |
+| Tracker | รายการ รถ ประวัติการจ่าย ตรวจ version ใช้สูตรชุดเดียวกับ Phase 1 | C-17 |
+| Import | preview และยืนยันการย้ายข้อมูล Phase 1 บันทึก mapping ID เดิม | C-18 |
+| Reminders | คำนวณงานเตือน ยกเลิกเมื่อข้อมูลเปลี่ยน ส่ง ติดตามผล และ suppression | C-20, C-21 |
+| Jobs | claim, lease, retry และบันทึกผล payload เก็บเฉพาะ ID อ้างอิง | - |
+
+สูตรรอบจ่ายและค่าใช้จ่ายรถอยู่ใน `lib/` ของ Phase 1 API ต้องเรียกโมดูลเดียวกัน ห้ามเขียนสูตรซ้ำ
+
+## 2. แบบจำลองข้อมูล
+
+ทุกตารางของผู้ใช้มี `account_id` ทุก query กรองด้วยบัญชีจาก session ความสัมพันธ์ข้ามตารางใช้ composite FK `(account_id, id)` เพื่อบังคับว่าอยู่บัญชีเดียวกัน ข้อมูลที่แก้ได้จากหลายเครื่องมี `version`
+
+### มีแล้วใน repo
+
+`apps/api/db/migrations/` มีสอง migration:
+
+| ตาราง | สาระสำคัญ |
 |---|---|
-| Identity | ยืนยันอีเมล จัด session จัด timezone และ lifecycle บัญชี ให้ caller ใช้ account ID จาก session เท่านั้น |
-| Tracker | สร้าง แก้ ลบ และอ่าน Subscription ตรวจ version และคำนวณยอด แยกเหตุการณ์จ่ายจริงจากยอดตามแผน |
-| Import | แปลงและ preview Phase 1 snapshot ยืนยัน batch และบันทึก mapping ต้นทางกับ ID บน server |
-| Receipts | รับ envelope จาก provider อ่านหลักฐานแบบจำกัดข้อมูล สร้าง Candidate และบันทึก Receipt เมื่อผู้ใช้ยืนยัน |
-| Reminders | คำนวณงานจากวันที่ที่ยืนยัน จัดงานซ้ำ ยกเลิก ส่ง ตรวจสถานะ delivery และบันทึก suppression |
-| Jobs | claim, lease, retry และบันทึกผลของงาน โดยข้อมูลใน payload เป็น ID อ้างอิงเท่าที่ทำได้ |
+| `accounts` | อีเมล (unique ไม่สนตัวพิมพ์), `email_verified_at`, `timezone` ค่าเริ่มต้น `Asia/Bangkok` |
+| `subscriptions` | ชื่อ, `amount_in_minor_units`, `currency` THB/USD, `cycle` monthly/annual, `next_billing_date` และที่มาของวัน, `trial_end_date`, `version` |
+| `legacy_import_batches`, `legacy_import_items` | idempotency key ต่อบัญชี mapping legacy ID → subscription เมื่อผู้ใช้ลบรายการที่ย้ายมา mapping ยังอยู่แต่ `subscription_id` เป็น null จึงไม่สร้างรายการที่ลบแล้วซ้ำตอน retry |
 
-## 2. แบบจำลองข้อมูลและข้อบังคับ
+เทสต์ใน `apps/api/test/integration/` ตรวจ migration บน PostgreSQL 16 ผ่าน Testcontainers
 
-ทุก entity ของผู้ใช้มี `account_id` ตรวจเจ้าของที่ query และใช้ composite FK สำหรับความสัมพันธ์ข้ามตารางที่ต้องเป็นบัญชีเดียวกัน ใช้ UUID ภายในและห้ามนำเลขอ้างอิงภายนอกมาใช้แทนสิทธิ์เข้าถึง ข้อมูลที่เปลี่ยนพร้อมกันหลายเครื่องมี `version` และ timestamp ของ server
+### ต้องเพิ่ม (migration ที่วางแผนไว้ ยังไม่ทำ)
 
-| Entity | ฟิลด์หลักและข้อบังคับ |
+| การเปลี่ยน | รองรับ |
 |---|---|
-| Account, Session | อีเมลที่ยืนยันแล้ว timezone แบบ IANA สถานะบัญชี และค่าเปิดรับเตือน session เก็บตัวอ้างอิงที่ revoke ได้ |
-| Subscription | ชื่อ ยอดหน่วยย่อยจำนวนเต็มบวก THB/USD รอบ monthly/annual วันปฏิทินแบบ nullable และที่มาของวันว่า user-confirmed หรือ estimated วันหมดทดลองเก็บแยกจากวันเรียกเก็บ |
-| LegacyImport | มี mapping unique ต่อบัญชีและ legacy ID เก็บผลรายแถวและ idempotency key ของ batch ห้ามใช้ชื่อเพื่อรวมรายการเอง |
-| ReceiptAddress, InboundDelivery | ที่อยู่สุ่มคาดเดายาก หมุนหรือปิดได้ unique ต่อ provider และ event ID บันทึก expiry ของ object และสถานะ process |
-| ReceiptCandidate | สถานะ awaiting review, confirmed, skipped หรือ failed เก็บประเภทเอกสาร ฟิลด์ที่อ่านได้ หลักฐานย่อ และ parser version ฟิลด์ที่อ่านไม่ได้เป็น null |
-| Receipt | หลักฐานที่ยืนยันแล้ว ผูก Subscription และ Candidate เมื่อมี เก็บยอดจ่าย วันจ่าย สกุลเงิน รอบหรือช่วงบริการ และตัวระบุเอกสารที่จำเป็น ใช้ unique ต่อ Candidate เดียว และสำหรับเลขใบเสร็จที่ยืนยันได้ใช้ namespace ของผู้ออกเอกสารภายในบัญชี |
-| ReminderJob, ReminderDelivery | due date, run_at, state, attempt, lease และ provider reference unique ต่อบัญชี บริการ ประเภท และวันครบกำหนด track สถานะ accepted, delivered, bounced, suppressed และ unknown แยกกัน |
+| `subscriptions.cycle` เปลี่ยนเป็น `cycle_kind` พร้อม `cycle_n`, `installments_total`, `installments_paid` และตาราง `subscription_custom_dates` | รอบจ่ายทุกแบบ C-03 |
+| `subscriptions.category`, `payment_method`, `reference`, `note`, `template_id` | C-05 ถึง C-07, C-09 |
+| ตาราง `payments` (`subscription_id`, `paid_on`, `amount_in_minor_units`, `due_date`) | ยืนยันจ่าย ยอดผันแปร และประวัติ C-08, C-15 |
+| ตาราง `cars` และ `subscriptions.car_id`, `car_item_type` | รถและรายการของรถ C-10 ถึง C-14 |
+| `accounts.reminders_enabled` และตาราง `reminder_offsets` (`subscription_id`, `days_before`) ค่าเริ่มต้น 3 วัน | C-20, C-21 |
+| ตาราง `reminder_jobs`, `reminder_deliveries`, `email_suppressions` | งานเตือนและผลการส่ง |
+| ตาราง `login_tokens`, `sessions` | C-16 |
+| `legacy_import_items` รองรับ ID ของรถ | ย้ายรถจาก Phase 1 ใน C-18 |
 
-วันที่ทางธุรกิจใช้ PostgreSQL `date` และ ISO date ใน API แปลงเวลาส่งจาก timezone ของบัญชีเป็น UTC instant ค่าเริ่มต้นที่เสนอคือ Bangkok เวลา 09.00 น. ณ วันครบกำหนดลบสามวันปฏิทิน คำนวณเมื่อแก้วันที่ เขตเวลา หรือการตั้งค่า ก่อนส่งจริงตรวจซ้ำกับข้อมูลปัจจุบัน
+migration ใหม่ต้องเพิ่มคอลัมน์ก่อนแล้วจึงเปลี่ยนพฤติกรรม (expand → migrate → contract) และมีเทสต์ integration ทุกตัว
 
-**ฐานที่มีใน repo** สอง migration ใน `apps/api/db/migrations/` สร้าง `accounts`, `subscriptions`, `legacy_import_batches` และ `legacy_import_items` โดย `node-pg-migrate` บันทึกลำดับและครอบ migration ที่รันพร้อมกันด้วย transaction เมื่อผู้ใช้ลบ Subscription ที่เคยย้ายเข้ามา mapping จะเก็บ legacy ID และตั้งเพียง `subscription_id` เป็น null เพื่อป้องกันการสร้างรายการที่ผู้ใช้ลบแล้วในรอบ retry การลบบัญชีจะลบ mapping ของบัญชีตาม foreign key ชั้น HTTP ยังต้องกำหนดผล preview/confirm สำหรับรายการที่เคยย้ายแล้วแต่ถูกลบ [node-pg-migrate](https://salsita.github.io/node-pg-migrate/api) · [PostgreSQL 16 constraints](https://www.postgresql.org/docs/16/ddl-constraints.html)
+วันที่ทางธุรกิจใช้ PostgreSQL `date` และ ISO date ใน API เวลาส่งอีเมลคำนวณจากเขตเวลาของบัญชีแล้วแปลงเป็น UTC
 
-`npm run db:migrate` ใช้ `DATABASE_URL` ของสภาพแวดล้อมที่จะปรับ schema ส่วน `npm run test:integration` สร้าง PostgreSQL 16 ด้วย Testcontainers และลบ container หลังทดสอบโดยใช้ข้อมูลจำลอง สำหรับ staging ให้ยืนยันรุ่น PostgreSQL และสิทธิ์ migration ก่อนเปิดบัญชีจริง [แผนทดสอบและส่งมอบ](./whatsubb-quality-testing-plan.md)
+`npm run db:migrate` ใช้ `DATABASE_URL` ของสภาพแวดล้อมที่จะปรับ `npm run test:integration` สร้างฐานทดสอบเองและลบหลังจบ [node-pg-migrate](https://salsita.github.io/node-pg-migrate/api) · [PostgreSQL 16 constraints](https://www.postgresql.org/docs/16/ddl-constraints.html)
 
 ## 3. API และความสอดคล้อง
 
-| เส้นทางที่เสนอ | สัญญา |
+| เส้นทางที่เสนอ | สัญญา | รหัส |
+|---|---|---|
+| `POST /auth/request`, `POST /auth/verify`, `POST /auth/logout` | ขอลิงก์หรือรหัสใช้ครั้งเดียว ยืนยัน และออก ตอบเหมือนกันไม่ว่าจะมีบัญชีหรือไม่ | C-16 |
+| `GET/PATCH /me` | อีเมล เขตเวลา และสวิตช์เตือนทั้งบัญชี | C-16, C-21 |
+| `GET/POST /subscriptions`, `PATCH/DELETE /subscriptions/:id` | อ่านคืน `version` แก้หรือลบต้องส่ง If-Match ตอบ 412 เมื่อข้อมูลเปลี่ยนแล้ว 404 เมื่อไม่พบในบัญชี | C-17 |
+| `POST /subscriptions/:id/payments` | ยืนยันจ่าย บันทึกประวัติ เลื่อนวันครบกำหนด และสร้างงานเตือนรอบใหม่ในธุรกรรมเดียว | C-08, C-15 |
+| `GET/POST /cars`, `PATCH/DELETE /cars/:id` | รถและการสร้างรายการ ตรอ. อัตโนมัติ | C-10 ถึง C-14 |
+| `POST /imports/legacy/preview`, `POST /imports/legacy` | ตรวจข้อมูลฝั่ง server ทั้งสองครั้ง idempotency key ซ้ำแต่เนื้อหาต่างตอบ conflict คืนผลรายแถว | C-18 |
+| `PUT /subscriptions/:id/reminders` | ตั้งช่วงเตือนหลายช่วงหรือปิดเตือนรายการ | C-21 |
+| `POST /reminders/unsubscribe` | ใช้ token เฉพาะวัตถุประสงค์ ไม่เปิดเผยข้อมูลบัญชี | C-21 |
+| `DELETE /subscriptions/:id`, `DELETE /me` | ลบรายการ หรือเริ่มลบบัญชีและปิดการเข้าถึงทันที | C-19 |
+| `POST /webhooks/email-delivery` | ตรวจลายเซ็นจาก raw body และกัน event ซ้ำ | C-20 |
+
+**Session และความปลอดภัย** cookie แบบ Secure, HttpOnly, SameSite ตรวจ CSRF สำหรับ mutation เก็บ token ยืนยันเป็น digest พร้อมวันหมดอายุ ใช้ซ้ำไม่ได้ จำกัดอัตราตามอีเมลและแหล่งคำขอ การเปิดลิงก์อย่างเดียวไม่ใช้สิทธิ์ของลิงก์ ต้องกดยืนยันบนหน้า เพื่อกัน mail scanner เปิดลิงก์ล่วงหน้า
+
+**การย้ายข้อมูล (C-18)** หลังเข้าสู่ระบบ หน้าเว็บอ่าน `whatsubb.data.v3` (หรือ v2/v1 ผ่านตัวแปลงของ Phase 1) แสดง preview ให้ผู้ใช้ยืนยัน แล้วส่งเป็น batch เดียว ข้อมูลในเบราว์เซอร์เก็บไว้จนเห็นผลยืนยันจาก server หลังย้าย server เป็นแหล่งข้อมูลหลักทุกเครื่อง
+
+## 4. งานแจ้งเตือน
+
+**การสร้างงาน** เมื่อวันครบกำหนด ช่วงเตือน สวิตช์เตือน หรือเขตเวลาเปลี่ยน ให้ยกเลิกงานที่ยังไม่ส่งและสร้างใหม่ในธุรกรรมเดียวกับการเปลี่ยนข้อมูล หนึ่งงานต่อ (บัญชี, รายการ, วันครบกำหนด, ช่วงเตือน) ด้วย unique key กันซ้ำ
+
+| แหล่งวันครบกำหนด | รหัส |
 |---|---|
-| `/api/v1/auth/*`, `GET/PATCH /me` | ยืนยันบัญชีและจัดการ session ใช้ cookie แบบ Secure, HttpOnly และตรวจ CSRF สำหรับ mutation |
-| `GET/POST /subscriptions`, `PATCH/DELETE /subscriptions/:id` | คืน version เมื่ออ่าน ใช้ If-Match สำหรับแก้หรือลบ ตอบ 412 เมื่อมีการเขียนใหม่ และ 404 เมื่อไม่พบภายในบัญชี |
-| `POST /imports/legacy/preview`, `POST /imports/legacy` | ตรวจรายการฝั่ง server ทั้งสองครั้ง ยืนยันกับ batch เดิมผ่าน idempotency key key ซ้ำแต่เนื้อหาต่างคืน conflict คืนผลรายแถวที่สร้างแล้วหรือเคยย้าย |
-| `GET /receipt-candidates`, `POST /receipt-candidates/:id/decision` | รับ create, update หรือ skip พร้อม version และฟิลด์ที่ผู้ใช้ตรวจแล้ว การยืนยันล็อก Candidate และตรวจ version ของ Subscription ก่อนทำธุรกรรมเดียว |
-| `PATCH /subscriptions/:id/reminder-settings`, `POST /reminders/unsubscribe` | จัดการรายบริการและ opt-out ทั้งบัญชี ลิงก์ opt-out ใช้ token ที่จำกัดวัตถุประสงค์และไม่เปิดข้อมูลบัญชี |
-| `POST /webhooks/inbound-email`, `POST /webhooks/email-delivery` | อ่าน raw body เพื่อตรวจลายเซ็นและขอบเวลา กัน event ซ้ำ ก่อนเริ่มงานที่เปลี่ยนข้อมูล |
-| `DELETE /me` และ `DELETE /receipts/:id` | ลบบัญชีเริ่มงานลบและปิดการเข้าถึงทันที ลบหลักฐานออกจากประวัติและถอน Candidate ที่ยังรอตรวจตามความสัมพันธ์ รายการ Tracker ที่ยืนยันแล้วจัดการแยก |
+| `next_due_date` ของทุกรอบจ่าย | C-03, C-20 |
+| `trial_end_date` | C-04 |
+| พ.ร.บ. และ ตรอ. ต้องเตือนก่อนวันครบกำหนดภาษีของรถคันเดียวกัน | C-12, C-14 |
 
-การย้าย localStorage อ่านข้อมูลจากเบราว์เซอร์เดิมหลัง sign-in แสดงผล preview และให้ผู้ใช้กดยืนยัน อาจส่ง batch ที่ผ่าน validation ครั้งเดียวใน transaction ชุดเล็ก รายการผิดรูปแสดงให้แก้ก่อนส่ง เก็บ snapshot เดิมไว้จนเห็นผลยืนยันบน server หลังเปิดใช้การซิงก์ ข้อมูลฝั่ง server เป็นแหล่งหลักทุกเครื่อง การสลับกลับไปหน้า Phase 1 จึงไม่ใช่วิธีย้อนข้อมูลหลังมีการเขียนบน server
+**เวลาส่ง** 09.00 น. ตามเขตเวลาของบัญชี ณ วันครบกำหนดลบช่วงเตือน ถ้าเวลานั้นผ่านไปแล้วตอนสร้างงาน ให้ข้ามช่วงนั้นและหน้าเว็บแสดงว่าไม่ส่ง
 
-สำหรับ pilot เสนอเข้าบัญชีด้วยลิงก์ยืนยันอีเมลแบบใช้ครั้งเดียว เก็บ digest ของ token และวันหมดอายุ ตรวจการใช้ซ้ำใน transaction และใช้ response เดียวกันเมื่อขอลิงก์เพื่อจำกัดการเปิดเผยว่ามีบัญชีหรือไม่ จำกัดอัตราตามอีเมลและแหล่งคำขอ ทดสอบ mail scanner เปิดลิงก์ล่วงหน้าโดยให้การเปิดหน้าเพียงอย่างเดียวไม่ใช้สิทธิ์ของลิงก์
+**การส่ง** worker claim งานด้วย `SELECT ... FOR UPDATE SKIP LOCKED` พร้อม lease ก่อนส่งตรวจสถานะล่าสุดของรายการและสวิตช์เตือน เปลี่ยนสถานะเป็น dispatching แบบ atomic ส่งด้วย idempotency key ถ้า timeout ให้ตรวจผลกับผู้ให้บริการก่อน ถ้ายืนยันไม่ได้ให้คงสถานะ unknown และแจ้งผู้ดูแล ห้ามส่งซ้ำแบบไม่ตรวจ การปิดเตือนหลังผู้ให้บริการรับคำขอแล้วหยุดอีเมลฉบับนั้นไม่ได้ [PostgreSQL SELECT](https://www.postgresql.org/docs/current/sql-select.html)
 
-## 4. สายงานใบเสร็จและงานแจ้งเตือน
-
-**ใบเสร็จ** ตรวจลายเซ็นและ timestamp ของ webhook ก่อนยอมรับ payload ยืนยันผู้รับจาก envelope ตามที่อยู่เฉพาะบัญชี อนุญาตเฉพาะที่อยู่ผู้ส่งของผู้ใช้ที่ยืนยันแล้วและใช้สัญญาณ authentication ที่ provider ส่งให้ การเทียบ From อย่างเดียวไม่พอ ข้อเสนอสำหรับ pilot คืออ่าน text และแปลง HTML เป็น text แบบไม่โหลด resource ภายนอก จำกัดขนาดและปฏิเสธไฟล์แนบจนกว่าจะเลือกประเภทที่รองรับและทดสอบเสร็จ หลัง persist event และงาน parse แล้วจึงตอบรับ delivery การ staging ต้นฉบับกับ DB อยู่คนละระบบ จัดการ orphan ด้วย expiry และ cleanup งานยืนยันสร้าง Receipt สำหรับหลักฐานชำระเงินที่มีข้อมูลพอ ส่วนการคัดเลือกข้อมูลเข้า Tracker ยังอยู่ภายใต้ผลที่ผู้ใช้กดยืนยัน
-
-**แจ้งเตือน** เขียนงานกับการเปลี่ยนวันหรือ preference ใน transaction เดียว ใช้ state ของงานที่ยกเลิกและแก้กำหนดการได้ Worker claim ด้วย row lock แบบ `SKIP LOCKED` พร้อม lease และใช้ backoff ที่มีขอบเขต ถ้าเลยหน้าต่างส่งที่ตกลงหรือครบกำหนดแล้ว ให้บันทึกหมดเวลา กรณี timeout หลังส่งคำขอให้ตรวจ provider reference หรือ idempotency key ก่อน retry ถ้า provider ยืนยันไม่ได้ให้คง unknown และให้ผู้ดูแลตรวจ งด blind retry ก่อนส่งตรวจสถานะล่าสุดและกันการแข่งขันด้วย atomic transition เป็น dispatching การปิดเตือนหลัง provider รับคำขอแล้วหยุดอีเมลฉบับนั้นไม่ได้ [PostgreSQL SELECT](https://www.postgresql.org/docs/current/sql-select.html)
+**เนื้อหาอีเมล** ชื่อรายการ วันครบกำหนด ยอดและสกุลเงิน ลิงก์กลับรายการ ลิงก์จัดการเตือน เลขอ้างอิงแสดงเฉพาะ 4 ตัวท้าย ไม่ใส่ทะเบียนรถเต็ม
 
 | ความล้มเหลว | วิธีตรวจและกู้ |
 |---|---|
-| Provider inbound ส่งซ้ำ | unique event ทำให้ได้ผลเดิม ทดสอบ delivery เดียวและใบเสร็จเดิมคนละ delivery |
-| การยืนยันแข่งกับการแก้จากอีกเครื่อง | version conflict และ rollback ทั้ง Receipt กับ Subscription ให้หน้าจอโหลดข้อมูลใหม่ |
-| Worker ล่มระหว่าง claim | lease หมดอายุให้งานกลับมา claim ได้ ตรวจสถานะผลข้างเคียงตามชนิดงานก่อนทำใหม่ |
-| ผู้ส่งแจ้ง bounce หรือ complaint | อัปเดต suppression ตาม delivery event ที่ยืนยันแล้วและแจ้งสถานะให้ผู้ใช้ตรวจที่อยู่ |
-| ลบต้นฉบับไม่สำเร็จ | retry cleanup และแจ้งเตือนเมื่อข้ามอายุสูงสุด ตรวจงานค้างกับรายการใน object storage |
+| Worker ล่มระหว่างทำงาน | lease หมดอายุแล้วงานกลับมา claim ได้ ตรวจผลข้างเคียงก่อนทำซ้ำ |
+| ผู้ให้บริการส่ง event ซ้ำ | unique event ID ได้ผลเดิม |
+| Bounce หรือ complaint | บันทึก suppression แจ้งผู้ใช้ให้ตรวจอีเมล |
+| แก้วันพร้อมกับ worker กำลังส่ง | atomic transition ทำให้มีเพียงฝั่งเดียวสำเร็จ |
 
-## 5. ปฏิบัติการ ความปลอดภัย และเงื่อนไขเปิดใช้
+## 5. การลบข้อมูล (C-19)
 
-- **สภาพแวดล้อม** แยก dev, staging และ production ทั้งฐานข้อมูล secrets, email domain หรือ sandbox และ credentials Staging ใช้ที่อยู่ทดสอบที่ควบคุมได้ สำรองและซ้อม restore ก่อนเปิด production
-- **ข้อมูล** เข้ารหัสระหว่างส่งและขณะเก็บ แยกสิทธิ์ API, worker และงานลบ จำกัดการเห็นหลักฐานในเครื่องมือ support ข้อเสนอ raw TTL สูงสุด 24 ชั่วโมงและลบเร็วขึ้นเมื่อจบงาน ต้องตกลงกับระยะเก็บ provider ก่อน pilot สิทธิ์ลบครอบคลุม object, queue, records และวงจร backup
-- **การสังเกตการณ์** ใช้ correlation ID ที่ไม่ใช่อีเมล วัด oldest queue age, webhook reject, parse outcomes, reminder accepted/unknown, bounce และ object เกิน TTL หลีกเลี่ยง body, credentials, receipt amount และ email ใน log แจ้งผู้ดูแลเมื่อการส่งซ้ำหรือ object เกินอายุเกิดขึ้น
-- **Deploy** ใช้ migration แบบเพิ่มก่อนและเปลี่ยนพฤติกรรมด้วย flag เปิดทีละส่วน ได้แก่ account/import, inbound และ reminders เมื่อมี incident ให้หยุดรับหรือส่งของโมดูลที่กระทบ ทิ้งหลักฐานสถานะในคิวไว้ reconciliation แล้วจึง resume
-- **ตรวจรับ** ใช้ DB จริงสำหรับ transaction, tenancy, race และ restore ใช้ provider sandbox สำหรับ webhook signature, replay, timeout และ bounce CI ตรวจ API contract และ Playwright สำหรับสองบัญชี สองเครื่อง และการย้ายซ้ำ
-- **เจ้าของ** Tech Lead ดูแลสัญญาข้อมูลและการรีวิวสิทธิ์ Backend ดูแลคิวและ email adapters ผู้ดูแลระบบดูแล deploy, alerts และ restore QA ถือชุดหลักฐานตรวจรับ Product ตัดสิน scope ของ providers, เวลาเตือน และเกณฑ์ pilot
+- ลบรายการ: ลบรายการ ประวัติการจ่าย และงานเตือนที่ยังไม่ส่ง mapping การย้ายยังเก็บ legacy ID ไว้กันย้ายซ้ำ
+- ลบบัญชี: ปิด session ทั้งหมดทันที หยุดงานเตือน ลบข้อมูลด้วย FK cascade เก็บหลักฐานการลบโดยไม่มีเนื้อหารายการ backup หมดอายุตามรอบที่แจ้งผู้ใช้
+- ไฟล์แนบเพิ่มใน Phase 4 และใช้เส้นทางลบเดียวกัน
 
-**จุดส่งต่อ** Phase 3 อ่าน Subscription ปัจจุบันและ Receipt ที่ยืนยันแล้วผ่านสัญญาใน backend Phase 4 เพิ่มแหล่งนำเข้าและ parser ที่สร้าง Candidate ผ่านกติกาเดียวกัน
+## 6. ปฏิบัติการและเงื่อนไขเปิดใช้
+
+- **สภาพแวดล้อม** แยก dev, staging และ production ทั้งฐานข้อมูล secrets และโดเมนอีเมล staging ส่งอีเมลไปที่อยู่ทดสอบเท่านั้น ซ้อม restore ก่อนเปิด production
+- **ข้อมูล** เข้ารหัสระหว่างส่งและขณะเก็บ แยกสิทธิ์ API, worker และงานลบ log ไม่มีอีเมล ยอด หรือเลขอ้างอิง ใช้ correlation ID
+- **ตัวชี้วัด** อายุงานเก่าสุดในคิว งานเตือน accepted/unknown, bounce, คำขอ login ที่ถูกจำกัดอัตรา
+- **Deploy** migration แบบเพิ่มก่อน เปิดทีละส่วนด้วย flag: บัญชีและการย้าย → การลบ → การเตือน เมื่อมีปัญหาให้หยุดโมดูลที่กระทบ เก็บสถานะคิวไว้ตรวจ แล้วค่อยเปิดใหม่
+- **การทดสอบ** ฐานจริงสำหรับ transaction การแยกบัญชี race และ restore sandbox ของผู้ให้บริการอีเมลสำหรับลายเซ็น replay timeout bounce Playwright สองบัญชี สองบริบท และการย้ายซ้ำ
+- **เจ้าของ** Tech Lead ดูแลสัญญาข้อมูลและสิทธิ์ Backend ดูแลคิวและ adapter อีเมล ผู้ดูแลระบบดูแล deploy alert และ restore QA ถือชุดหลักฐานตรวจรับ Product ตัดสินผู้ให้บริการ เวลาเตือน และเกณฑ์ pilot
+
+**จุดส่งต่อ** Phase 3 อ่านรายการ ประวัติการจ่าย และรถผ่านโมดูล Tracker Phase 4 เพิ่มไฟล์แนบ การรับใบเสร็จ และ LLM OCR บนบัญชีและสิทธิ์ชุดนี้
 
 [กลับไปสารบัญเอกสาร WhatSubb](./whatsubb-phase-documents.md)
