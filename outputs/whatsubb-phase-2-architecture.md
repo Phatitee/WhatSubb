@@ -9,7 +9,7 @@
 
 ใช้ repo เดียวสำหรับเว็บและ API backend เป็น modular monolith ที่ build ครั้งเดียวแล้วรันสองโปรเซส คือ HTTP API และ worker สำหรับงานส่งอีเมล เพื่อให้ restart worker ได้โดยไม่ตัด request ของผู้ใช้ PostgreSQL เป็นทั้งแหล่งข้อมูลหลักและคิวงานในช่วง pilot
 
-**ยังรอตัดสินใจ** เฟรมเวิร์ก API: NestJS (แผนเดิม) หรือ Next.js Route Handlers ร่วมกับ worker แยก ข้อกำหนดด้านล่างใช้ได้ทั้งสองทาง
+T2-02 และ T2-03 ใช้ NestJS แยกโปรเซสจาก static web โดยมี SMTP adapter สำหรับส่งรหัสยืนยัน
 
 เสิร์ฟเว็บบน origin เดิม และส่ง `/api/v1/*` ไปที่ API เพื่อให้ cookie อยู่ origin เดียวและหน้าเว็บอ่านข้อมูล Phase 1 ใน localStorage ได้ระหว่างย้าย ถ้าต้องเปลี่ยน origin ให้ปล่อยหน้าช่วยย้ายข้อมูลบน origin เดิมก่อน
 
@@ -39,7 +39,7 @@ flowchart LR
 
 ### มีแล้วใน repo
 
-`apps/api/db/migrations/` มีสอง migration:
+`apps/api/db/migrations/` มีสาม migration:
 
 | ตาราง | สาระสำคัญ |
 |---|---|
@@ -48,6 +48,8 @@ flowchart LR
 | `legacy_import_batches`, `legacy_import_items` | idempotency key ต่อบัญชี mapping legacy ID → subscription เมื่อผู้ใช้ลบรายการที่ย้ายมา mapping ยังอยู่แต่ `subscription_id` เป็น null จึงไม่สร้างรายการที่ลบแล้วซ้ำตอน retry |
 
 เทสต์ใน `apps/api/test/integration/` ตรวจ migration บน PostgreSQL 16 ผ่าน Testcontainers
+
+ตาราง `login_tokens` และ `sessions` เก็บ SHA-256 digest ของรหัสสุ่มและวันหมดอายุ ตาราง `login_rate_limits` ใช้จำกัดคำขอในทุก API instance
 
 ### ต้องเพิ่ม (migration ที่วางแผนไว้ ยังไม่ทำ)
 
@@ -59,7 +61,6 @@ flowchart LR
 | ตาราง `cars` และ `subscriptions.car_id`, `car_item_type` | รถและรายการของรถ C-10 ถึง C-14 |
 | `accounts.reminders_enabled` และตาราง `reminder_offsets` (`subscription_id`, `days_before`) ค่าเริ่มต้น 3 วัน | C-20, C-21 |
 | ตาราง `reminder_jobs`, `reminder_deliveries`, `email_suppressions` | งานเตือนและผลการส่ง |
-| ตาราง `login_tokens`, `sessions` | C-16 |
 | `legacy_import_items` รองรับ ID ของรถ | ย้ายรถจาก Phase 1 ใน C-18 |
 
 migration ใหม่ต้องเพิ่มคอลัมน์ก่อนแล้วจึงเปลี่ยนพฤติกรรม (expand → migrate → contract) และมีเทสต์ integration ทุกตัว

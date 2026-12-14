@@ -13,12 +13,20 @@ npm run dev
 
 เปิด `http://localhost:3000` สำหรับหน้าแรก หรือ `http://localhost:3000/tracker/` สำหรับเพิ่ม แก้ และลบรายการ Phase 1 เก็บข้อมูลในเบราว์เซอร์ที่ใช้กรอก โดยแยกตาม origin สำหรับดู static build ใช้ `npm run build` แล้ว `npm start`
 
+## รัน API บัญชีและ Tracker
+
+ใช้ PostgreSQL และ SMTP (ในเครื่องใช้ SMTP sandbox เช่น Mailpit) ตั้ง `DATABASE_URL`, `SMTP_URL`, `MAIL_FROM` และ `WEB_ORIGIN` ให้ตรงกับ origin ของเว็บ จากนั้นรัน `npm run db:migrate` และ `npm run api:start` โดยปริยาย API ฟังที่ `127.0.0.1:3001/api/v1` เปลี่ยนได้ด้วย `API_HOST` และ `API_PORT` เมื่อวางหลัง reverse proxy ให้ส่ง `/api/v1/` จาก origin เดียวกันผ่าน HTTPS หากต้องจำกัดคำขอตาม IP ของผู้ใช้ ให้ตั้ง `TRUSTED_PROXY` เป็น IP/CIDR ของ proxy ที่เขียน forwarded headers ใหม่
+
+ขอรหัสด้วย `POST /auth/request` และ JSON `{"email":"tester@example.test"}` จากนั้นส่งรหัสจากอีเมลไปที่ `POST /auth/verify` ในฟิลด์ `code` ทุกคำขอที่เปลี่ยนข้อมูลต้องมี header `Origin` ตรงกับ `WEB_ORIGIN` รหัสมีอายุ 10 นาที จำกัดคำขอ 5 ครั้งต่ออีเมลและ 30 ครั้งต่อแหล่งคำขอใน 15 นาที เมื่อยืนยันสำเร็จ API ส่ง session cookie อายุ 30 วัน ใช้กับ `GET/PATCH /me` (แก้ timezone) และ `POST /auth/logout`
+
+ใช้ `GET/POST /subscriptions` และ `GET/PATCH/DELETE /subscriptions/:id` เช่นสร้างด้วย `{"name":"Music","amountInMinorUnits":13900,"currency":"THB","cycle":"monthly"}` การแก้และลบต้องส่งค่า `ETag` ล่าสุดใน `If-Match` หากขาด header ได้ 428 หากรุ่นเก่าได้ 412 ให้อ่านรายการใหม่ รายการที่ไม่มีในบัญชีตอบ 404
+
 ## สถานะของระบบ
 
 | Phase | สถานะและขอบเขต |
 |---|---|
 | 1 · Manual Tracker | มีเว็บใช้งานได้ เพิ่มรายการเองในเบราว์เซอร์ รองรับ THB/USD และรอบรายเดือนหรือรายปี |
-| 2 · บัญชีและอีเมล | มี PostgreSQL migrations และเทสต์ฐานข้อมูล งานถัดไปคือ API บัญชีและ Tracker จากนั้นใช้บัญชีเดียวกันบนเว็บได้ทุกเครื่อง รับใบเสร็จที่ส่งต่อ และส่งอีเมลเตือน |
+| 2 · บัญชีและอีเมล | มี NestJS API สำหรับยืนยันอีเมล จัดการ session และ CRUD รายการตามบัญชีบน PostgreSQL งานถัดไปคือเชื่อมเว็บกับ API และย้ายข้อมูลเดิม |
 | 3 · Dashboard | อยู่ในแผนสำหรับเว็บ ครอบคลุมบิลใกล้ถึงกำหนด การทบทวน ประวัติยอดจ่าย และผลจำลองถ้าไม่ต่อ |
 | 4 · AI, Gmail และราคา | ข้อเสนอสำหรับอ่านอีเมล ให้ผู้ใช้ตรวจข้อมูลก่อนบันทึก และเทียบข้อเสนอราคา การเชื่อม Gmail สาธารณะขึ้นกับการตรวจตามสิทธิ์ที่ใช้จริง |
 
