@@ -1,6 +1,6 @@
 # WhatSubb
 
-WhatSubb ช่วยรวมรายการสมัครสมาชิก ดูค่าใช้จ่ายเฉลี่ยต่อเดือนแยกตามสกุลเงิน และเห็นบิลที่ใกล้ถึงกำหนด เวอร์ชันปัจจุบันเป็น Next.js static web ที่รองรับมือถือและเดสก์ท็อป แผน Mobile App อยู่ใน Phase 2–3 และจะใช้บัญชีกับข้อมูลชุดเดียวกับเว็บ
+WhatSubb ช่วยรวมรายการสมัครสมาชิก ดูค่าใช้จ่ายเฉลี่ยต่อเดือนแยกตามสกุลเงิน และเห็นบิลที่ใกล้ถึงกำหนด เวอร์ชันปัจจุบันเป็น Next.js static web ที่รองรับมือถือและเดสก์ท็อป WhatSubb เป็นเว็บอย่างเดียว ไม่มีแอปมือถือแยก ขอบเขตงานทั้งหมดอยู่ใน [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit)
 
 ## เริ่มใช้งาน
 
@@ -18,18 +18,19 @@ npm run dev
 | Phase | สถานะและขอบเขต |
 |---|---|
 | 1 · Manual Tracker | มีเว็บใช้งานได้ เพิ่มรายการเองในเบราว์เซอร์ รองรับ THB/USD และรอบรายเดือนหรือรายปี |
-| 2 · บัญชีและอีเมล | มี PostgreSQL migrations และเทสต์ฐานข้อมูล งานถัดไปคือ API บัญชีและ Tracker จากนั้นซิงก์เว็บกับแอป รับใบเสร็จที่ส่งต่อ และส่งอีเมลเตือน |
-| 3 · Dashboard | อยู่ในแผนสำหรับเว็บและแอป ครอบคลุมบิลใกล้ถึงกำหนด การทบทวน ประวัติยอดจ่าย และผลจำลองถ้าไม่ต่อ |
+| 2 · บัญชีและอีเมล | มี PostgreSQL migrations และเทสต์ฐานข้อมูล งานถัดไปคือ API บัญชีและ Tracker จากนั้นใช้บัญชีเดียวกันบนเว็บได้ทุกเครื่อง รับใบเสร็จที่ส่งต่อ และส่งอีเมลเตือน |
+| 3 · Dashboard | อยู่ในแผนสำหรับเว็บ ครอบคลุมบิลใกล้ถึงกำหนด การทบทวน ประวัติยอดจ่าย และผลจำลองถ้าไม่ต่อ |
 | 4 · AI, Gmail และราคา | ข้อเสนอสำหรับอ่านอีเมล ให้ผู้ใช้ตรวจข้อมูลก่อนบันทึก และเทียบข้อเสนอราคา การเชื่อม Gmail สาธารณะขึ้นกับการตรวจตามสิทธิ์ที่ใช้จริง |
 
 ## เอกสารและทางเริ่มงาน
 
 | เมื่อจะทำอะไร | เปิดเอกสาร |
 |---|---|
+| ดูขอบเขตฟีเจอร์ (C-xx, O-xx) และสูตรคำนวณ | [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit) |
 | เข้าใจข้อกำหนดหรือทบทวนสถาปัตยกรรม | [สารบัญ BRD และ Architecture Phase 1–4](outputs/whatsubb-phase-documents.md) |
-| เลือกงานตามลำดับ ดูสิ่งที่ต้องส่งมอบ หรือวางงาน Mobile App | [Task Breakdown Phase 1–3](outputs/whatsubb-task-breakdown-phase-1-3.md) |
+| เลือกงานตามลำดับ ดูสิ่งที่ต้องส่งมอบ | [Task Breakdown Phase 1–3](outputs/whatsubb-task-breakdown-phase-1-3.md) |
 | ดูเทสต์ที่รันได้ ผลล่าสุด และงานค้างก่อนเปิด pilot | [แผนทดสอบและส่งมอบ](outputs/whatsubb-quality-testing-plan.md) |
-| ให้ coding agent เริ่มหรือกลับมาทำต่อ | [AGENTS.md](AGENTS.md) |
+| ให้ coding agent เริ่มหรือกลับมาทำต่อ | [AGENTS.md](AGENTS.md) และสกิลใน [`.claude/skills/`](.claude/skills) |
 
 โค้ดเว็บอยู่ใน [`app/`](app), [`components/`](components) และ [`lib/`](lib) ส่วน [`apps/api/`](apps/api) มี migrations และ integration tests สำหรับฐานข้อมูล Phase 2
 

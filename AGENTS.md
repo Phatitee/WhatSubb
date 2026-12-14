@@ -2,20 +2,24 @@
 
 Applies to this repository. Human setup and runnable commands are in the [README](README.md).
 
+WhatSubb is a web app only; there is no separate mobile app. "Mobile" means the web app at 320 px wide and up.
+
 ## Start or resume
 
 1. Run `git status --short --branch` and inspect the relevant diff. Preserve changes already in the working tree.
-2. For continuation or a handoff, read [Task Breakdown Phase 1–3](outputs/whatsubb-task-breakdown-phase-1-3.md) and the latest checkpoint in the [quality plan](outputs/whatsubb-quality-testing-plan.md). Match the request to a task and requirement ID before editing. Start with an open task whose dependencies are available.
-3. Read the requirement and Architecture for the Phase you touch. Use the routing table for cross-Phase changes. Verify current implementation in code and tests before treating a design as shipped.
+2. For any feature or bug task, load the `whatsubb-workflow` skill in [`.claude/skills/`](.claude/skills) and follow its stages. Scope comes from the [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit): match the request to a code (C-xx or O-xx) before editing.
+3. Write the test plan with `whatsubb-test-first` and get the user's approval before writing implementation code.
+4. Verify current implementation in code and tests before treating a design as shipped. The Phase documents below are background; where they conflict with the Feature List, the Feature List wins.
 
 ## Read by task
 
 | Task | Read before changing code or requirements |
 |---|---|
+| Money, billing cycles, car costs | `whatsubb-money-rules` skill and the Feature List appendices |
 | Phase 1 web, manual CRUD, money, billing dates or localStorage | [Phase 1 BRD](outputs/subscription-hub-phase-1-brd.md) and [Architecture](outputs/whatsubb-phase-1-architecture.md) |
 | Accounts, import, database, forwarding, reminders or data deletion | [Phase 2 Specification](outputs/whatsubb-phase-2-spec.md) and [Architecture](outputs/whatsubb-phase-2-architecture.md) |
 | Dashboard, receipt comparisons, review status, usage or simulation | [Phase 3 BRD](outputs/whatsubb-phase-3-brd.md) and [Architecture](outputs/whatsubb-phase-3-architecture.md) |
-| Mobile App or cross-device behavior | Read the Mobile App section of the [Task Breakdown](outputs/whatsubb-task-breakdown-phase-1-3.md), the [Phase 2 Architecture](outputs/whatsubb-phase-2-architecture.md) for account/API behavior, and the Phase 3 BRD when editing Dashboard. Confirm the platform choice from project decisions before adding a mobile framework. |
+| Cross-device behavior | [Phase 2 Architecture](outputs/whatsubb-phase-2-architecture.md) for account/API behavior. Do not add a mobile app framework. |
 | Gmail, AI, external price sources or policy | [Phase 4 requirements and policy notes](outputs/whatsubb-phase-4-notes.md) and [Architecture](outputs/whatsubb-phase-4-architecture.md) |
 | Cucumber, release checks, CI or incident recovery | [Quality and release plan](outputs/whatsubb-quality-testing-plan.md), the relevant requirement IDs, and [workflow](.github/workflows/quality.yml) |
 | Roadmap, BRD handoff or presentation | [Phase 1–4 document index](outputs/whatsubb-phase-documents.md) and [Task Breakdown](outputs/whatsubb-task-breakdown-phase-1-3.md) |
