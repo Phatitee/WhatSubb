@@ -1,11 +1,24 @@
 import { BadRequestException } from "@nestjs/common";
 import type { Pool, PoolClient } from "pg";
 
+export type CodePurpose = "verify_email" | "reset_password";
+
+export interface GoogleOAuthConfig {
+  clientId: string;
+  clientSecret: string;
+  authUrl?: string;
+  tokenUrl?: string;
+  userinfoUrl?: string;
+  fetchImpl?: typeof fetch;
+}
+
 export interface ApiOptions {
   pool: Pool;
   origin: string;
   trustedProxy?: string;
-  sendCode: (email: string, code: string) => Promise<void>;
+  sendCode: (email: string, code: string, purpose?: CodePurpose) => Promise<void>;
+  now?: () => Date;
+  google?: GoogleOAuthConfig;
 }
 export const API_OPTIONS = Symbol("ApiOptions");
 

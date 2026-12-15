@@ -1,11 +1,34 @@
 import nodemailer from "nodemailer";
+import type { CodePurpose } from "./shared";
 
-export type SendCode = (email: string, code: string) => Promise<void>;
+export type SendCode = (
+  email: string,
+  code: string,
+  purpose?: CodePurpose,
+) => Promise<void>;
 export type Mailer = { kind: "brevo" | "smtp"; sendCode: SendCode; close(): void };
 
-const subject = "WhatSubb sign-in code";
-const text = (code: string) =>
-  "Enter this one-time code in WhatSubb within 10 minutes:\n\n" + code;
+function subjectFor(purpose?: CodePurpose) {
+  if (purpose === "verify_email") return "WhatSubb verification code";
+  if (purpose === "reset_password") return "WhatSubb password reset code";
+  return "WhatSubb sign-in code";
+}
+
+function textFor(code: string, purpose?: CodePurpose) {
+  if (purpose === "reset_password") {
+    return (
+      "Enter this 6-digit password reset code in WhatSubb within 10 minutes:\n\n" +
+      code
+    );
+  }
+  if (purpose === "verify_email") {
+    return (
+      "Enter this 6-digit verification code in WhatSubb within 10 minutes:\n\n" +
+      code
+    );
+  }
+  return "Enter this one-time code in WhatSubb within 10 minutes:\n\n" + code;
+}
 
 // Brevo's HTTPS API works on hosts that block outbound SMTP ports.
 export function brevoSender(
@@ -13,7 +36,7 @@ export function brevoSender(
   from: string,
   fetchImpl: typeof fetch = fetch,
 ): SendCode {
-  return async (email, code) => {
+  return async (email, code, purpose) => {
     const response = await fetchImpl("https://api.brevo.com/v3/smtp/email", {
       method: "POST",
       headers: {
@@ -24,8 +47,8 @@ export function brevoSender(
       body: JSON.stringify({
         sender: { email: from },
         to: [{ email }],
-        subject,
-        textContent: text(code),
+        subject: subjectFor(purpose),
+        textContent: textFor(code, purpose),
       }),
       signal: AbortSignal.timeout(10_000),
     });
@@ -50,12 +73,12 @@ export function mailerFromEnv(env: Record<string, string | undefined>): Mailer {
   const smtp = nodemailer.createTransport(env.SMTP_URL);
   return {
     kind: "smtp",
-    async sendCode(email, code) {
+    async sendCode(email, code, purpose) {
       await smtp.sendMail({
         from,
         to: { name: "", address: email },
-        subject,
-        text: text(code),
+        subject: subjectFor(purpose),
+        text: textFor(code, purpose),
       });
     },
     close: () => smtp.close(),

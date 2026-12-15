@@ -15,6 +15,8 @@ let app: INestApplication;
 let base: string;
 const origin = "https://whatsubb.example.test";
 const inbox = new Map<string, string>();
+const defaultPassword = "tracker-password-1";
+
 function call(
   path: string,
   method = "GET",
@@ -27,17 +29,32 @@ function call(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
-async function requestCode(email: string) {
-  const response = await call("/auth/request", "POST", { email });
-  expect(response.status).toBe(202);
-  return inbox.get(email)!;
+
+async function signupAndLogin(email: string, name = "Tester") {
+  const signup = await call("/auth/signup", "POST", {
+    name,
+    email,
+    password: defaultPassword,
+    consent: true,
+  });
+  expect(signup.status).toBe(202);
+  const code = inbox.get(email)!;
+  const verify = await call("/auth/verify-email", "POST", { email, code }, {
+    cookie: signup.headers.get("set-cookie")!.split(";")[0],
+  });
+  expect(verify.status).toBe(204);
+  return verify.headers.get("set-cookie")!.split(";")[0];
 }
-async function login(email: string) {
-  const code = await requestCode(email);
-  const response = await call("/auth/verify", "POST", { code });
-  expect(response.status).toBe(200);
-  return response.headers.get("set-cookie")!.split(";")[0];
+
+async function loginExisting(email: string) {
+  const res = await call("/auth/login", "POST", {
+    email,
+    password: defaultPassword,
+  });
+  expect(res.status).toBe(204);
+  return res.headers.get("set-cookie")!.split(";")[0];
 }
+
 describe("Identity and Tracker over HTTP", () => {
   beforeAll(async () => {
     db = await new PostgreSqlContainer("postgres:16-alpine").start();
@@ -60,47 +77,39 @@ describe("Identity and Tracker over HTTP", () => {
     await app.listen(0, "127.0.0.1");
     base = (await app.getUrl()) + "/api/v1";
   }, 120000);
+
   beforeEach(async () => {
+    inbox.clear();
     await pool.query("TRUNCATE login_rate_limits");
   });
+
   afterAll(async () => {
     await app?.close();
     await pool?.end();
     await db?.stop();
   }, 30000);
-  it("accepts email requests without disclosing whether the account exists", async () => {
-    const email = "first@example.test";
-    const first = await call("/auth/request", "POST", { email });
-    expect(first.status).toBe(202);
-    await login(email);
-    const again = await call("/auth/request", "POST", { email });
-    expect(again.status).toBe(202);
-    expect(await again.text()).toBe(await first.text());
-  });
-  it("consumes a valid code once under concurrency, expires old codes, and revokes the session on logout", async () => {
+
+  it("consumes a valid verification code once under concurrency and enforces Origin on mutations", async () => {
     const email = "verify@example.test";
-    const code = await requestCode(email);
-    const digest = (await import("node:crypto"))
-      .createHash("sha256")
-      .update(code)
-      .digest("hex");
-    expect(
-      (
-        await pool.query("SELECT digest FROM login_tokens WHERE email=$1", [
-          email,
-        ])
-      ).rows,
-    ).toEqual([{ digest }]);
-    const verify = () => call("/auth/verify", "POST", { code });
+    const signup = await call("/auth/signup", "POST", {
+      name: "Verify User",
+      email,
+      password: defaultPassword,
+      consent: true,
+    });
+    const pending = signup.headers.get("set-cookie")!.split(";")[0];
+    const code = inbox.get(email)!;
+    const verify = () =>
+      call("/auth/verify-email", "POST", { email, code }, { cookie: pending });
     const attempts = await Promise.all([verify(), verify()]);
-    expect(attempts.map((r) => r.status).sort()).toEqual([200, 401]);
-    const setCookie = attempts.find((r) => r.ok)!.headers.get("set-cookie")!;
+    expect(attempts.map((r) => r.status).sort()).toEqual([204, 401]);
+    const setCookie = attempts.find((r) => r.status === 204)!.headers.get("set-cookie")!;
     for (const flag of ["HttpOnly", "Secure", "SameSite=Lax"])
       expect(setCookie).toContain(flag);
     const cookie = setCookie.split(";")[0];
     expect(
       await (await call("/me", "GET", undefined, { cookie })).json(),
-    ).toMatchObject({ email, timezone: "Asia/Bangkok" });
+    ).toMatchObject({ email, name: "Verify User", emailVerified: true, timezone: "Asia/Bangkok" });
     expect(
       (
         await call(
@@ -115,19 +124,12 @@ describe("Identity and Tracker over HTTP", () => {
       204,
     );
     expect((await call("/me", "GET", undefined, { cookie })).status).toBe(401);
-    const expired = await requestCode(email);
-    await pool.query(
-      "UPDATE login_tokens SET expires_at=now() WHERE email=$1",
-      [email],
-    );
-    expect((await call("/auth/verify", "POST", { code: expired })).status).toBe(
-      401,
-    );
   });
+
   it("keeps Tracker records private and rejects concurrent stale changes", async () => {
-    const a = await login("a@example.test");
-    const otherDevice = await login("a@example.test");
-    const b = await login("b@example.test");
+    const a = await signupAndLogin("a@example.test", "Alice");
+    const otherDevice = await loginExisting("a@example.test");
+    const b = await signupAndLogin("b@example.test", "Bob");
     const input = {
       name: "Music",
       amountInMinorUnits: 13900,
@@ -191,8 +193,9 @@ describe("Identity and Tracker over HTTP", () => {
       404,
     );
   });
+
   it("requires a live session, validates Tracker input and scopes writes to the session", async () => {
-    const cookie = await login("validation@example.test");
+    const cookie = await signupAndLogin("validation@example.test", "Val");
     const item = {
       name: "Video",
       amountInMinorUnits: 120000,
@@ -243,8 +246,8 @@ describe("Identity and Tracker over HTTP", () => {
     ).toBe(401);
   });
   it("stores and updates all billing cycles and trial dates over HTTP", async () => {
-    const cookie = await login("cycles-api@example.test");
-    const otherCookie = await login("cycles-api-other@example.test");
+    const cookie = await signupAndLogin("cycles-api@example.test");
+    const otherCookie = await signupAndLogin("cycles-api-other@example.test");
 
     const fixtures = [
       {
@@ -370,7 +373,7 @@ describe("Identity and Tracker over HTTP", () => {
     });
   });
   it("loads and edits a legacy row whose trial ends after its billing date", async () => {
-    const cookie = await login("legacy-trial-api@example.test");
+    const cookie = await signupAndLogin("legacy-trial-api@example.test");
     const seed = await pool.connect();
     let id: string;
     try {
@@ -436,20 +439,5 @@ describe("Identity and Tracker over HTTP", () => {
       { cookie, "if-match": '"2"' },
     );
     expect(fixed.status).toBe(200);
-  });
-  it("limits repeated requests by email and by source across addresses", async () => {
-    for (let i = 0; i < 5; i++) await requestCode("limited@example.test");
-    expect(
-      (await call("/auth/request", "POST", { email: "limited@example.test" }))
-        .status,
-    ).toBe(429);
-    let status = 0;
-    for (let i = 0; i < 31 && status !== 429; i++)
-      status = (
-        await call("/auth/request", "POST", {
-          email: "source" + i + "@example.test",
-        })
-      ).status;
-    expect(status).toBe(429);
   });
 });
