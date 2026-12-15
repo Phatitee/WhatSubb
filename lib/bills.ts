@@ -14,7 +14,7 @@ export type Bill = {
 
 export const maxBillAmount = 99_999_999;
 
-function isValidBillingDate(value: string) {
+export function isValidBillingDate(value: string) {
   if (value === "") return true;
   const parsed = new Date(value + "T00:00:00Z");
   return (

@@ -82,6 +82,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
     expect(rows).toEqual([
       { name: "1795881600000_accounts_and_subscriptions" },
       { name: "1795881601000_legacy_import" },
+      { name: "1795881602000_identity" },
     ]);
   });
 
@@ -107,7 +108,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
         [id],
       );
       expect(rows).toEqual([{ name: "Saved subscription", amount_in_minor_units: "9999999900", version: 1 }]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(2);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(3);
     } finally {
       await upgradeClient.end();
     }

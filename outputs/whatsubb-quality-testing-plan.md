@@ -107,8 +107,10 @@ Scenario: P2-04 ใบเสร็จที่ยังรอตรวจคง�
 | Phase 2 | `npm run test:integration` ผ่าน 7 กรณีบน PostgreSQL 16 ด้วย Testcontainers ครอบคลุม migration ใหม่และอัปเกรด, constraints, rollback, concurrent import key และ backup/restore ยืนยัน `npm run db:migrate` จาก CLI บนฐานทดสอบและรันซ้ำได้ |
 | GitHub Actions | ทั้ง `Phase 1 quality` และ `PostgreSQL integration` ผ่านใน commit `0b2a669` บน `develop` การตรวจ required checks ใน PR อยู่ใน QA1-06 |
 | Dependency | `npm ci` และ `npm audit` ผ่านในเครื่อง ใช้ override เฉพาะ `glob` ที่มาจากเครื่องมือ migration และ Testcontainers จากนั้นรันชุด PostgreSQL ซ้ำบน lockfile ที่ติดตั้งสะอาด |
-| จุดตรวจครั้งต่อไป | QA1-05 เก็บผล pilot และทบทวนข้อสังเกตด้าน layout QA1-06 ตรวจ required checks ใน PR เริ่ม T2-02 และ T2-03 สำหรับ API บัญชีและ Tracker พร้อมเทสต์สองบัญชีตาม QA2-02 ก่อนต่อ import เข้ากับ route จริง |
+| จุดตรวจครั้งต่อไป | QA1-05 เก็บผล pilot และทบทวนข้อสังเกตด้าน layout QA1-06 ตรวจ required checks ใน PR T2-04 ผ่านการตรวจด้วย `npm run test:account` บน Chromium สอง session กับ PostgreSQL 16 ครอบคลุม CRUD ข้ามเครื่อง การแก้ชนกัน สถานะโหลด ลองใหม่ และ session หมดอายุ งานถัดไปคือ T2-05 ย้ายข้อมูลเดิม |
 
 **ผลทบทวน layout** Quick audit ของหน้าแรกที่ 1440 และ 390 px พบ 5 FAIL จากเดิม 8 จุด โดยข้อสะดุดจากแผ่นหลังใบเสร็จและตำแหน่งลิงก์ข้ามเมนูถูกปิดในรอบตรวจ สิ่งที่ยังเปิดคือวิธีตรวจ CTA ในส่วนคู่มือ ขนาดกล่องตัวอย่าง การจัดระดับบนของสองคอลัมน์ และโครงชั้น animation ในส่วนคู่มือสองข้อ Playwright ยืนยันว่าลิงก์ในคู่มือเปิด Tracker และลิงก์ข้ามเมนูส่งโฟกัสถึงเนื้อหาได้จริง QA1-05 ยังเปิดเพื่อเก็บผลจากคนทดลองใช้
 
 นำแผนนี้กลับมาใช้โดยเริ่มจาก `git status --short --branch` และข้อที่ยังไม่ถูกติ๊ก ตอนนี้ตรวจ Phase 1 และฐานข้อมูล Phase 2 ในเครื่องแล้ว งาน API, provider sandbox, GitHub required checks และการประเมิน AI อยู่ในช่วงส่งมอบถัดไป
+
+**15 ธันวาคม 2026 · T2-02 / T2-03** ทดสอบผ่าน HTTP กับ PostgreSQL 16 ด้วย `npm run test:integration` ครอบคลุมการยืนยันอีเมลพร้อมกัน อายุรหัสและ session, CSRF, logout, rate limit, CRUD สองบัญชี และ If-Match ขณะมีผู้แก้พร้อมกัน ใช้ตัวรับรหัสจำลองแทน SMTP ในชุดทดสอบ
