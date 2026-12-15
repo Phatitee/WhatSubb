@@ -39,12 +39,13 @@ flowchart LR
 
 ### มีแล้วใน repo
 
-`apps/api/db/migrations/` มีสาม migration:
+`apps/api/db/migrations/` มีสี่ migration:
 
 | ตาราง | สาระสำคัญ |
 |---|---|
 | `accounts` | อีเมล (unique ไม่สนตัวพิมพ์), `email_verified_at`, `timezone` ค่าเริ่มต้น `Asia/Bangkok` |
-| `subscriptions` | ชื่อ, `amount_in_minor_units`, `currency` THB/USD, `cycle` monthly/annual, `next_billing_date` และที่มาของวัน, `trial_end_date`, `version` |
+| `subscriptions` | ชื่อ, `amount_in_minor_units`, `currency` THB/USD, `cycle` ทุกแบบของ C-03 พร้อม `cycle_interval`, `installments_total`, `installments_paid`, `variable_recent_amounts`, `next_billing_date` และที่มาของวัน, `trial_end_date` (trigger ปฏิเสธการบันทึกที่ทำให้หลัง `next_billing_date` แถวเดิมที่ผิดกติกายังเก็บไว้), `version` |
+| `subscription_custom_dates` | เดือน วัน และยอดของรอบ `custom_dates` ลบตามรายการ |
 | `legacy_import_batches`, `legacy_import_items` | idempotency key ต่อบัญชี mapping legacy ID → subscription เมื่อผู้ใช้ลบรายการที่ย้ายมา mapping ยังอยู่แต่ `subscription_id` เป็น null จึงไม่สร้างรายการที่ลบแล้วซ้ำตอน retry |
 
 เทสต์ใน `apps/api/test/integration/` ตรวจ migration บน PostgreSQL 16 ผ่าน Testcontainers
@@ -55,7 +56,6 @@ flowchart LR
 
 | การเปลี่ยน | รองรับ |
 |---|---|
-| `subscriptions.cycle` เปลี่ยนเป็น `cycle_kind` พร้อม `cycle_n`, `installments_total`, `installments_paid` และตาราง `subscription_custom_dates` | รอบจ่ายทุกแบบ C-03 |
 | `subscriptions.category`, `payment_method`, `reference`, `note`, `template_id` | C-05 ถึง C-07, C-09 |
 | ตาราง `payments` (`subscription_id`, `paid_on`, `amount_in_minor_units`, `due_date`) | ยืนยันจ่าย ยอดผันแปร และประวัติ C-08, C-15 |
 | ตาราง `cars` และ `subscriptions.car_id`, `car_item_type` | รถและรายการของรถ C-10 ถึง C-14 |

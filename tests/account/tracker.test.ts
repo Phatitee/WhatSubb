@@ -170,3 +170,42 @@ it("shows loading and retry separately from an empty account and clears data aft
   await browserExpect(page.getByLabel("ชื่อบริการ")).toHaveCount(0);
   await page.close();
 }, 30000);
+
+it("saves and synchronizes new billing cycles and trial dates across account sessions", async () => {
+  const a = await browser.newPage();
+  const b = await browser.newPage();
+  try {
+    await a.goto(origin + "/tracker/");
+    await login(a, "cycles-sync@example.test");
+
+    await a.getByRole("button", { name: "เพิ่มบริการ" }).click();
+    await a.getByLabel("ชื่อบริการ").fill("ค่าเทอมบัญชี");
+    await a.getByLabel("รอบบิล").selectOption("custom_dates");
+    await a.getByLabel("ยอด (รายการ 1)").fill("12000");
+    await a.getByLabel("ยอด (รายการ 2)").fill("12000");
+    await a.getByRole("button", { name: "บันทึกบริการ" }).click();
+    await browserExpect(
+      a.getByRole("region", { name: "เฉลี่ยต่อเดือน" }),
+    ).toContainText("฿2,000.00");
+
+    await a.getByRole("button", { name: "เพิ่มบริการ" }).click();
+    await a.getByLabel("ชื่อบริการ").fill("ทดลองสตรีมมิ่ง");
+    await a.getByLabel("ยอดต่อรอบ").fill("349");
+    await a.getByLabel("วันสิ้นสุดทดลองใช้").fill("2099-12-18");
+    await a.getByLabel("วันเรียกเก็บครั้งถัดไป").fill("2099-12-20");
+    await a.getByRole("button", { name: "บันทึกบริการ" }).click();
+    await browserExpect(a.locator(".upcoming")).toContainText("ช่วงทดลองใช้");
+
+    await b.goto(origin + "/tracker/");
+    await login(b, "cycles-sync@example.test");
+    await browserExpect(
+      b.getByRole("region", { name: "เฉลี่ยต่อเดือน" }),
+    ).toContainText("฿2,349.00");
+    await browserExpect(b.locator(".upcoming")).toContainText("ค่าเทอมบัญชี");
+    await browserExpect(b.locator(".upcoming")).toContainText("ทดลองสตรีมมิ่ง");
+    await browserExpect(b.locator(".upcoming")).toContainText("ช่วงทดลองใช้");
+  } finally {
+    await a.close();
+    await b.close();
+  }
+}, 45000);

@@ -18,13 +18,31 @@ import {
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import type { Pool, PoolClient } from "pg";
-import { maxBillAmount, isValidBillingDate } from "../../../lib/bills";
+import {
+  customDatesTotalInMinorUnits,
+  isBillingCycle,
+  isValidBillingDate,
+  isValidCustomDueDate,
+  isValidMinorAmount,
+  maxCustomDueDates,
+  maxCycleInterval,
+  maxInstallmentsTotal,
+  maxVariableRecentAmounts,
+  type BillingCycle,
+  type CustomDueDate,
+} from "../../../lib/bills";
 import { Identity } from "./identity";
 import { API_OPTIONS, type ApiOptions, fields, transaction } from "./shared";
 
 const columns = `id, name, amount_in_minor_units::float8 AS "amountInMinorUnits", currency, cycle,
   next_billing_date::text AS "nextBillingDate", next_billing_date_source AS "nextBillingDateSource",
-  trial_end_date::text AS "trialEndDate", version`;
+  trial_end_date::text AS "trialEndDate",
+  cycle_interval AS "cycleInterval",
+  installments_total AS "installmentsTotal",
+  installments_paid AS "installmentsPaid",
+  variable_recent_amounts::float8[] AS "variableRecentAmounts",
+  version`;
+
 const keys = [
   "name",
   "amountInMinorUnits",
@@ -33,7 +51,53 @@ const keys = [
   "nextBillingDate",
   "nextBillingDateSource",
   "trialEndDate",
-];
+  "cycleInterval",
+  "installmentsTotal",
+  "installmentsPaid",
+  "variableRecentAmounts",
+  "customDates",
+] as const;
+
+const cycleSpecificKeys = [
+  "cycleInterval",
+  "installmentsTotal",
+  "installmentsPaid",
+  "variableRecentAmounts",
+  "customDates",
+] as const;
+
+type SubscriptionRow = {
+  id: string;
+  name: string;
+  amountInMinorUnits: number;
+  currency: "THB" | "USD";
+  cycle: BillingCycle;
+  nextBillingDate: string | null;
+  nextBillingDateSource: string | null;
+  trialEndDate: string | null;
+  cycleInterval: number | null;
+  installmentsTotal: number | null;
+  installmentsPaid: number | null;
+  variableRecentAmounts: number[] | null;
+  customDates?: CustomDueDate[] | null;
+  version: number;
+};
+
+type ValidatedSubscription = {
+  name: string;
+  amountInMinorUnits: number;
+  currency: "THB" | "USD";
+  cycle: BillingCycle;
+  nextBillingDate: string | null;
+  nextBillingDateSource: string | null;
+  trialEndDate: string | null;
+  cycleInterval: number | null;
+  installmentsTotal: number | null;
+  installmentsPaid: number | null;
+  variableRecentAmounts: number[] | null;
+  customDates: CustomDueDate[] | null;
+};
+
 function date(value: unknown) {
   if (value == null) return null;
   if (
@@ -45,8 +109,18 @@ function date(value: unknown) {
     throw new BadRequestException("Invalid date");
   return value;
 }
-function values(item: Record<string, unknown>) {
-  const { name, amountInMinorUnits, currency, cycle } = item;
+
+function rejectIfPresent(value: unknown, message: string) {
+  if (value !== undefined && value !== null) {
+    throw new BadRequestException(message);
+  }
+}
+
+function validate(
+  item: Record<string, unknown>,
+  current?: SubscriptionRow,
+): ValidatedSubscription {
+  const { name, currency, cycle } = item;
   if (
     typeof name !== "string" ||
     !name.trim() ||
@@ -54,17 +128,11 @@ function values(item: Record<string, unknown>) {
     name.includes("\0")
   )
     throw new BadRequestException("Invalid name");
-  if (
-    typeof amountInMinorUnits !== "number" ||
-    !Number.isSafeInteger(amountInMinorUnits) ||
-    amountInMinorUnits < 1 ||
-    amountInMinorUnits > maxBillAmount * 100
-  )
-    throw new BadRequestException("Invalid amount");
   if (currency !== "THB" && currency !== "USD")
     throw new BadRequestException("Invalid currency");
-  if (cycle !== "monthly" && cycle !== "annual")
+  if (!isBillingCycle(cycle))
     throw new BadRequestException("Invalid cycle");
+
   const billing = date(item.nextBillingDate);
   const source = item.nextBillingDateSource ?? null;
   if (
@@ -73,35 +141,240 @@ function values(item: Record<string, unknown>) {
       : source !== null
   )
     throw new BadRequestException("Invalid billing date source");
-  return [
-    name.trim(),
+
+  const trialEnd = date(item.trialEndDate);
+  const datesChanged =
+    !current ||
+    billing !== current.nextBillingDate ||
+    trialEnd !== current.trialEndDate;
+  if (datesChanged && trialEnd && billing && trialEnd > billing)
+    throw new BadRequestException("Trial end date cannot be after next billing date");
+
+  let amountInMinorUnits: number;
+  let cycleInterval: number | null = null;
+  let installmentsTotal: number | null = null;
+  let installmentsPaid: number | null = null;
+  let variableRecentAmounts: number[] | null = null;
+  let customDates: CustomDueDate[] | null = null;
+
+  switch (cycle) {
+    case "monthly":
+    case "annual":
+    case "weekly":
+    case "one_time":
+      rejectIfPresent(item.cycleInterval, "Invalid cycleInterval");
+      rejectIfPresent(item.installmentsTotal, "Invalid installmentsTotal");
+      rejectIfPresent(item.installmentsPaid, "Invalid installmentsPaid");
+      rejectIfPresent(item.variableRecentAmounts, "Invalid variableRecentAmounts");
+      rejectIfPresent(item.customDates, "Invalid customDates");
+      if (!isValidMinorAmount(item.amountInMinorUnits))
+        throw new BadRequestException("Invalid amount");
+      amountInMinorUnits = item.amountInMinorUnits;
+      break;
+
+    case "every_n_months":
+    case "every_n_years":
+      rejectIfPresent(item.installmentsTotal, "Invalid installmentsTotal");
+      rejectIfPresent(item.installmentsPaid, "Invalid installmentsPaid");
+      rejectIfPresent(item.variableRecentAmounts, "Invalid variableRecentAmounts");
+      rejectIfPresent(item.customDates, "Invalid customDates");
+      if (
+        typeof item.cycleInterval !== "number" ||
+        !Number.isSafeInteger(item.cycleInterval) ||
+        item.cycleInterval < 2 ||
+        item.cycleInterval > maxCycleInterval
+      )
+        throw new BadRequestException("Invalid cycleInterval");
+      if (!isValidMinorAmount(item.amountInMinorUnits))
+        throw new BadRequestException("Invalid amount");
+      cycleInterval = item.cycleInterval;
+      amountInMinorUnits = item.amountInMinorUnits;
+      break;
+
+    case "installments": {
+      rejectIfPresent(item.cycleInterval, "Invalid cycleInterval");
+      rejectIfPresent(item.variableRecentAmounts, "Invalid variableRecentAmounts");
+      rejectIfPresent(item.customDates, "Invalid customDates");
+      if (
+        typeof item.installmentsTotal !== "number" ||
+        !Number.isSafeInteger(item.installmentsTotal) ||
+        item.installmentsTotal < 2 ||
+        item.installmentsTotal > maxInstallmentsTotal
+      )
+        throw new BadRequestException("Invalid installmentsTotal");
+      const paid = item.installmentsPaid ?? 0;
+      if (
+        typeof paid !== "number" ||
+        !Number.isSafeInteger(paid) ||
+        paid < 0 ||
+        paid > item.installmentsTotal
+      )
+        throw new BadRequestException("Invalid installmentsPaid");
+      if (!isValidMinorAmount(item.amountInMinorUnits))
+        throw new BadRequestException("Invalid amount");
+      installmentsTotal = item.installmentsTotal;
+      installmentsPaid = paid;
+      amountInMinorUnits = item.amountInMinorUnits;
+      break;
+    }
+
+    case "variable": {
+      rejectIfPresent(item.cycleInterval, "Invalid cycleInterval");
+      rejectIfPresent(item.installmentsTotal, "Invalid installmentsTotal");
+      rejectIfPresent(item.installmentsPaid, "Invalid installmentsPaid");
+      rejectIfPresent(item.customDates, "Invalid customDates");
+      if (item.variableRecentAmounts !== undefined && item.variableRecentAmounts !== null) {
+        if (
+          !Array.isArray(item.variableRecentAmounts) ||
+          item.variableRecentAmounts.length > maxVariableRecentAmounts ||
+          !item.variableRecentAmounts.every(isValidMinorAmount)
+        )
+          throw new BadRequestException("Invalid variableRecentAmounts");
+        variableRecentAmounts =
+          item.variableRecentAmounts.length > 0 ? item.variableRecentAmounts : null;
+      }
+      if (!isValidMinorAmount(item.amountInMinorUnits))
+        throw new BadRequestException("Invalid amount");
+      amountInMinorUnits = item.amountInMinorUnits;
+      break;
+    }
+
+    case "custom_dates": {
+      rejectIfPresent(item.cycleInterval, "Invalid cycleInterval");
+      rejectIfPresent(item.installmentsTotal, "Invalid installmentsTotal");
+      rejectIfPresent(item.installmentsPaid, "Invalid installmentsPaid");
+      rejectIfPresent(item.variableRecentAmounts, "Invalid variableRecentAmounts");
+      if (
+        !Array.isArray(item.customDates) ||
+        item.customDates.length < 1 ||
+        item.customDates.length > maxCustomDueDates
+      )
+        throw new BadRequestException("Invalid customDates");
+      const parsedDates: CustomDueDate[] = item.customDates.map((entry) => {
+        const clean = fields(entry, ["month", "day", "amountInMinorUnits"]);
+        if (!isValidCustomDueDate(clean as Partial<CustomDueDate>))
+          throw new BadRequestException("Invalid customDates");
+        return {
+          month: clean.month as number,
+          day: clean.day as number,
+          amountInMinorUnits: clean.amountInMinorUnits as number,
+        };
+      });
+      const total = customDatesTotalInMinorUnits(parsedDates);
+      if (!isValidMinorAmount(total))
+        throw new BadRequestException("Invalid amount");
+      if (
+        item.amountInMinorUnits !== undefined &&
+        item.amountInMinorUnits !== total
+      )
+        throw new BadRequestException("Invalid amount");
+      customDates = parsedDates;
+      amountInMinorUnits = total;
+      break;
+    }
+  }
+
+  return {
+    name: name.trim(),
     amountInMinorUnits,
     currency,
     cycle,
-    billing,
-    source,
-    date(item.trialEndDate),
-  ];
+    nextBillingDate: billing,
+    nextBillingDateSource: source as string | null,
+    trialEndDate: trialEnd,
+    cycleInterval,
+    installmentsTotal,
+    installmentsPaid,
+    variableRecentAmounts,
+    customDates,
+  };
 }
+
+async function attachCustomDates(
+  db: Pool | PoolClient,
+  account: string,
+  rows: SubscriptionRow[],
+): Promise<SubscriptionRow[]> {
+  if (!rows.length) return [];
+  const customIds = rows
+    .filter((row) => row.cycle === "custom_dates")
+    .map((row) => row.id);
+  const bySubscription = new Map<string, CustomDueDate[]>();
+  if (customIds.length) {
+    const { rows: dateRows } = await db.query<{
+      subscriptionId: string;
+      month: number;
+      day: number;
+      amountInMinorUnits: number;
+    }>(
+      `SELECT subscription_id AS "subscriptionId", due_month AS month, due_day AS day,
+        amount_in_minor_units::float8 AS "amountInMinorUnits"
+       FROM subscription_custom_dates
+       WHERE account_id=$1 AND subscription_id = ANY($2::uuid[])
+       ORDER BY position, id`,
+      [account, customIds],
+    );
+    for (const entry of dateRows) {
+      const list = bySubscription.get(entry.subscriptionId) ?? [];
+      list.push({
+        month: entry.month,
+        day: entry.day,
+        amountInMinorUnits: entry.amountInMinorUnits,
+      });
+      bySubscription.set(entry.subscriptionId, list);
+    }
+  }
+  return rows.map((row) => ({
+    ...row,
+    customDates:
+      row.cycle === "custom_dates" ? (bySubscription.get(row.id) ?? []) : null,
+  }));
+}
+
+async function replaceCustomDates(
+  db: PoolClient,
+  account: string,
+  subscriptionId: string,
+  customDates: CustomDueDate[] | null,
+) {
+  await db.query(
+    "DELETE FROM subscription_custom_dates WHERE account_id=$1 AND subscription_id=$2",
+    [account, subscriptionId],
+  );
+  if (!customDates?.length) return;
+  for (let position = 0; position < customDates.length; position++) {
+    const entry = customDates[position];
+    await db.query(
+      `INSERT INTO subscription_custom_dates
+        (account_id, subscription_id, due_month, due_day, amount_in_minor_units, position)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [account, subscriptionId, entry.month, entry.day, entry.amountInMinorUnits, position],
+    );
+  }
+}
+
 async function owned(
   db: Pool | PoolClient,
   account: string,
   id: string,
   locked = false,
 ) {
-  const result = await db.query(
+  const result = await db.query<SubscriptionRow>(
     `SELECT ${columns} FROM subscriptions WHERE account_id=$1 AND id=$2 ${locked ? "FOR UPDATE" : ""}`,
     [account, id],
   );
   if (!result.rowCount) throw new NotFoundException();
-  return result.rows[0];
+  const [hydrated] = await attachCustomDates(db, account, result.rows);
+  return hydrated;
 }
+
 function matchVersion(header: string | undefined, version: number) {
   if (!header) throw new HttpException("If-Match required", 428);
   if (header !== '"' + version + '"')
     throw new HttpException("Reload the current version", 412);
 }
-function representation(res: Response, row: { version: number }) {
+
+function representation(res: Response, row: SubscriptionRow) {
   res.setHeader("ETag", '"' + row.version + '"');
   return row;
 }
@@ -112,16 +385,17 @@ export class TrackerController {
     @Inject(Identity) private readonly identity: Identity,
     @Inject(API_OPTIONS) private readonly options: ApiOptions,
   ) {}
+
   @Get()
   async list(@Req() req: Request) {
     const account = await this.identity.account(req);
-    return (
-      await this.options.pool.query(
-        `SELECT ${columns} FROM subscriptions WHERE account_id=$1 ORDER BY created_at,id`,
-        [account.id],
-      )
-    ).rows;
+    const { rows } = await this.options.pool.query<SubscriptionRow>(
+      `SELECT ${columns} FROM subscriptions WHERE account_id=$1 ORDER BY created_at,id`,
+      [account.id],
+    );
+    return attachCustomDates(this.options.pool, account.id, rows);
   }
+
   @Post()
   async create(
     @Req() req: Request,
@@ -129,14 +403,38 @@ export class TrackerController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const account = await this.identity.account(req);
-    const data = values(fields(input, keys));
-    const result = await this.options.pool.query(
-      `INSERT INTO subscriptions(account_id,name,amount_in_minor_units,currency,cycle,next_billing_date,next_billing_date_source,trial_end_date)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${columns}`,
-      [account.id, ...data],
-    );
-    return representation(res, result.rows[0]);
+    const data = validate(fields(input, keys));
+    const created = await transaction(this.options.pool, async (db) => {
+      const result = await db.query<SubscriptionRow>(
+        `INSERT INTO subscriptions(
+          account_id,name,amount_in_minor_units,currency,cycle,
+          next_billing_date,next_billing_date_source,trial_end_date,
+          cycle_interval,installments_total,installments_paid,variable_recent_amounts
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${columns}`,
+        [
+          account.id,
+          data.name,
+          data.amountInMinorUnits,
+          data.currency,
+          data.cycle,
+          data.nextBillingDate,
+          data.nextBillingDateSource,
+          data.trialEndDate,
+          data.cycleInterval,
+          data.installmentsTotal,
+          data.installmentsPaid,
+          data.variableRecentAmounts,
+        ],
+      );
+      const row = result.rows[0];
+      if (data.customDates) {
+        await replaceCustomDates(db, account.id, row.id, data.customDates);
+      }
+      return { ...row, customDates: data.customDates };
+    });
+    return representation(res, created);
   }
+
   @Get(":id")
   async get(
     @Req() req: Request,
@@ -146,6 +444,7 @@ export class TrackerController {
     const account = await this.identity.account(req);
     return representation(res, await owned(this.options.pool, account.id, id));
   }
+
   @Patch(":id")
   async edit(
     @Req() req: Request,
@@ -161,18 +460,54 @@ export class TrackerController {
       const patch = fields(input, keys);
       if (!Object.keys(patch).length)
         throw new BadRequestException("Empty patch");
-      const data = values({ ...current, ...patch });
-      return (
-        await db.query(
-          `UPDATE subscriptions SET name=$3,amount_in_minor_units=$4,currency=$5,cycle=$6,
-        next_billing_date=$7,next_billing_date_source=$8,trial_end_date=$9,version=version+1,updated_at=now()
-        WHERE account_id=$1 AND id=$2 RETURNING ${columns}`,
-          [account.id, id, ...data],
+
+      const merged: Record<string, unknown> = { ...current };
+      if (patch.cycle !== undefined && patch.cycle !== current.cycle) {
+        for (const key of cycleSpecificKeys) {
+          merged[key] = null;
+        }
+      }
+      Object.assign(merged, patch);
+      if (
+        merged.cycle === "custom_dates" &&
+        patch.customDates !== undefined &&
+        patch.amountInMinorUnits === undefined
+      ) {
+        delete merged.amountInMinorUnits;
+      }
+
+      const data = validate(merged, current);
+      const updated = (
+        await db.query<SubscriptionRow>(
+          `UPDATE subscriptions
+           SET name=$3,amount_in_minor_units=$4,currency=$5,cycle=$6,
+               next_billing_date=$7,next_billing_date_source=$8,trial_end_date=$9,
+               cycle_interval=$10,installments_total=$11,installments_paid=$12,
+               variable_recent_amounts=$13,version=version+1,updated_at=now()
+           WHERE account_id=$1 AND id=$2 RETURNING ${columns}`,
+          [
+            account.id,
+            id,
+            data.name,
+            data.amountInMinorUnits,
+            data.currency,
+            data.cycle,
+            data.nextBillingDate,
+            data.nextBillingDateSource,
+            data.trialEndDate,
+            data.cycleInterval,
+            data.installmentsTotal,
+            data.installmentsPaid,
+            data.variableRecentAmounts,
+          ],
         )
       ).rows[0];
+      await replaceCustomDates(db, account.id, id, data.customDates);
+      return { ...updated, customDates: data.customDates };
     });
     return representation(res, result);
   }
+
   @Delete(":id")
   @HttpCode(204)
   async remove(

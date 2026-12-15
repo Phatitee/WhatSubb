@@ -207,6 +207,11 @@ describe("Identity and Tracker over HTTP", () => {
       { amountInMinorUnits: 1.5 },
       { currency: "JPY" },
       { nextBillingDate: "2027-02-29" },
+      { trialEndDate: "2028-03-01" },
+      { cycle: "every_n_months", cycleInterval: 1 },
+      { cycle: "installments", installmentsTotal: 10, installmentsPaid: 11 },
+      { cycle: "custom_dates", customDates: [] },
+      { cycle: "monthly", cycleInterval: 3 },
     ]) {
       expect(
         (
@@ -236,6 +241,201 @@ describe("Identity and Tracker over HTTP", () => {
     expect(
       (await call("/subscriptions", "GET", undefined, { cookie })).status,
     ).toBe(401);
+  });
+  it("stores and updates all billing cycles and trial dates over HTTP", async () => {
+    const cookie = await login("cycles-api@example.test");
+    const otherCookie = await login("cycles-api-other@example.test");
+
+    const fixtures = [
+      {
+        name: "Tutor",
+        amountInMinorUnits: 10000,
+        currency: "THB",
+        cycle: "weekly",
+        nextBillingDate: "2026-12-20",
+        nextBillingDateSource: "user-confirmed",
+      },
+      {
+        name: "Water filter",
+        amountInMinorUnits: 90000,
+        currency: "THB",
+        cycle: "every_n_months",
+        cycleInterval: 3,
+      },
+      {
+        name: "Driver license",
+        amountInMinorUnits: 120000,
+        currency: "THB",
+        cycle: "every_n_years",
+        cycleInterval: 5,
+      },
+      {
+        name: "Car insurance 0%",
+        amountInMinorUnits: 180000,
+        currency: "THB",
+        cycle: "installments",
+        installmentsTotal: 10,
+        installmentsPaid: 2,
+        nextBillingDate: "2026-12-25",
+        nextBillingDateSource: "user-confirmed",
+      },
+      {
+        name: "Electricity",
+        amountInMinorUnits: 150000,
+        currency: "THB",
+        cycle: "variable",
+        variableRecentAmounts: [120000, 150000, 180000],
+      },
+      {
+        name: "Tuition",
+        amountInMinorUnits: 3000000,
+        currency: "THB",
+        cycle: "custom_dates",
+        customDates: [
+          { month: 5, day: 15, amountInMinorUnits: 1500000 },
+          { month: 11, day: 15, amountInMinorUnits: 1500000 },
+        ],
+      },
+      {
+        name: "Car repair",
+        amountInMinorUnits: 500000,
+        currency: "THB",
+        cycle: "one_time",
+        nextBillingDate: "2026-12-22",
+        nextBillingDateSource: "user-confirmed",
+      },
+      {
+        name: "Streaming trial",
+        amountInMinorUnits: 34900,
+        currency: "THB",
+        cycle: "monthly",
+        trialEndDate: "2026-12-18",
+        nextBillingDate: "2026-12-19",
+        nextBillingDateSource: "user-confirmed",
+      },
+    ];
+
+    const createdItems = [];
+    for (const fixture of fixtures) {
+      const res = await call("/subscriptions", "POST", fixture, { cookie });
+      expect(res.status, fixture.name).toBe(201);
+      const body = await res.json();
+      expect(body).toMatchObject(fixture);
+      createdItems.push(body);
+    }
+
+    const listed = await (
+      await call("/subscriptions", "GET", undefined, { cookie })
+    ).json();
+    expect(listed).toEqual(createdItems);
+    expect(
+      await (
+        await call("/subscriptions", "GET", undefined, { cookie: otherCookie })
+      ).json(),
+    ).toEqual([]);
+
+    const tuition = createdItems.find((row) => row.name === "Tuition");
+    const switched = await call(
+      "/subscriptions/" + tuition.id,
+      "PATCH",
+      {
+        cycle: "monthly",
+        amountInMinorUnits: 250000,
+      },
+      { cookie, "if-match": '"1"' },
+    );
+    expect(switched.status).toBe(200);
+    const switchedBody = await switched.json();
+    expect(switchedBody).toMatchObject({
+      cycle: "monthly",
+      amountInMinorUnits: 250000,
+      customDates: null,
+      version: 2,
+    });
+
+    const installments = createdItems.find(
+      (row) => row.name === "Car insurance 0%",
+    );
+    const closed = await call(
+      "/subscriptions/" + installments.id,
+      "PATCH",
+      { installmentsPaid: 10 },
+      { cookie, "if-match": '"1"' },
+    );
+    expect(closed.status).toBe(200);
+    expect(await closed.json()).toMatchObject({
+      installmentsTotal: 10,
+      installmentsPaid: 10,
+      version: 2,
+    });
+  });
+  it("loads and edits a legacy row whose trial ends after its billing date", async () => {
+    const cookie = await login("legacy-trial-api@example.test");
+    const seed = await pool.connect();
+    let id: string;
+    try {
+      await seed.query("BEGIN");
+      await seed.query(
+        "ALTER TABLE subscriptions DISABLE TRIGGER subscriptions_trial_end_before_billing",
+      );
+      ({
+        rows: [{ id }],
+      } = await seed.query<{ id: string }>(
+        `INSERT INTO subscriptions
+           (account_id, name, amount_in_minor_units, currency, cycle,
+            next_billing_date, next_billing_date_source, trial_end_date)
+         SELECT id, 'Legacy trial', 34900, 'THB', 'monthly',
+            DATE '2026-12-10', 'user-confirmed', DATE '2026-12-20'
+         FROM accounts WHERE email = 'legacy-trial-api@example.test'
+         RETURNING id`,
+      ));
+      await seed.query(
+        "ALTER TABLE subscriptions ENABLE TRIGGER subscriptions_trial_end_before_billing",
+      );
+      await seed.query("COMMIT");
+    } finally {
+      seed.release();
+    }
+
+    const listed = await call("/subscriptions", "GET", undefined, { cookie });
+    expect(listed.status).toBe(200);
+    expect(await listed.json()).toMatchObject([
+      { id, nextBillingDate: "2026-12-10", trialEndDate: "2026-12-20" },
+    ]);
+
+    const renamed = await call(
+      "/subscriptions/" + id,
+      "PATCH",
+      { name: "Legacy trial renamed", amountInMinorUnits: 39900 },
+      { cookie, "if-match": '"1"' },
+    );
+    expect(renamed.status).toBe(200);
+    expect(await renamed.json()).toMatchObject({
+      name: "Legacy trial renamed",
+      amountInMinorUnits: 39900,
+      nextBillingDate: "2026-12-10",
+      trialEndDate: "2026-12-20",
+      version: 2,
+    });
+
+    for (const patch of [
+      { nextBillingDate: "2026-12-11" },
+      { trialEndDate: "2026-12-21" },
+    ]) {
+      const rejected = await call("/subscriptions/" + id, "PATCH", patch, {
+        cookie,
+        "if-match": '"2"',
+      });
+      expect(rejected.status, JSON.stringify(patch)).toBe(400);
+    }
+
+    const fixed = await call(
+      "/subscriptions/" + id,
+      "PATCH",
+      { trialEndDate: "2026-12-09" },
+      { cookie, "if-match": '"2"' },
+    );
+    expect(fixed.status).toBe(200);
   });
   it("limits repeated requests by email and by source across addresses", async () => {
     for (let i = 0; i < 5; i++) await requestCode("limited@example.test");
