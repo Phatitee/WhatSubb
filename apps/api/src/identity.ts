@@ -121,6 +121,21 @@ function addDays(base: Date, days: number): Date {
   return new Date(base.getTime() + days * 86_400_000);
 }
 
+function newPendingCookie(now: Date) {
+  return token() + "." + addMinutes(now, codeExpiryMinutes).getTime();
+}
+
+function validPendingCookie(raw: string | null, now: Date): string | null {
+  const match = raw?.match(/^[A-Za-z0-9_-]{32,}\.(\d+)$/);
+  return match && Number(match[1]) > now.getTime() ? raw! : null;
+}
+
+function requirePendingCookie(raw: string | null, now: Date): string {
+  const pendingCookie = validPendingCookie(raw, now);
+  if (!pendingCookie) throw new UnauthorizedException({ error: "pending_expired" });
+  return pendingCookie;
+}
+
 async function withinLimit(
   db: PoolClient,
   bucket: string,
@@ -218,7 +233,7 @@ export class Identity {
     pending: PendingCredentials | null = null,
   ): Promise<{ id: string; code: string; pendingToken: string | null }> {
     const code = sixDigitCode();
-    const pendingToken = pending ? token() : null;
+    const pendingToken = pending ? newPendingCookie(now) : null;
     await db.query("DELETE FROM auth_codes WHERE expires_at <= $1", [now]);
     if (!pending) {
       await db.query(
@@ -315,13 +330,19 @@ export class Identity {
         displayName: name,
       });
     });
-    if (!issued) return token();
+    if (!issued) return newPendingCookie(now);
     void this.deliverCode(issued.id, email, issued.code, "verify_email");
     return issued.pendingToken!;
   }
 
-  async resendVerification(email: string, pendingToken: string | null, ip: string) {
+  async resendVerification(
+    email: string,
+    rawPendingCookie: string | null,
+    ip: string,
+  ): Promise<string> {
     const now = this.now();
+    const pendingCookie = requirePendingCookie(rawPendingCookie, now);
+    const nextPendingCookie = newPendingCookie(now);
     const issued = await transaction(this.options.pool, async (db) => {
       if (!(await withinLimit(db, "code:source:" + ip, 30, now))) {
         throw new HttpException("Too many requests", 429);
@@ -329,18 +350,18 @@ export class Identity {
       if (!(await withinLimit(db, "code:email:" + email, 5, now))) {
         throw new HttpException("Too many requests", 429);
       }
-      if (!pendingToken) return null;
       const code = sixDigitCode();
       const refreshed = await db.query<{ id: string }>(
-        `UPDATE auth_codes SET code_hash = $3, expires_at = $4
+        `UPDATE auth_codes SET code_hash = $3, expires_at = $4, pending_token_digest = $5
          WHERE pending_token_digest = $2 AND lower(email) = $1 AND purpose = 'verify_email'
            AND EXISTS (SELECT 1 FROM accounts WHERE lower(email) = $1 AND NOT email_verified)
          RETURNING id`,
         [
           email,
-          digest(pendingToken),
+          digest(pendingCookie),
           codeDigest("verify_email", email, code),
           addMinutes(now, codeExpiryMinutes),
+          digest(nextPendingCookie),
         ],
       );
       return refreshed.rowCount ? { id: refreshed.rows[0].id, code } : null;
@@ -348,18 +369,19 @@ export class Identity {
     if (issued) {
       void this.deliverCode(issued.id, email, issued.code, "verify_email");
     }
+    return nextPendingCookie;
   }
 
   async verifyEmail(
     email: string,
     code: string,
-    pendingToken: string | null,
+    rawPendingCookie: string | null,
     ip: string,
   ): Promise<string> {
     const now = this.now();
+    const pendingCookie = requirePendingCookie(rawPendingCookie, now);
     const session = await transaction(this.options.pool, async (db) => {
       await reserveAttempt(db, "code_fail", ip, email, now);
-      if (!pendingToken) return null;
       const consumed = await db.query<{
         pending_password_hash: string | null;
         pending_display_name: string | null;
@@ -368,7 +390,7 @@ export class Identity {
          WHERE lower(email) = $1 AND purpose = 'verify_email' AND code_hash = $2 AND expires_at > $3
            AND pending_token_digest = $4
          RETURNING pending_password_hash, pending_display_name`,
-        [email, codeDigest("verify_email", email, code), now, digest(pendingToken)],
+        [email, codeDigest("verify_email", email, code), now, digest(pendingCookie)],
       );
       if (!consumed.rowCount) return null;
       await db.query(
@@ -400,7 +422,7 @@ export class Identity {
   async login(
     email: string,
     password: string,
-    pendingToken: string | null,
+    rawPendingCookie: string | null,
     ip: string,
   ): Promise<{ session: string } | { pendingToken: string }> {
     const now = this.now();
@@ -421,7 +443,7 @@ export class Identity {
     const candidates = account
       ? account.email_verified
         ? [{ passwordHash: account.password_hash, displayName: account.display_name }]
-        : await this.unverifiedCredentials(account, email, pendingToken, now)
+        : await this.unverifiedCredentials(account, email, rawPendingCookie, now)
       : [];
     let matched: PendingCredentials | null = null;
     for (const candidate of candidates) {
@@ -465,30 +487,37 @@ export class Identity {
   private async unverifiedCredentials(
     account: { password_hash: string | null; display_name: string | null },
     email: string,
-    pendingToken: string | null,
+    rawPendingCookie: string | null,
     now: Date,
   ): Promise<PendingCredentials[]> {
+    const pendingCookie = validPendingCookie(rawPendingCookie, now);
     const pending = await this.options.pool.query<{
-      own: boolean;
-      pending_password_hash: string | null;
+      pending_password_hash: string;
       pending_display_name: string | null;
     }>(
-      `SELECT coalesce(pending_token_digest = $3, false) AS own, pending_password_hash, pending_display_name
+      `SELECT pending_password_hash, pending_display_name
        FROM auth_codes
        WHERE lower(email) = $1 AND purpose = 'verify_email' AND expires_at > $2
          AND pending_password_hash IS NOT NULL
-       ORDER BY created_at DESC
+       ORDER BY coalesce(pending_token_digest = $3, false) DESC, created_at DESC
        LIMIT 20`,
-      [email, now, pendingToken ? digest(pendingToken) : null],
+      [email, now, pendingCookie && digest(pendingCookie)],
     );
-    if (!pending.rowCount) {
-      return [{ passwordHash: account.password_hash, displayName: account.display_name }];
-    }
-    const own = pending.rows.filter((row) => row.own);
-    return (own.length ? own : pending.rows).map((row) => ({
+    const candidates = pending.rows.map((row) => ({
       passwordHash: row.pending_password_hash,
       displayName: row.pending_display_name,
     }));
+    if (account.password_hash) {
+      candidates.push({
+        passwordHash: account.password_hash,
+        displayName: account.display_name,
+      });
+    }
+    return candidates.filter(
+      (candidate, index) =>
+        candidates.findIndex((other) => other.passwordHash === candidate.passwordHash) ===
+        index,
+    );
   }
 
   async forgotPassword(email: string, ip: string) {
@@ -800,9 +829,12 @@ export class IdentityController {
   ) {
     const { email } = fields(input, ["email"]);
     const cleanEmail = normalizeEmail(email);
-    const pendingToken = readCookie(req, pendingCookieName);
-    await this.identity.resendVerification(cleanEmail, pendingToken, clientIp(req));
-    if (pendingToken) this.setPendingCookie(res, pendingToken);
+    const pendingCookie = await this.identity.resendVerification(
+      cleanEmail,
+      readCookie(req, pendingCookieName),
+      clientIp(req),
+    );
+    this.setPendingCookie(res, pendingCookie);
     return { accepted: true };
   }
 

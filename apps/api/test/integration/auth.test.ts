@@ -335,20 +335,92 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
     expect(await resend.json()).toEqual({ accepted: true });
     expect(sentEmails).toHaveLength(3);
     const resent = sentEmails[2].code;
-    await expectVictimOwnsAccount(await verifyAs(victim.cookie, resent));
+    const rotated = pendingCookieFrom(resend)!;
+    expect(rotated).toBeTruthy();
+    expect(rotated).not.toBe(victim.cookie);
+    expect((await verifyAs(victim.cookie, resent)).status).toBe(401);
+    await expectVictimOwnsAccount(await verifyAs(rotated, resent));
   });
 
-  it("resending without the signup browser's cookie sends no code", async () => {
-    await signUp("Victim", "victim-password");
+  it("resending or verifying without a live sign-up window answers pending_expired and sends nothing", async () => {
+    const victim = await signUp("Victim", "victim-password");
+    for (const cookie of ["", victim.cookie]) {
+      if (cookie) currentTime = new Date(currentTime.getTime() + 10 * 60 * 1000 + 1000);
+      const resend = await call(
+        "/auth/resend-verification",
+        "POST",
+        { email: "victim@example.test" },
+        { cookie },
+      );
+      expect(resend.status).toBe(401);
+      expect(await resend.json()).toEqual({ error: "pending_expired" });
+      const verify = await verifyAs(cookie, victim.code);
+      expect(verify.status).toBe(401);
+      expect(await verify.json()).toEqual({ error: "pending_expired" });
+    }
+    expect(sentEmails).toHaveLength(1);
+  });
+
+  it("resending for an email nobody is signing up looks the same as a real resend", async () => {
+    const victim = await signUp("Victim", "victim-password");
     const resend = await call(
       "/auth/resend-verification",
       "POST",
-      { email: "victim@example.test" },
-      { cookie: "" },
+      { email: "nobody@example.test" },
+      { cookie: victim.cookie },
     );
     expect(resend.status).toBe(202);
     expect(await resend.json()).toEqual({ accepted: true });
+    expect(pendingCookieFrom(resend)).toBeTruthy();
     expect(sentEmails).toHaveLength(1);
+  });
+
+  it("the owner's password still opens verification after their window expires and someone else signs up", async () => {
+    await signUp("Victim", "victim-password");
+    currentTime = new Date(currentTime.getTime() + 11 * 60 * 1000);
+    await signUp("Attacker", "attacker-password");
+    const login = await call(
+      "/auth/login",
+      "POST",
+      { email: "victim@example.test", password: "victim-password" },
+      { cookie: "" },
+    );
+    expect(login.status).toBe(403);
+    expect(await login.json()).toEqual({ error: "verification_required" });
+    const loginCookie = pendingCookieFrom(login)!;
+    expect(loginCookie).toBeTruthy();
+    await expectVictimOwnsAccount(
+      await verifyAs(loginCookie, sentEmails[sentEmails.length - 1].code),
+    );
+  });
+
+  it("signing up again after the window expires lets the newer password verify", async () => {
+    await call("/auth/signup", "POST", {
+      name: "Ploy",
+      email: "ploy@example.test",
+      password: "first-password",
+      consent: true,
+    });
+    currentTime = new Date(currentTime.getTime() + 11 * 60 * 1000);
+    await call("/auth/signup", "POST", {
+      name: "Ploy",
+      email: "ploy@example.test",
+      password: "second-password",
+      consent: true,
+    });
+    const verify = await call("/auth/verify-email", "POST", {
+      email: "ploy@example.test",
+      code: sentEmails[1].code,
+    });
+    expect(verify.status).toBe(204);
+    expect(
+      (await call("/auth/login", "POST", { email: "ploy@example.test", password: "second-password" }))
+        .status,
+    ).toBe(204);
+    expect(
+      (await call("/auth/login", "POST", { email: "ploy@example.test", password: "first-password" }))
+        .status,
+    ).toBe(401);
   });
 
   it("the owner can still sign in to an unverified account after a later signup by someone else", async () => {

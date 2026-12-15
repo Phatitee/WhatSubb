@@ -47,6 +47,7 @@ export function AuthFlow() {
   const [forgotStep, setForgotStep] = useState<ForgotStep>("email");
   const [email, setEmail] = useState("");
   const [emailLocked, setEmailLocked] = useState(false);
+  const [pendingExpired, setPendingExpired] = useState(false);
   const [resetCode, setResetCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -83,6 +84,7 @@ export function AuthFlow() {
     setForgotStep("email");
     setShowPassword(false);
     setError("");
+    setPendingExpired(false);
     if (!keepMessage) setStatus("");
     const url = next === "signin" ? "/login/" : `/login/?mode=${next}`;
     window.history.replaceState(null, "", url);
@@ -170,6 +172,22 @@ export function AuthFlow() {
     }
   }
 
+  function isPendingExpired(e: unknown) {
+    if (
+      e instanceof ApiError &&
+      e.status === 401 &&
+      e.code === "pending_expired"
+    ) {
+      setStatus("");
+      setPendingExpired(true);
+      setError(
+        "หน้าต่างยืนยันอีเมลหมดอายุแล้ว กรุณาเข้าสู่ระบบหรือสมัครสมาชิกใหม่อีกครั้ง",
+      );
+      return true;
+    }
+    return false;
+  }
+
   async function handleVerifyEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -182,7 +200,9 @@ export function AuthFlow() {
       broadcastSession();
       window.location.replace("/app/");
     } catch (e) {
-      if (e instanceof ApiError && e.status === 429) {
+      if (isPendingExpired(e)) {
+        return;
+      } else if (e instanceof ApiError && e.status === 429) {
         setError("ลองยืนยันบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่");
       } else if (e instanceof ApiError && e.status === 401) {
         setError("รหัสไม่ถูกต้องหรือหมดอายุ กรุณาตรวจสอบหรือขอรหัสใหม่");
@@ -207,7 +227,9 @@ export function AuthFlow() {
       await api("/auth/resend-verification", "POST", { email: targetEmail });
       setStatus("ส่งรหัสยืนยัน 6 หลักใหม่ไปที่อีเมลของคุณแล้ว");
     } catch (e) {
-      if (e instanceof ApiError && e.status === 429) {
+      if (isPendingExpired(e)) {
+        return;
+      } else if (e instanceof ApiError && e.status === 429) {
         setError("ขอรหัสบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่");
       } else {
         setError("ส่งรหัสใหม่ไม่สำเร็จ กรุณาลองอีกครั้ง");
@@ -556,21 +578,42 @@ export function AuthFlow() {
                 </button>
               </form>
               <div className="authLinks">
-                <button
-                  type="button"
-                  className="textLink"
-                  disabled={busy}
-                  onClick={() => void handleResendVerify()}
-                >
-                  ส่งรหัสใหม่
-                </button>
-                <button
-                  type="button"
-                  className="textLink"
-                  onClick={() => switchMode("signin")}
-                >
-                  กลับไปหน้าเข้าสู่ระบบ
-                </button>
+                {pendingExpired ? (
+                  <>
+                    <button
+                      type="button"
+                      className="textLink"
+                      onClick={() => switchMode("signin")}
+                    >
+                      เข้าสู่ระบบ
+                    </button>
+                    <button
+                      type="button"
+                      className="textLink"
+                      onClick={() => switchMode("signup")}
+                    >
+                      สมัครสมาชิก
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="textLink"
+                      disabled={busy}
+                      onClick={() => void handleResendVerify()}
+                    >
+                      ส่งรหัสใหม่
+                    </button>
+                    <button
+                      type="button"
+                      className="textLink"
+                      onClick={() => switchMode("signin")}
+                    >
+                      กลับไปหน้าเข้าสู่ระบบ
+                    </button>
+                  </>
+                )}
               </div>
             </>
           )}
