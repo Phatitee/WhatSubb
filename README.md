@@ -49,8 +49,8 @@ API ยืนยันตัวตนประกอบด้วย `POST /auth/
 
 | Phase | สถานะและขอบเขต |
 |---|---|
-| 1 · Manual Tracker | มีเว็บใช้งานได้ เพิ่มรายการเองในเบราว์เซอร์ รองรับ THB/USD และรอบรายเดือนหรือรายปี |
-| 2 · บัญชีและอีเมล | มี NestJS API สำหรับยืนยันอีเมล จัดการ session และ CRUD รายการตามบัญชีบน PostgreSQL หน้า Tracker เชื่อมกับบัญชีแล้ว งานถัดไปคือย้ายข้อมูลเดิม |
+| 1 · Manual Tracker | มีเว็บใช้งานได้ เพิ่มรายการเองหลังเข้าสู่ระบบ รองรับ THB/USD และรอบรายเดือนหรือรายปี |
+| 2 · บัญชีและอีเมล | มี NestJS API สำหรับยืนยันอีเมล จัดการ session และ CRUD รายการตามบัญชีบน PostgreSQL มีหน้าแรก สมัครและเข้าสู่ระบบด้วยรหัสผ่านหรือ Google หน้า Tracker (`/app/`) ใช้ได้เฉพาะเมื่อเข้าสู่ระบบ |
 | 3 · Dashboard | อยู่ในแผนสำหรับเว็บ ครอบคลุมบิลใกล้ถึงกำหนด การทบทวน ประวัติยอดจ่าย และผลจำลองถ้าไม่ต่อ |
 | 4 · AI, Gmail และราคา | ข้อเสนอสำหรับอ่านอีเมล ให้ผู้ใช้ตรวจข้อมูลก่อนบันทึก และเทียบข้อเสนอราคา การเชื่อม Gmail สาธารณะขึ้นกับการตรวจตามสิทธิ์ที่ใช้จริง |
 
@@ -71,7 +71,7 @@ API ยืนยันตัวตนประกอบด้วย `POST /auth/
 | คำสั่ง | ขอบเขต |
 |---|---|
 | `npm test` | Vitest และ Cucumber |
-| `npm run test:bdd` | Cucumber ที่รันได้ปัจจุบันมีฉาก Phase 1 ใน [`tests/bdd/tracker.feature`](tests/bdd/tracker.feature) |
+| `npm run test:bdd` | Cucumber ที่รันได้ปัจจุบันอยู่ใน [`tests/bdd/tracker.feature`](tests/bdd/tracker.feature) และ [`tests/bdd/auth.feature`](tests/bdd/auth.feature) |
 | `npm run test:types` | ตรวจ TypeScript ใช้หลัง build เมื่อต้องตรวจชนิดข้อมูลที่ Next.js สร้าง |
 | `npm run test:e2e` | Playwright ทดสอบ static build ทั้งเดสก์ท็อปและมือถือจำลอง เตรียมด้วย `npx playwright install chromium` และ `npm run build` |
 | `npm run test:account` | ตรวจ Tracker สอง session ด้วย Chromium, NestJS และ PostgreSQL จริง ต้องมี Docker, Chromium และ static build |
