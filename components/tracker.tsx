@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useRef, type FormEvent } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   api,
   ApiError,
@@ -15,12 +15,18 @@ import {
 } from "@phosphor-icons/react";
 import {
   type Bill,
-  getUpcomingBills,
+  daysUntil,
+  getNextDueDate,
+  getUpcomingEntries,
+  isBillClosed,
+  isEstimatedBill,
+  isInTrial,
   isValidBill,
-  maxBillAmount,
   money,
-  monthlyTotalsByCurrency,
+  monthlyAverageMinorUnits,
+  monthlyTotalMinorUnitsByCurrency,
 } from "../lib/bills";
+import { BillForm } from "./bill-form";
 
 const storageKey = "whatsubb.bills.v2";
 const legacyKey = "whatsubb.bills.v1";
@@ -41,6 +47,36 @@ function localToday() {
     String(now.getDate()).padStart(2, "0"),
   ].join("-");
 }
+
+function cycleLabel(bill: Bill): string {
+  switch (bill.cycle) {
+    case "monthly":
+      return "ต่อเดือน";
+    case "annual":
+      return "ต่อปี";
+    case "weekly":
+      return "ต่อสัปดาห์";
+    case "every_n_months":
+      return `ทุก ${bill.cycleInterval} เดือน`;
+    case "every_n_years":
+      return `ทุก ${bill.cycleInterval} ปี`;
+    case "installments":
+      return `ต่องวด (${bill.installmentsPaid ?? 0}/${bill.installmentsTotal} งวด)`;
+    case "variable":
+      return "ต่อเดือน · ประมาณการ";
+    case "custom_dates":
+      return `ต่อปี (${bill.customDates?.length ?? 0} วัน)`;
+    case "one_time":
+      return "จ่ายครั้งเดียว";
+  }
+}
+
+function trialCountdown(today: string, trialEndDate: string): string {
+  const days = daysUntil(today, trialEndDate);
+  if (days <= 0) return "หมดทดลองวันนี้";
+  return `อีก ${days} วันหมดทดลอง`;
+}
+
 export function Tracker({
   accountMode,
   onExpired,
@@ -146,36 +182,25 @@ export function Tracker({
     setError("");
     setNotice("");
   }
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const amount = String(fields.get("amount"));
-    const item: Bill = {
-      id: editing?.id ?? crypto.randomUUID(),
-      name: String(fields.get("name")).trim(),
-      amountInMinorUnits: Math.round(Number(amount) * 100),
-      currency: fields.get("currency") as Bill["currency"],
-      cycle: fields.get("cycle") as Bill["cycle"],
-      nextBillingDate: String(fields.get("nextBillingDate") ?? ""),
-    };
-    if (!/^\d+(\.\d{1,2})?$/.test(amount) || !isValidBill(item)) {
-      setError("กรุณาตรวจชื่อบริการ ยอดเงิน และวันที่ก่อนบันทึก");
-      return;
-    }
+  async function submitBill(item: Bill) {
     if (accountMode) {
-      const { name, amountInMinorUnits, currency, cycle, nextBillingDate } =
-        item;
       const payload = {
-        name,
-        amountInMinorUnits,
-        currency,
-        cycle,
-        nextBillingDate: nextBillingDate || null,
-        nextBillingDateSource: nextBillingDate
-          ? editing?.nextBillingDate === nextBillingDate
+        name: item.name,
+        amountInMinorUnits: item.amountInMinorUnits,
+        currency: item.currency,
+        cycle: item.cycle,
+        nextBillingDate: item.nextBillingDate || null,
+        nextBillingDateSource: item.nextBillingDate
+          ? editing?.nextBillingDate === item.nextBillingDate
             ? editing.nextBillingDateSource
             : "user-confirmed"
           : null,
+        trialEndDate: item.trialEndDate || null,
+        cycleInterval: item.cycleInterval ?? null,
+        installmentsTotal: item.installmentsTotal ?? null,
+        installmentsPaid: item.installmentsPaid ?? null,
+        variableRecentAmounts: item.variableRecentAmounts ?? null,
+        customDates: item.customDates ?? null,
       };
       await mutate(async () => {
         const response = editing
@@ -242,8 +267,9 @@ export function Tracker({
     )
       setFormOpen(false);
   }
-  const totals = monthlyTotalsByCurrency(bills);
-  const upcoming = getUpcomingBills(bills, today);
+  const totals = monthlyTotalMinorUnitsByCurrency(bills);
+  const upcoming = getUpcomingEntries(bills, today);
+  const closedCount = bills.filter(isBillClosed).length;
   return (
     <>
       <div className="workspace">
@@ -254,16 +280,19 @@ export function Tracker({
           </h2>
           <div className="summaryNumbers" aria-live="polite">
             {totals.size ? (
-              Array.from(totals, ([currency, amount]) => (
+              Array.from(totals, ([currency, minorUnits]) => (
                 <strong key={currency}>
-                  {money(amount, currency)} <small>{currency}</small>
+                  {money(minorUnits / 100, currency)} <small>{currency}</small>
                 </strong>
               ))
             ) : (
               <strong>{ready ? "฿0.00" : "…"}</strong>
             )}
           </div>
-          <p>{bills.length} บริการ</p>
+          <p>
+            {bills.length} บริการ
+            {closedCount > 0 ? ` · ปิดรายการ ${closedCount}` : ""}
+          </p>
         </section>
         <section className="controls upcoming">
           <h2>
@@ -271,20 +300,62 @@ export function Tracker({
           </h2>
           {upcoming.length ? (
             <ul>
-              {upcoming.map((b) => (
-                <li key={b.id}>
-                  <span>
-                    <b>{b.name}</b>
-                    <small>{asDate(b.nextBillingDate)}</small>
-                  </span>
-                  <b>
-                    {money(b.amountInMinorUnits / 100, b.currency)} {b.currency}
-                  </b>
-                </li>
-              ))}
+              {upcoming.map((entry) => {
+                const b = entry.bill;
+                return (
+                  <li key={b.id}>
+                    <span>
+                      <span className="billTitleRow">
+                        <b>{b.name}</b>
+                        {entry.inTrial && (
+                          <em className="badge badgeTrial">ช่วงทดลองใช้</em>
+                        )}
+                        {entry.isEstimate && (
+                          <em className="badge badgeEstimate">ประมาณการ</em>
+                        )}
+                        {b.cycle === "one_time" && (
+                          <em className="badge">ครั้งเดียว</em>
+                        )}
+                      </span>
+                      {entry.inTrial && entry.trialEndDate ? (
+                        <small>
+                          {trialCountdown(today, entry.trialEndDate)} · หมดทดลอง{" "}
+                          {asDate(entry.trialEndDate)}
+                          {entry.dueDate
+                            ? ` · เริ่มเก็บจริง ${asDate(entry.dueDate)}`
+                            : ""}
+                        </small>
+                      ) : (
+                        entry.dueDate && (
+                          <small>
+                            {asDate(entry.dueDate)}
+                            {b.cycle === "installments"
+                              ? ` · งวดที่ ${(b.installmentsPaid ?? 0) + 1}/${b.installmentsTotal}`
+                              : ""}
+                          </small>
+                        )
+                      )}
+                    </span>
+                    <span className="upcomingCost">
+                      <b>
+                        {money(entry.amountInMinorUnits / 100, b.currency)}{" "}
+                        {b.currency}
+                      </b>
+                      {entry.inTrial && (
+                        <small>
+                          {entry.dueDate ? "เริ่มเก็บจริง" : "หลังหมดทดลอง"}
+                        </small>
+                      )}
+                      {!entry.inTrial && entry.isEstimate && (
+                        <small>ประมาณการ</small>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           ) : (
-            <p>เมื่อเพิ่มวันเรียกเก็บ จะเห็นบิลที่กำลังจะถึงกำหนดที่นี่</p>
+            <p>เมื่อเพิ่มวันเรียกเก็บหรือวันหมดทดลองใช้ จะเห็นรายการที่ใกล้ถึงกำหนดที่นี่</p>
           )}
         </section>
       </div>
@@ -305,76 +376,20 @@ export function Tracker({
           </button>
         </div>
         {formOpen && (
-          <form key={editing?.id ?? "new"} className="manual" onSubmit={submit}>
-            <h3>{editing ? "แก้ไขบริการ" : "เพิ่มบริการ"}</h3>
-            <label>
-              ชื่อบริการ
-              <input
-                name="name"
-                ref={nameInput}
-                maxLength={120}
-                required
-                defaultValue={editing?.name}
-              />
-            </label>
-            <label>
-              ยอดต่อรอบ
-              <input
-                name="amount"
-                type="number"
-                min=".01"
-                max={maxBillAmount}
-                step=".01"
-                required
-                defaultValue={
-                  editing ? editing.amountInMinorUnits / 100 : undefined
-                }
-              />
-            </label>
-            <label>
-              สกุลเงิน
-              <select name="currency" defaultValue={editing?.currency ?? "THB"}>
-                <option>THB</option>
-                <option>USD</option>
-              </select>
-            </label>
-            <label>
-              รอบบิล
-              <select name="cycle" defaultValue={editing?.cycle ?? "monthly"}>
-                <option value="monthly">รายเดือน</option>
-                <option value="annual">รายปี</option>
-              </select>
-            </label>
-            <label>
-              วันเรียกเก็บครั้งถัดไป (ไม่บังคับ)
-              <input
-                name="nextBillingDate"
-                type="date"
-                defaultValue={editing?.nextBillingDate}
-              />
-            </label>
-            {error && (
-              <p role="alert" className="message formError">
-                {error}
-              </p>
-            )}
-            <div className="actions">
-              <button disabled={busy || stale} className="primary">
-                บันทึกบริการ
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                className="secondary"
-                onClick={() => {
-                  setFormOpen(false);
-                  setError("");
-                }}
-              >
-                ยกเลิก
-              </button>
-            </div>
-          </form>
+          <BillForm
+            key={editing?.id ?? "new"}
+            editing={editing}
+            busy={busy}
+            stale={stale}
+            error={error}
+            nameInput={nameInput}
+            onError={setError}
+            onCancel={() => {
+              setFormOpen(false);
+              setError("");
+            }}
+            onSubmit={submitBill}
+          />
         )}
         {error && !formOpen && (
           <p role="alert" className="message">
@@ -403,43 +418,85 @@ export function Tracker({
                 : "กำลังเปิดรายการที่บันทึกไว้"}
           </p>
         ) : (
-          bills.map((b) => (
-            <article key={b.id}>
-              <div>
-                <b>{b.name}</b>
-                {b.nextBillingDate && (
-                  <small>
-                    {b.nextBillingDate < today ? "เลยกำหนด " : "วันบิล "}
-                    {asDate(b.nextBillingDate)}
-                  </small>
-                )}
-              </div>
-              <div>
-                <b>
-                  {money(b.amountInMinorUnits / 100, b.currency)} {b.currency}
-                </b>
-                <small>{b.cycle === "annual" ? "ต่อปี" : "ต่อเดือน"}</small>
-              </div>
-              <div className="billActions">
-                <button
-                  disabled={busy || stale}
-                  className="iconButton"
-                  aria-label={"แก้ไข " + b.name}
-                  onClick={(event) => openForm(b, event.currentTarget)}
-                >
-                  <PencilSimpleIcon />
-                </button>
-                <button
-                  disabled={busy || stale}
-                  className="iconButton"
-                  aria-label={"ลบ " + b.name}
-                  onClick={() => void remove(b)}
-                >
-                  <TrashIcon />
-                </button>
-              </div>
-            </article>
-          ))
+          bills.map((b) => {
+            const closed = isBillClosed(b);
+            const inTrial = !closed && isInTrial(b, today);
+            const estimated = isEstimatedBill(b);
+            const dueDate = today ? getNextDueDate(b, today) : b.nextBillingDate || null;
+            const avgMinor = monthlyAverageMinorUnits(b);
+            const displayAmount =
+              b.cycle === "variable" ? avgMinor : b.amountInMinorUnits;
+            return (
+              <article key={b.id} className={closed ? "billClosed" : undefined}>
+                <div>
+                  <span className="billTitleRow">
+                    <b>{b.name}</b>
+                    {inTrial && <em className="badge badgeTrial">ช่วงทดลองใช้</em>}
+                    {estimated && <em className="badge badgeEstimate">ประมาณการ</em>}
+                    {closed && <em className="badge badgeClosed">ปิดรายการ</em>}
+                  </span>
+                  {inTrial && b.trialEndDate ? (
+                    <small>
+                      หมดทดลอง {asDate(b.trialEndDate)}
+                      {b.nextBillingDate
+                        ? ` · เริ่มเก็บเงินจริง ${asDate(b.nextBillingDate)}`
+                        : ""}
+                    </small>
+                  ) : closed ? (
+                    <small>
+                      ผ่อนครบ {b.installmentsTotal}/{b.installmentsTotal} งวดแล้ว
+                    </small>
+                  ) : (
+                    dueDate && (
+                      <small>
+                        {dueDate < today ? "เลยกำหนด " : "วันบิล "}
+                        {asDate(dueDate)}
+                      </small>
+                    )
+                  )}
+                </div>
+                <div className="billCost">
+                  <b>
+                    {money(displayAmount / 100, b.currency)} {b.currency}
+                  </b>
+                  <small>{cycleLabel(b)}</small>
+                  {b.cycle === "one_time" ? (
+                    <small className="billAverage">ไม่นับในยอดเฉลี่ย</small>
+                  ) : closed ? (
+                    <small className="billAverage">ไม่นับในยอดเฉลี่ย</small>
+                  ) : b.cycle === "variable" ? (
+                    b.variableRecentAmounts?.length ? (
+                      <small className="billAverage">
+                        เฉลี่ยจาก {Math.min(3, b.variableRecentAmounts.length)} รอบล่าสุด
+                      </small>
+                    ) : null
+                  ) : b.cycle !== "monthly" && b.cycle !== "installments" ? (
+                    <small className="billAverage">
+                      เฉลี่ย {money(avgMinor / 100, b.currency)}/เดือน
+                    </small>
+                  ) : null}
+                </div>
+                <div className="billActions">
+                  <button
+                    disabled={busy || stale}
+                    className="iconButton"
+                    aria-label={"แก้ไข " + b.name}
+                    onClick={(event) => openForm(b, event.currentTarget)}
+                  >
+                    <PencilSimpleIcon />
+                  </button>
+                  <button
+                    disabled={busy || stale}
+                    className="iconButton"
+                    aria-label={"ลบ " + b.name}
+                    onClick={() => void remove(b)}
+                  >
+                    <TrashIcon />
+                  </button>
+                </div>
+              </article>
+            );
+          })
         )}
       </section>
     </>

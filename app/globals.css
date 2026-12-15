@@ -893,3 +893,112 @@ html {
   margin-bottom: 1.25rem;
   overflow-wrap: anywhere;
 }
+.billTitleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  background: var(--soft);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+.badgeTrial {
+  background: var(--tint);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.badgeEstimate {
+  background: #f5efe0;
+  color: #6b4e16;
+  border-color: #d6c18f;
+}
+.badgeClosed {
+  opacity: 0.75;
+}
+.billClosed {
+  opacity: 0.72;
+}
+.billCost,
+.upcomingCost {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.upcomingCost {
+  flex-shrink: 0;
+}
+.billAverage {
+  color: var(--accent);
+}
+.formSection {
+  grid-column: 1 / -1;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.formSection legend {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 0 6px;
+}
+.formHint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.variableGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.customDatesList {
+  display: grid;
+  gap: 10px;
+}
+.customDateRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.7fr) minmax(0, 1.2fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.customDatesFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  .badgeEstimate {
+    background: #382f1b;
+    color: #f0d799;
+    border-color: #705c31;
+  }
+}
+@media (max-width: 767px) {
+  .variableGrid,
+  .customDateRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .upcoming li {
+    flex-wrap: wrap;
+  }
+  .upcomingCost {
+    margin-left: auto;
+  }
+  .billCost {
+    text-align: left;
+  }
+}
