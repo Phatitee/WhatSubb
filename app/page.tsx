@@ -239,7 +239,7 @@ export default function Home() {
               <li>
                 <LockSimpleIcon size={20} weight="bold" aria-hidden="true" />
                 <div>
-                  <strong>เข้ารหัสรหัสผ่านด้วยมาตรฐาน scrypt</strong>
+                  <strong>รหัสผ่านถูกเข้ารหัส ไม่มีใครเห็นได้แม้แต่ทีมเรา</strong>
                   <p>
                     ไม่เก็บรหัสผ่านในรูปข้อความธรรมดา
                     พร้อมระบบจำกัดการลองรหัสผิดเพื่อป้องกันการเดารหัสผ่าน

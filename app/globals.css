@@ -326,10 +326,6 @@ summary:focus-visible {
   background: #e9eee5;
   border-radius: 9px;
 }
-.serviceIcon.netflix,
-.serviceIcon.spotify {
-  background: #16221b;
-}
 .receiptRow b,
 .receiptRow small,
 .billList small {

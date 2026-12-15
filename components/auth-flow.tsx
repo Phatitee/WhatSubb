@@ -46,6 +46,7 @@ export function AuthFlow() {
   const [mode, setMode] = useState<AuthMode>("signin");
   const [forgotStep, setForgotStep] = useState<ForgotStep>("email");
   const [email, setEmail] = useState("");
+  const [emailLocked, setEmailLocked] = useState(false);
   const [resetCode, setResetCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -72,6 +73,8 @@ export function AuthFlow() {
       setError("ยกเลิกการเข้าสู่ระบบด้วย Google");
     } else if (oauthError === "google_unavailable") {
       setError("ยังไม่เปิดใช้งานการเข้าสู่ระบบด้วย Google ในขณะนี้");
+    } else if (oauthError === "google_failed") {
+      setError("เข้าสู่ระบบด้วย Google ไม่สำเร็จ กรุณาลองอีกครั้ง");
     }
   }, []);
 
@@ -104,6 +107,7 @@ export function AuthFlow() {
         e.code === "verification_required"
       ) {
         setEmail(enteredEmail);
+        setEmailLocked(true);
         setStatus(
           "บัญชียังไม่ยืนยันอีเมล ส่งรหัสยืนยัน 6 หลักใหม่ไปที่อีเมลของคุณแล้ว",
         );
@@ -150,6 +154,7 @@ export function AuthFlow() {
         consent: true,
       });
       setEmail(enteredEmail);
+      setEmailLocked(true);
       setStatus(`ส่งรหัสยืนยัน 6 หลักไปที่ ${enteredEmail} แล้ว กรุณาตรวจอีเมล`);
       switchMode("verify", true);
     } catch (e) {
@@ -168,11 +173,7 @@ export function AuthFlow() {
   async function handleVerifyEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const targetEmail = (
-      email || String(data.get("email") ?? "")
-    )
-      .trim()
-      .toLowerCase();
+    const targetEmail = email.trim().toLowerCase();
     const code = String(data.get("code") ?? "").trim();
     setBusy(true);
     setError("");
@@ -194,7 +195,8 @@ export function AuthFlow() {
   }
 
   async function handleResendVerify() {
-    if (!email) {
+    const targetEmail = email.trim().toLowerCase();
+    if (!targetEmail) {
       setError("กรุณากรอกอีเมลก่อนขอรหัสใหม่");
       return;
     }
@@ -202,7 +204,7 @@ export function AuthFlow() {
     setError("");
     setStatus("");
     try {
-      await api("/auth/resend-verification", "POST", { email });
+      await api("/auth/resend-verification", "POST", { email: targetEmail });
       setStatus("ส่งรหัสยืนยัน 6 หลักใหม่ไปที่อีเมลของคุณแล้ว");
     } catch (e) {
       if (e instanceof ApiError && e.status === 429) {
@@ -505,7 +507,7 @@ export function AuthFlow() {
                 <h1>ยืนยันอีเมล</h1>
                 <p>
                   กรอกรหัส 6 หลักที่ส่งไปที่{" "}
-                  <strong>{email || "อีเมลของคุณ"}</strong> ภายใน 10 นาที
+                  <strong>{emailLocked ? email : "อีเมลของคุณ"}</strong> ภายใน 10 นาที
                 </p>
               </header>
               {status && (
@@ -519,7 +521,7 @@ export function AuthFlow() {
                 </p>
               )}
               <form className="authForm" onSubmit={handleVerifyEmail}>
-                {!email && (
+                {!emailLocked && (
                   <div className="authField">
                     <label htmlFor="verify-email">อีเมล</label>
                     <input
@@ -527,6 +529,8 @@ export function AuthFlow() {
                       name="email"
                       type="email"
                       autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
                       required
                     />
                   </div>

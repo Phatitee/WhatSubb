@@ -138,27 +138,32 @@ async function withinLimit(
   return result.rows[0].requests <= maximum;
 }
 
-async function isRateLimited(
+async function reserveAttempt(
   db: PoolClient,
-  bucket: string,
-  maximum: number,
+  kind: "login_fail" | "code_fail",
+  ip: string,
+  email: string,
   now: Date,
 ) {
-  const cutoff = addMinutes(now, -rateWindowMinutes);
-  const result = await db.query(
-    `SELECT requests FROM login_rate_limits WHERE bucket = $1 AND starts_at > $2`,
-    [digest(bucket), cutoff],
-  );
-  return (result.rows[0]?.requests ?? 0) >= maximum;
+  if (
+    !(await withinLimit(db, kind + ":source:" + ip, 30, now)) ||
+    !(await withinLimit(db, kind + ":email:" + email, 5, now))
+  ) {
+    throw new HttpException("Too many requests", 429);
+  }
 }
 
-async function recordLimitHit(
+async function releaseAttempt(
   db: PoolClient,
-  bucket: string,
-  maximum: number,
-  now: Date,
+  kind: "login_fail" | "code_fail",
+  ip: string,
+  email: string,
 ) {
-  await withinLimit(db, bucket, maximum, now);
+  await db.query(
+    "UPDATE login_rate_limits SET requests = greatest(requests - 1, 0) WHERE bucket = $1",
+    [digest(kind + ":source:" + ip)],
+  );
+  await clearLimit(db, kind + ":email:" + email);
 }
 
 async function clearLimit(db: PoolClient, bucket: string) {
@@ -224,18 +229,24 @@ export class Identity {
     email: string,
     code: string,
     purpose: CodePurpose,
-  ) {
+  ): Promise<boolean> {
     try {
       await this.options.sendCode(email, code, purpose);
+      return true;
     } catch (error) {
       console.error(
         "auth code delivery failed:",
         error instanceof Error ? error.message : error,
       );
-      await this.options.pool.query("DELETE FROM auth_codes WHERE id = $1", [
-        codeId,
-      ]);
-      throw new ServiceUnavailableException();
+      await this.options.pool
+        .query("DELETE FROM auth_codes WHERE id = $1", [codeId])
+        .catch((cleanupError: unknown) =>
+          console.error(
+            "auth code cleanup failed:",
+            cleanupError instanceof Error ? cleanupError.message : cleanupError,
+          ),
+        );
+      return false;
     }
   }
 
@@ -262,12 +273,21 @@ export class Identity {
       if (!(await withinLimit(db, "signup:email:" + email, 5, now))) {
         throw new HttpException("Too many requests", 429);
       }
-      const existing = await db.query(
-        "SELECT id FROM accounts WHERE lower(email) = $1",
+      const existing = await db.query<{ email_verified: boolean }>(
+        "SELECT email_verified FROM accounts WHERE lower(email) = $1",
         [email],
       );
-      if (existing.rowCount) {
+      if (existing.rows[0]?.email_verified) {
         return null;
+      }
+      if (existing.rowCount) {
+        await db.query(
+          `UPDATE accounts
+           SET display_name = $2, password_hash = $3, consent_accepted_at = $4
+           WHERE lower(email) = $1`,
+          [email, name, passwordHash, now],
+        );
+        return this.issueCode(db, email, "verify_email", now);
       }
       await db.query(
         `INSERT INTO accounts (email, display_name, password_hash, email_verified, consent_accepted_at)
@@ -277,7 +297,7 @@ export class Identity {
       return this.issueCode(db, email, "verify_email", now);
     });
     if (issued) {
-      await this.deliverCode(issued.id, email, issued.code, "verify_email");
+      void this.deliverCode(issued.id, email, issued.code, "verify_email");
     }
   }
 
@@ -300,30 +320,21 @@ export class Identity {
       return this.issueCode(db, email, "verify_email", now);
     });
     if (issued) {
-      await this.deliverCode(issued.id, email, issued.code, "verify_email");
+      void this.deliverCode(issued.id, email, issued.code, "verify_email");
     }
   }
 
   async verifyEmail(email: string, code: string, ip: string): Promise<string> {
     const now = this.now();
     const session = await transaction(this.options.pool, async (db) => {
-      if (
-        (await isRateLimited(db, "code_fail:source:" + ip, 30, now)) ||
-        (await isRateLimited(db, "code_fail:email:" + email, 5, now))
-      ) {
-        throw new HttpException("Too many requests", 429);
-      }
+      await reserveAttempt(db, "code_fail", ip, email, now);
       const consumed = await db.query(
         `DELETE FROM auth_codes
          WHERE lower(email) = $1 AND purpose = 'verify_email' AND code_hash = $2 AND expires_at > $3
          RETURNING id`,
         [email, codeDigest("verify_email", email, code), now],
       );
-      if (!consumed.rowCount) {
-        await recordLimitHit(db, "code_fail:source:" + ip, 30, now);
-        await recordLimitHit(db, "code_fail:email:" + email, 5, now);
-        return null;
-      }
+      if (!consumed.rowCount) return null;
       await db.query(
         "DELETE FROM auth_codes WHERE lower(email) = $1 AND purpose = 'verify_email'",
         [email],
@@ -336,7 +347,7 @@ export class Identity {
         [email, now],
       );
       if (!updated.rowCount) return null;
-      await clearLimit(db, "code_fail:email:" + email);
+      await releaseAttempt(db, "code_fail", ip, email);
       await clearLimit(db, "login_fail:email:" + email);
       return this.createSession(db, updated.rows[0].id, now);
     });
@@ -346,13 +357,9 @@ export class Identity {
 
   async login(email: string, password: string, ip: string): Promise<string> {
     const now = this.now();
-    const blocked = await transaction(this.options.pool, async (db) => {
-      if (await isRateLimited(db, "login_fail:source:" + ip, 30, now)) {
-        return true;
-      }
-      return isRateLimited(db, "login_fail:email:" + email, 5, now);
-    });
-    if (blocked) throw new HttpException("Too many requests", 429);
+    await transaction(this.options.pool, (db) =>
+      reserveAttempt(db, "login_fail", ip, email, now),
+    );
 
     const lookup = await this.options.pool.query<{
       id: string;
@@ -371,15 +378,12 @@ export class Identity {
     }
 
     if (!valid || !account) {
-      await transaction(this.options.pool, async (db) => {
-        await recordLimitHit(db, "login_fail:source:" + ip, 30, now);
-        await recordLimitHit(db, "login_fail:email:" + email, 5, now);
-      });
       throw new UnauthorizedException({ error: "invalid_credentials" });
     }
 
     if (!account.email_verified) {
       const issued = await transaction(this.options.pool, async (db) => {
+        await releaseAttempt(db, "login_fail", ip, email);
         if (!(await withinLimit(db, "code:source:" + ip, 30, now))) {
           throw new HttpException("Too many requests", 429);
         }
@@ -388,12 +392,14 @@ export class Identity {
         }
         return this.issueCode(db, email, "verify_email", now);
       });
-      await this.deliverCode(issued.id, email, issued.code, "verify_email");
+      if (!(await this.deliverCode(issued.id, email, issued.code, "verify_email"))) {
+        throw new ServiceUnavailableException();
+      }
       throw new ForbiddenException({ error: "verification_required" });
     }
 
     return transaction(this.options.pool, async (db) => {
-      await clearLimit(db, "login_fail:email:" + email);
+      await releaseAttempt(db, "login_fail", ip, email);
       return this.createSession(db, account.id, now);
     });
   }
@@ -415,29 +421,21 @@ export class Identity {
       return this.issueCode(db, email, "reset_password", now);
     });
     if (issued) {
-      await this.deliverCode(issued.id, email, issued.code, "reset_password");
+      void this.deliverCode(issued.id, email, issued.code, "reset_password");
     }
   }
 
   async verifyResetCode(email: string, code: string, ip: string) {
     const now = this.now();
     const valid = await transaction(this.options.pool, async (db) => {
-      if (
-        (await isRateLimited(db, "code_fail:source:" + ip, 30, now)) ||
-        (await isRateLimited(db, "code_fail:email:" + email, 5, now))
-      ) {
-        throw new HttpException("Too many requests", 429);
-      }
+      await reserveAttempt(db, "code_fail", ip, email, now);
       const found = await db.query(
         `SELECT 1 FROM auth_codes
          WHERE lower(email) = $1 AND purpose = 'reset_password' AND code_hash = $2 AND expires_at > $3`,
         [email, codeDigest("reset_password", email, code), now],
       );
-      if (!found.rowCount) {
-        await recordLimitHit(db, "code_fail:source:" + ip, 30, now);
-        await recordLimitHit(db, "code_fail:email:" + email, 5, now);
-        return false;
-      }
+      if (!found.rowCount) return false;
+      await releaseAttempt(db, "code_fail", ip, email);
       return true;
     });
     if (!valid) throw new UnauthorizedException();
@@ -452,23 +450,14 @@ export class Identity {
     const now = this.now();
     const passwordHash = await hashPassword(newPassword);
     const session = await transaction(this.options.pool, async (db) => {
-      if (
-        (await isRateLimited(db, "code_fail:source:" + ip, 30, now)) ||
-        (await isRateLimited(db, "code_fail:email:" + email, 5, now))
-      ) {
-        throw new HttpException("Too many requests", 429);
-      }
+      await reserveAttempt(db, "code_fail", ip, email, now);
       const consumed = await db.query(
         `DELETE FROM auth_codes
          WHERE lower(email) = $1 AND purpose = 'reset_password' AND code_hash = $2 AND expires_at > $3
          RETURNING id`,
         [email, codeDigest("reset_password", email, code), now],
       );
-      if (!consumed.rowCount) {
-        await recordLimitHit(db, "code_fail:source:" + ip, 30, now);
-        await recordLimitHit(db, "code_fail:email:" + email, 5, now);
-        return null;
-      }
+      if (!consumed.rowCount) return null;
       await db.query("DELETE FROM auth_codes WHERE lower(email) = $1", [email]);
       const updated = await db.query<{ id: string }>(
         `UPDATE accounts
@@ -482,7 +471,7 @@ export class Identity {
       if (!updated.rowCount) return null;
       const accountId = updated.rows[0].id;
       await db.query("DELETE FROM sessions WHERE account_id = $1", [accountId]);
-      await clearLimit(db, "code_fail:email:" + email);
+      await releaseAttempt(db, "code_fail", ip, email);
       await clearLimit(db, "login_fail:email:" + email);
       return this.createSession(db, accountId, now);
     });
@@ -591,21 +580,26 @@ export class Identity {
           [accountId, now],
         );
       } else {
-        const byEmail = await db.query<{ id: string }>(
-          "SELECT id FROM accounts WHERE lower(email) = $1",
+        const byEmail = await db.query<{ id: string; email_verified: boolean }>(
+          "SELECT id, email_verified FROM accounts WHERE lower(email) = $1",
           [email],
         );
         if (byEmail.rowCount) {
           accountId = byEmail.rows[0].id;
+          const wasVerified = byEmail.rows[0].email_verified;
           await db.query(
             `UPDATE accounts
              SET google_sub = $2,
                  email_verified = true,
                  email_verified_at = coalesce(email_verified_at, $3),
-                 display_name = coalesce(display_name, $4)
+                 display_name = coalesce(display_name, $4),
+                 password_hash = CASE WHEN $5::boolean THEN password_hash ELSE NULL END
              WHERE id = $1`,
-            [accountId, sub, now, displayName],
+            [accountId, sub, now, displayName, wasVerified],
           );
+          if (!wasVerified) {
+            await db.query("DELETE FROM sessions WHERE account_id = $1", [accountId]);
+          }
         } else {
           const inserted = await db.query<{ id: string }>(
             `INSERT INTO accounts (email, display_name, email_verified, email_verified_at, google_sub)
@@ -810,10 +804,20 @@ export class IdentityController {
       res.redirect(302, "/login/?error=google_cancelled");
       return;
     }
-    if (typeof code !== "string" || !code) {
-      throw new BadRequestException("Missing authorization code");
+    const session =
+      typeof code === "string" && code
+        ? await this.identity.completeGoogleLogin(code).catch((error: unknown) => {
+            console.error(
+              "google sign-in failed:",
+              error instanceof Error ? error.message : error,
+            );
+            return null;
+          })
+        : null;
+    if (!session) {
+      res.redirect(302, "/login/?error=google_failed");
+      return;
     }
-    const session = await this.identity.completeGoogleLogin(code);
     this.setSessionCookie(res, session);
     res.redirect(302, "/app/");
   }
