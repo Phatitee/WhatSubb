@@ -3,7 +3,7 @@
 
 ## โครงระบบ
 
-Next.js App Router ส่งออกเป็นเว็บ static หน้าแรกอธิบายผลิตภัณฑ์และมีตัวอย่างให้ลอง หน้า `/tracker/` จัดการรายการจริงผ่าน React client component และเก็บข้อมูลใน localStorage ของ origin เดิม ไม่มี server ใน Phase 1
+Next.js App Router ส่งออกเป็นเว็บ static หน้าแรกอธิบายผลิตภัณฑ์และมีตัวอย่างให้ลอง หน้า `/tracker/` จัดการรายการจริงผ่าน React client component และเก็บข้อมูลใน localStorage ของ origin เดิม ไม่มี server ใน Phase 1 ตั้งแต่ C-16 Tracker อยู่ที่ `/app/` ต้องเข้าสู่ระบบและเก็บข้อมูลบน server (`/tracker/` ส่งต่อไป `/app/` และ C-18 ย้ายข้อมูลยกเลิก) ดู [Architecture Phase 2](./whatsubb-phase-2-architecture.md)
 
 ```mermaid
 flowchart LR
