@@ -22,6 +22,7 @@ interface AuthWorld extends IWorld {
   origin?: string;
   inbox?: Map<string, string>;
   sessionCookie?: string;
+  pendingCookie?: string;
 }
 
 Before({ tags: "@C-16", timeout: 120_000 }, async function (this: AuthWorld) {
@@ -66,6 +67,9 @@ Given(
       body: JSON.stringify({ name, email, password, consent: true }),
     });
     assert.equal(res.status, 202);
+    const pending = (res.headers.get("set-cookie") ?? "").match(/__Host-whatsubb-pending=[^;]+/);
+    assert(pending, "expected pending sign-up cookie");
+    this.pendingCookie = pending[0];
     assert.deepEqual(await res.json(), { accepted: true });
     assert.match(this.inbox!.get(email) ?? "", /^\d{6}$/);
   },
@@ -81,6 +85,7 @@ When(
       headers: {
         origin: this.origin!,
         "content-type": "application/json",
+        cookie: this.pendingCookie!,
       },
       body: JSON.stringify({ email, code }),
     });

@@ -85,6 +85,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881602000_identity" },
       { name: "1795881603000_auth_password_google" },
       { name: "1795881604000_auth_code_pending_credentials" },
+      { name: "1795881605000_pending_signup_token" },
     ]);
   });
 
@@ -110,7 +111,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
         [id],
       );
       expect(rows).toEqual([{ name: "Saved subscription", amount_in_minor_units: "9999999900", version: 1 }]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(5);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(6);
       const { rows: acctRows } = await upgradeClient.query(
         "SELECT display_name, password_hash, email_verified, google_sub FROM accounts WHERE id = $1",
         [id],
