@@ -1,5 +1,5 @@
 import { Brand } from "../../components/brand";
-import { Tracker } from "../../components/tracker";
+import { AccountTracker } from "../../components/account-tracker";
 export default function TrackerPage() {
   return (
     <>
@@ -14,8 +14,7 @@ export default function TrackerPage() {
       </header>
       <main id="main" className="wrap tracker" tabIndex={-1}>
         <h1>ตัวติดตามบิลสมาชิก</h1>
-        <p className="sub">รายการของคุณเก็บในเบราว์เซอร์นี้</p>
-        <Tracker />
+        <AccountTracker />
       </main>
     </>
   );

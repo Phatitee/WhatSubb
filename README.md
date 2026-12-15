@@ -17,6 +17,8 @@ npm run dev
 
 ใช้ PostgreSQL และ SMTP (ในเครื่องใช้ SMTP sandbox เช่น Mailpit) ตั้ง `DATABASE_URL`, `SMTP_URL`, `MAIL_FROM` และ `WEB_ORIGIN` ให้ตรงกับ origin ของเว็บ จากนั้นรัน `npm run db:migrate` และ `npm run api:start` โดยปริยาย API ฟังที่ `127.0.0.1:3001/api/v1` เปลี่ยนได้ด้วย `API_HOST` และ `API_PORT` เมื่อวางหลัง reverse proxy ให้ส่ง `/api/v1/` จาก origin เดียวกันผ่าน HTTPS หากต้องจำกัดคำขอตาม IP ของผู้ใช้ ให้ตั้ง `TRUSTED_PROXY` เป็น IP/CIDR ของ proxy ที่เขียน forwarded headers ใหม่
 
+สำหรับทดลองในเครื่อง ให้รัน `npm run build` แล้วใช้ `SERVE_WEB=1 WEB_ORIGIN=http://127.0.0.1:3001 npm run api:start` หลังตั้งค่า PostgreSQL และ SMTP ข้างต้น เปิด `http://127.0.0.1:3001/tracker/` แล้วเลือก “เข้าสู่ระบบ” เมื่อยืนยันรหัสจากอีเมล หน้า Tracker จะแสดงรายการของบัญชี ออกจากระบบเพื่อกลับไปดูรายการเดิมในเครื่อง
+
 ขอรหัสด้วย `POST /auth/request` และ JSON `{"email":"tester@example.test"}` จากนั้นส่งรหัสจากอีเมลไปที่ `POST /auth/verify` ในฟิลด์ `code` ทุกคำขอที่เปลี่ยนข้อมูลต้องมี header `Origin` ตรงกับ `WEB_ORIGIN` รหัสมีอายุ 10 นาที จำกัดคำขอ 5 ครั้งต่ออีเมลและ 30 ครั้งต่อแหล่งคำขอใน 15 นาที เมื่อยืนยันสำเร็จ API ส่ง session cookie อายุ 30 วัน ใช้กับ `GET/PATCH /me` (แก้ timezone) และ `POST /auth/logout`
 
 ใช้ `GET/POST /subscriptions` และ `GET/PATCH/DELETE /subscriptions/:id` เช่นสร้างด้วย `{"name":"Music","amountInMinorUnits":13900,"currency":"THB","cycle":"monthly"}` การแก้และลบต้องส่งค่า `ETag` ล่าสุดใน `If-Match` หากขาด header ได้ 428 หากรุ่นเก่าได้ 412 ให้อ่านรายการใหม่ รายการที่ไม่มีในบัญชีตอบ 404
@@ -48,7 +50,7 @@ npm run dev
 | Phase | สถานะและขอบเขต |
 |---|---|
 | 1 · Manual Tracker | มีเว็บใช้งานได้ เพิ่มรายการเองในเบราว์เซอร์ รองรับ THB/USD และรอบรายเดือนหรือรายปี |
-| 2 · บัญชีและอีเมล | มี NestJS API สำหรับยืนยันอีเมล จัดการ session และ CRUD รายการตามบัญชีบน PostgreSQL งานถัดไปคือเชื่อมเว็บกับ API และย้ายข้อมูลเดิม |
+| 2 · บัญชีและอีเมล | มี NestJS API สำหรับยืนยันอีเมล จัดการ session และ CRUD รายการตามบัญชีบน PostgreSQL หน้า Tracker เชื่อมกับบัญชีแล้ว งานถัดไปคือย้ายข้อมูลเดิม |
 | 3 · Dashboard | อยู่ในแผนสำหรับเว็บ ครอบคลุมบิลใกล้ถึงกำหนด การทบทวน ประวัติยอดจ่าย และผลจำลองถ้าไม่ต่อ |
 | 4 · AI, Gmail และราคา | ข้อเสนอสำหรับอ่านอีเมล ให้ผู้ใช้ตรวจข้อมูลก่อนบันทึก และเทียบข้อเสนอราคา การเชื่อม Gmail สาธารณะขึ้นกับการตรวจตามสิทธิ์ที่ใช้จริง |
 
@@ -72,6 +74,7 @@ npm run dev
 | `npm run test:bdd` | Cucumber ที่รันได้ปัจจุบันมีฉาก Phase 1 ใน [`tests/bdd/tracker.feature`](tests/bdd/tracker.feature) |
 | `npm run test:types` | ตรวจ TypeScript ใช้หลัง build เมื่อต้องตรวจชนิดข้อมูลที่ Next.js สร้าง |
 | `npm run test:e2e` | Playwright ทดสอบ static build ทั้งเดสก์ท็อปและมือถือจำลอง เตรียมด้วย `npx playwright install chromium` และ `npm run build` |
+| `npm run test:account` | ตรวจ Tracker สอง session ด้วย Chromium, NestJS และ PostgreSQL จริง ต้องมี Docker, Chromium และ static build |
 | `npm run test:integration` | เทสต์ PostgreSQL 16 แบบแยกฐานข้อมูลผ่าน Testcontainers ต้องเปิด Docker ไม่ต้องตั้ง `DATABASE_URL` สำหรับคำสั่งนี้ |
 
 สำหรับ apply migrations กับฐานข้อมูลพัฒนาที่สร้างไว้แล้ว ให้ตั้ง `DATABASE_URL` ของฐานนั้นแล้วรัน `npm run db:migrate` ดูแบบจำลองและข้อบังคับใน [Architecture Phase 2](outputs/whatsubb-phase-2-architecture.md) ส่วน coverage ที่วางไว้สำหรับ Cucumber Phase 2–4 ดูใน [แผนทดสอบ](outputs/whatsubb-quality-testing-plan.md)
