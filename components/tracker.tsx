@@ -21,15 +21,12 @@ import {
   isBillClosed,
   isEstimatedBill,
   isInTrial,
-  isValidBill,
   money,
   monthlyAverageMinorUnits,
   monthlyTotalMinorUnitsByCurrency,
 } from "../lib/bills";
 import { BillForm } from "./bill-form";
 
-const storageKey = "whatsubb.bills.v2";
-const legacyKey = "whatsubb.bills.v1";
 const dateFormat = new Intl.DateTimeFormat("th-TH", {
   day: "numeric",
   month: "short",
@@ -77,13 +74,7 @@ function trialCountdown(today: string, trialEndDate: string): string {
   return `อีก ${days} วันหมดทดลอง`;
 }
 
-export function Tracker({
-  accountMode,
-  onExpired,
-}: {
-  accountMode: boolean;
-  onExpired: () => void;
-}) {
+export function Tracker({ onExpired }: { onExpired: () => void }) {
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const [stale, setStale] = useState(false);
@@ -97,6 +88,7 @@ export function Tracker({
   const nameInput = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const formTrigger = useRef<HTMLButtonElement | null>(null);
+
   useEffect(() => {
     if (formOpen) {
       nameInput.current?.focus();
@@ -108,73 +100,30 @@ export function Tracker({
       formTrigger.current = null;
     }
   }, [formOpen, editing]);
+
   useEffect(() => {
-    if (accountMode) {
-      let active = true;
-      setToday(localToday());
-      setReady(false);
-      setError("");
-      setBills([]);
-      api("/subscriptions")
-        .then((r) => r.json())
-        .then((rows) => {
-          if (!active) return;
-          setBills(rows.map(accountBill));
-          setReady(true);
-        })
-        .catch((e) => {
-          if (!active) return;
-          if (e instanceof ApiError && e.status === 401) onExpired();
-          else setError("โหลดรายการบัญชีไม่สำเร็จ กรุณาลองอีกครั้ง");
-        });
-      return () => {
-        active = false;
-      };
-    }
-    try {
-      const raw = localStorage.getItem(storageKey);
-      const legacy = raw === null ? localStorage.getItem(legacyKey) : null;
-      const data = JSON.parse(raw ?? legacy ?? "[]");
-      if (!Array.isArray(data)) throw Error();
-      const restored = legacy
-        ? data
-            .filter((b) => b?.status === "confirmed")
-            .map(({ id, name, amount, currency, cycle }) => ({
-              id,
-              name,
-              amountInMinorUnits: Math.round(amount * 100),
-              currency,
-              cycle,
-              nextBillingDate: "",
-            }))
-        : data;
-      if (!restored.every(isValidBill)) throw Error();
-      if (legacy) {
-        localStorage.setItem(storageKey, JSON.stringify(restored));
-        localStorage.removeItem(legacyKey);
-      }
-      setBills(restored);
-      setToday(localToday());
-      setReady(true);
-    } catch {
-      setError(
-        "เปิดรายการที่บันทึกไว้ไม่ได้ กรุณาตรวจการตั้งค่าของเบราว์เซอร์แล้วลองโหลดหน้าใหม่",
-      );
-    }
-  }, [accountMode, onExpired, reload]);
-  function save(next: Bill[], message: string) {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-    } catch {
-      setNotice("");
-      setError("บันทึกไม่สำเร็จ กรุณาตรวจพื้นที่จัดเก็บของเบราว์เซอร์แล้วลองอีกครั้ง");
-      return false;
-    }
-    setBills(next);
+    let active = true;
+    setToday(localToday());
+    setReady(false);
     setError("");
-    setNotice(message);
-    return true;
-  }
+    setBills([]);
+    api("/subscriptions")
+      .then((r) => r.json())
+      .then((rows) => {
+        if (!active) return;
+        setBills(rows.map(accountBill));
+        setReady(true);
+      })
+      .catch((e) => {
+        if (!active) return;
+        if (e instanceof ApiError && e.status === 401) onExpired();
+        else setError("โหลดรายการบัญชีไม่สำเร็จ กรุณาลองอีกครั้ง");
+      });
+    return () => {
+      active = false;
+    };
+  }, [onExpired, reload]);
+
   function openForm(bill: TrackerBill | null, trigger: HTMLButtonElement) {
     formTrigger.current = trigger;
     setEditing(bill);
@@ -182,52 +131,46 @@ export function Tracker({
     setError("");
     setNotice("");
   }
+
   async function submitBill(item: Bill) {
-    if (accountMode) {
-      const payload = {
-        name: item.name,
-        amountInMinorUnits: item.amountInMinorUnits,
-        currency: item.currency,
-        cycle: item.cycle,
-        nextBillingDate: item.nextBillingDate || null,
-        nextBillingDateSource: item.nextBillingDate
-          ? editing?.nextBillingDate === item.nextBillingDate
-            ? editing.nextBillingDateSource
-            : "user-confirmed"
-          : null,
-        trialEndDate: item.trialEndDate || null,
-        cycleInterval: item.cycleInterval ?? null,
-        installmentsTotal: item.installmentsTotal ?? null,
-        installmentsPaid: item.installmentsPaid ?? null,
-        variableRecentAmounts: item.variableRecentAmounts ?? null,
-        customDates: item.customDates ?? null,
-      };
-      await mutate(async () => {
-        const response = editing
-          ? await api(
-              "/subscriptions/" + editing.id,
-              "PATCH",
-              payload,
-              editing.version,
-            )
-          : await api("/subscriptions", "POST", payload);
-        const saved = accountBill(await response.json());
-        setBills((items) =>
-          editing
-            ? items.map((b) => (b.id === saved.id ? saved : b))
-            : [...items, saved],
-        );
-        setFormOpen(false);
-        setNotice(editing ? "บันทึกการแก้ไขแล้ว" : "เพิ่ม " + saved.name + " แล้ว");
-      });
-      return;
-    }
-    const next = editing
-      ? bills.map((b) => (b.id === item.id ? item : b))
-      : [...bills, item];
-    if (save(next, editing ? "บันทึกการแก้ไขแล้ว" : "เพิ่ม " + item.name + " แล้ว"))
+    const payload = {
+      name: item.name,
+      amountInMinorUnits: item.amountInMinorUnits,
+      currency: item.currency,
+      cycle: item.cycle,
+      nextBillingDate: item.nextBillingDate || null,
+      nextBillingDateSource: item.nextBillingDate
+        ? editing?.nextBillingDate === item.nextBillingDate
+          ? editing.nextBillingDateSource
+          : "user-confirmed"
+        : null,
+      trialEndDate: item.trialEndDate || null,
+      cycleInterval: item.cycleInterval ?? null,
+      installmentsTotal: item.installmentsTotal ?? null,
+      installmentsPaid: item.installmentsPaid ?? null,
+      variableRecentAmounts: item.variableRecentAmounts ?? null,
+      customDates: item.customDates ?? null,
+    };
+    await mutate(async () => {
+      const response = editing
+        ? await api(
+            "/subscriptions/" + editing.id,
+            "PATCH",
+            payload,
+            editing.version,
+          )
+        : await api("/subscriptions", "POST", payload);
+      const saved = accountBill(await response.json());
+      setBills((items) =>
+        editing
+          ? items.map((b) => (b.id === saved.id ? saved : b))
+          : [...items, saved],
+      );
       setFormOpen(false);
+      setNotice(editing ? "บันทึกการแก้ไขแล้ว" : "เพิ่ม " + saved.name + " แล้ว");
+    });
   }
+
   async function mutate(action: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -249,24 +192,17 @@ export function Tracker({
       setBusy(false);
     }
   }
+
   async function remove(b: TrackerBill) {
     if (!window.confirm("ลบ " + b.name + " ออกจากรายการ?")) return;
-    if (accountMode) {
-      await mutate(async () => {
-        await api("/subscriptions/" + b.id, "DELETE", undefined, b.version);
-        setBills((items) => items.filter((item) => item.id !== b.id));
-        if (editing?.id === b.id) setFormOpen(false);
-        setNotice("ลบรายการแล้ว");
-      });
-    } else if (
-      save(
-        bills.filter((item) => item.id !== b.id),
-        "ลบรายการแล้ว",
-      ) &&
-      editing?.id === b.id
-    )
-      setFormOpen(false);
+    await mutate(async () => {
+      await api("/subscriptions/" + b.id, "DELETE", undefined, b.version);
+      setBills((items) => items.filter((item) => item.id !== b.id));
+      if (editing?.id === b.id) setFormOpen(false);
+      setNotice("ลบรายการแล้ว");
+    });
   }
+
   const totals = monthlyTotalMinorUnitsByCurrency(bills);
   const upcoming = getUpcomingEntries(bills, today);
   const closedCount = bills.filter(isBillClosed).length;
@@ -396,7 +332,7 @@ export function Tracker({
             {error}
           </p>
         )}
-        {accountMode && (stale || (!ready && error)) && (
+        {(stale || (!ready && error)) && (
           <button
             className="secondary"
             onClick={() => {

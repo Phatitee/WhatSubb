@@ -1,8 +1,14 @@
-import { createHash, randomBytes } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  randomInt,
+  timingSafeEqual,
+} from "node:crypto";
 import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpException,
@@ -10,6 +16,7 @@ import {
   Injectable,
   Patch,
   Post,
+  Query,
   Req,
   Res,
   ServiceUnavailableException,
@@ -17,104 +24,619 @@ import {
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import type { PoolClient } from "pg";
-import { API_OPTIONS, type ApiOptions, fields, transaction } from "./shared";
+import {
+  dummyVerifyPassword,
+  hashPassword,
+  verifyPassword,
+} from "./password";
+import {
+  API_OPTIONS,
+  type ApiOptions,
+  type CodePurpose,
+  fields,
+  transaction,
+} from "./shared";
 
 const cookieName = "__Host-whatsubb";
+const oauthCookieName = "__Host-whatsubb-oauth";
 const cookieOptions = {
   secure: true,
   httpOnly: true,
   sameSite: "lax",
   path: "/",
 } as const;
+
+function equalStrings(a: string, b: string) {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ab.length === bb.length && timingSafeEqual(ab, bb);
+}
 const sessionDays = 30;
+const codeExpiryMinutes = 10;
+const rateWindowMinutes = 15;
+
 const token = () => randomBytes(32).toString("base64url");
+const sixDigitCode = () => String(randomInt(0, 1_000_000)).padStart(6, "0");
 const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
-function sessionHash(req: Request) {
+const codeDigest = (purpose: CodePurpose, email: string, code: string) =>
+  digest(`${purpose}:${email}:${code}`);
+
+export function readCookie(req: Request, name: string): string | null {
+  const prefix = name + "=";
   const cookie = req.headers.cookie
     ?.split(";")
     .map((c) => c.trim())
-    .find((c) => c.startsWith(cookieName + "="));
-  if (!cookie) throw new UnauthorizedException();
-  return digest(cookie.slice(cookieName.length + 1));
+    .find((c) => c.startsWith(prefix));
+  return cookie ? cookie.slice(prefix.length) : null;
 }
 
-async function withinLimit(db: PoolClient, bucket: string, maximum: number) {
+function sessionHash(req: Request) {
+  const value = readCookie(req, cookieName);
+  if (!value) throw new UnauthorizedException();
+  return digest(value);
+}
+
+function normalizeEmail(raw: unknown): string {
+  if (
+    typeof raw !== "string" ||
+    raw.trim().length > 254 ||
+    /[\x00-\x1f\x7f]/.test(raw) ||
+    !/^[^\s@<>,;:"]+@[^\s@<>,;:"]+\.[^\s@<>,;:"]+$/.test(raw.trim())
+  ) {
+    throw new BadRequestException("Invalid email");
+  }
+  return raw.trim().toLowerCase();
+}
+
+function normalizeName(raw: unknown): string {
+  if (
+    typeof raw !== "string" ||
+    /[\x00-\x1f\x7f]/.test(raw) ||
+    !raw.trim() ||
+    raw.trim().length > 120
+  ) {
+    throw new BadRequestException("Invalid name");
+  }
+  return raw.trim();
+}
+
+function validateNewPassword(raw: unknown): string {
+  if (typeof raw !== "string" || raw.length < 8 || raw.length > 256) {
+    throw new BadRequestException("Invalid password");
+  }
+  return raw;
+}
+
+function clientIp(req: Request): string {
+  return req.ip ?? req.socket.remoteAddress ?? "unknown";
+}
+
+function addMinutes(base: Date, minutes: number): Date {
+  return new Date(base.getTime() + minutes * 60_000);
+}
+
+function addDays(base: Date, days: number): Date {
+  return new Date(base.getTime() + days * 86_400_000);
+}
+
+async function withinLimit(
+  db: PoolClient,
+  bucket: string,
+  maximum: number,
+  now: Date,
+) {
+  const cutoff = addMinutes(now, -rateWindowMinutes);
   const result = await db.query(
-    `INSERT INTO login_rate_limits AS r(bucket, starts_at, requests) VALUES ($1, now(), 1)
+    `INSERT INTO login_rate_limits AS r(bucket, starts_at, requests) VALUES ($1, $3, 1)
      ON CONFLICT (bucket) DO UPDATE SET
-       starts_at = CASE WHEN r.starts_at <= now() - interval '15 minutes' THEN now() ELSE r.starts_at END,
-       requests = CASE WHEN r.starts_at <= now() - interval '15 minutes' THEN 1 ELSE least(r.requests+1,$2+1) END
+       starts_at = CASE WHEN r.starts_at <= $4 THEN $3 ELSE r.starts_at END,
+       requests = CASE WHEN r.starts_at <= $4 THEN 1 ELSE least(r.requests + 1, $2 + 1) END
      RETURNING requests`,
-    [digest(bucket), maximum],
+    [digest(bucket), maximum, now, cutoff],
   );
   return result.rows[0].requests <= maximum;
+}
+
+async function isRateLimited(
+  db: PoolClient,
+  bucket: string,
+  maximum: number,
+  now: Date,
+) {
+  const cutoff = addMinutes(now, -rateWindowMinutes);
+  const result = await db.query(
+    `SELECT requests FROM login_rate_limits WHERE bucket = $1 AND starts_at > $2`,
+    [digest(bucket), cutoff],
+  );
+  return (result.rows[0]?.requests ?? 0) >= maximum;
+}
+
+async function recordLimitHit(
+  db: PoolClient,
+  bucket: string,
+  maximum: number,
+  now: Date,
+) {
+  await withinLimit(db, bucket, maximum, now);
+}
+
+async function clearLimit(db: PoolClient, bucket: string) {
+  await db.query("DELETE FROM login_rate_limits WHERE bucket = $1", [
+    digest(bucket),
+  ]);
+}
+
+export interface AccountInfo {
+  id: string;
+  email: string;
+  name: string;
+  emailVerified: boolean;
+  timezone: string;
+}
+
+function formatAccount(row: {
+  id: string;
+  email: string;
+  display_name: string | null;
+  email_verified: boolean;
+  timezone: string;
+}): AccountInfo {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.display_name ?? row.email.split("@")[0],
+    emailVerified: Boolean(row.email_verified),
+    timezone: row.timezone,
+  };
 }
 
 @Injectable()
 export class Identity {
   constructor(@Inject(API_OPTIONS) private readonly options: ApiOptions) {}
-  async request(email: string, ip: string) {
-    const code = token();
-    const allowed = await transaction(this.options.pool, async (db) => {
-      await db.query(
-        "DELETE FROM login_rate_limits WHERE starts_at < now() - interval '15 minutes'",
-      );
-      const sourceAllowed = await withinLimit(db, "source:" + ip, 30);
-      if (!sourceAllowed) return false;
-      if (!(await withinLimit(db, "email:" + email, 5))) return false;
-      await db.query("DELETE FROM login_tokens WHERE expires_at <= now()");
-      await db.query("DELETE FROM sessions WHERE expires_at <= now()");
-      await db.query(
-        "INSERT INTO login_tokens VALUES ($1,$2,now()+interval '10 minutes')",
-        [digest(code), email],
-      );
-      return true;
-    });
-    if (!allowed) throw new HttpException("Too many requests", 429);
+
+  now(): Date {
+    return this.options.now ? this.options.now() : new Date();
+  }
+
+  private async issueCode(
+    db: PoolClient,
+    email: string,
+    purpose: CodePurpose,
+    now: Date,
+  ): Promise<{ id: string; code: string }> {
+    const code = sixDigitCode();
+    await db.query("DELETE FROM auth_codes WHERE expires_at <= $1", [now]);
+    await db.query(
+      "DELETE FROM auth_codes WHERE lower(email) = $1 AND purpose = $2",
+      [email, purpose],
+    );
+    const inserted = await db.query<{ id: string }>(
+      `INSERT INTO auth_codes (email, purpose, code_hash, expires_at)
+       VALUES ($1, $2, $3, $4) RETURNING id`,
+      [email, purpose, codeDigest(purpose, email, code), addMinutes(now, codeExpiryMinutes)],
+    );
+    return { id: inserted.rows[0].id, code };
+  }
+
+  private async deliverCode(
+    codeId: string,
+    email: string,
+    code: string,
+    purpose: CodePurpose,
+  ) {
     try {
-      await this.options.sendCode(email, code);
+      await this.options.sendCode(email, code, purpose);
     } catch (error) {
       console.error(
-        "sign-in code delivery failed:",
+        "auth code delivery failed:",
         error instanceof Error ? error.message : error,
       );
-      await this.options.pool.query(
-        "DELETE FROM login_tokens WHERE digest=$1",
-        [digest(code)],
-      );
+      await this.options.pool.query("DELETE FROM auth_codes WHERE id = $1", [
+        codeId,
+      ]);
       throw new ServiceUnavailableException();
     }
   }
-  async verify(code: string) {
-    return transaction(this.options.pool, async (db) => {
-      const consumed = await db.query(
-        "DELETE FROM login_tokens WHERE digest=$1 AND expires_at>now() RETURNING email",
-        [digest(code)],
+
+  async createSession(db: PoolClient, accountId: string, now: Date): Promise<string> {
+    const session = token();
+    await db.query("DELETE FROM sessions WHERE expires_at <= $1", [now]);
+    await db.query(
+      "INSERT INTO sessions (digest, account_id, expires_at) VALUES ($1, $2, $3)",
+      [digest(session), accountId, addDays(now, sessionDays)],
+    );
+    return session;
+  }
+
+  async signup(name: string, email: string, password: string, ip: string) {
+    const now = this.now();
+    const passwordHash = await hashPassword(password);
+    const issued = await transaction(this.options.pool, async (db) => {
+      await db.query("DELETE FROM login_rate_limits WHERE starts_at < $1", [
+        addMinutes(now, -rateWindowMinutes),
+      ]);
+      if (!(await withinLimit(db, "signup:source:" + ip, 30, now))) {
+        throw new HttpException("Too many requests", 429);
+      }
+      if (!(await withinLimit(db, "signup:email:" + email, 5, now))) {
+        throw new HttpException("Too many requests", 429);
+      }
+      const existing = await db.query(
+        "SELECT id FROM accounts WHERE lower(email) = $1",
+        [email],
       );
-      if (!consumed.rowCount) throw new UnauthorizedException();
-      const account = await db.query(
-        `INSERT INTO accounts(email,email_verified_at) VALUES ($1,now())
-         ON CONFLICT (lower(email)) DO UPDATE SET email_verified_at=coalesce(accounts.email_verified_at,now())
-         RETURNING id`,
-        [consumed.rows[0].email],
-      );
-      const session = token();
+      if (existing.rowCount) {
+        return null;
+      }
       await db.query(
-        "INSERT INTO sessions VALUES ($1,$2,now()+make_interval(days => $3))",
-        [digest(session), account.rows[0].id, sessionDays],
+        `INSERT INTO accounts (email, display_name, password_hash, email_verified, consent_accepted_at)
+         VALUES ($1, $2, $3, false, $4)`,
+        [email, name, passwordHash, now],
       );
-      return session;
+      return this.issueCode(db, email, "verify_email", now);
+    });
+    if (issued) {
+      await this.deliverCode(issued.id, email, issued.code, "verify_email");
+    }
+  }
+
+  async resendVerification(email: string, ip: string) {
+    const now = this.now();
+    const issued = await transaction(this.options.pool, async (db) => {
+      if (!(await withinLimit(db, "code:source:" + ip, 30, now))) {
+        throw new HttpException("Too many requests", 429);
+      }
+      if (!(await withinLimit(db, "code:email:" + email, 5, now))) {
+        throw new HttpException("Too many requests", 429);
+      }
+      const existing = await db.query<{ email_verified: boolean }>(
+        "SELECT email_verified FROM accounts WHERE lower(email) = $1",
+        [email],
+      );
+      if (!existing.rowCount || existing.rows[0].email_verified) {
+        return null;
+      }
+      return this.issueCode(db, email, "verify_email", now);
+    });
+    if (issued) {
+      await this.deliverCode(issued.id, email, issued.code, "verify_email");
+    }
+  }
+
+  async verifyEmail(email: string, code: string, ip: string): Promise<string> {
+    const now = this.now();
+    const session = await transaction(this.options.pool, async (db) => {
+      if (
+        (await isRateLimited(db, "code_fail:source:" + ip, 30, now)) ||
+        (await isRateLimited(db, "code_fail:email:" + email, 5, now))
+      ) {
+        throw new HttpException("Too many requests", 429);
+      }
+      const consumed = await db.query(
+        `DELETE FROM auth_codes
+         WHERE lower(email) = $1 AND purpose = 'verify_email' AND code_hash = $2 AND expires_at > $3
+         RETURNING id`,
+        [email, codeDigest("verify_email", email, code), now],
+      );
+      if (!consumed.rowCount) {
+        await recordLimitHit(db, "code_fail:source:" + ip, 30, now);
+        await recordLimitHit(db, "code_fail:email:" + email, 5, now);
+        return null;
+      }
+      await db.query(
+        "DELETE FROM auth_codes WHERE lower(email) = $1 AND purpose = 'verify_email'",
+        [email],
+      );
+      const updated = await db.query<{ id: string }>(
+        `UPDATE accounts
+         SET email_verified = true, email_verified_at = coalesce(email_verified_at, $2)
+         WHERE lower(email) = $1
+         RETURNING id`,
+        [email, now],
+      );
+      if (!updated.rowCount) return null;
+      await clearLimit(db, "code_fail:email:" + email);
+      await clearLimit(db, "login_fail:email:" + email);
+      return this.createSession(db, updated.rows[0].id, now);
+    });
+    if (!session) throw new UnauthorizedException();
+    return session;
+  }
+
+  async login(email: string, password: string, ip: string): Promise<string> {
+    const now = this.now();
+    const blocked = await transaction(this.options.pool, async (db) => {
+      if (await isRateLimited(db, "login_fail:source:" + ip, 30, now)) {
+        return true;
+      }
+      return isRateLimited(db, "login_fail:email:" + email, 5, now);
+    });
+    if (blocked) throw new HttpException("Too many requests", 429);
+
+    const lookup = await this.options.pool.query<{
+      id: string;
+      password_hash: string | null;
+      email_verified: boolean;
+    }>(
+      "SELECT id, password_hash, email_verified FROM accounts WHERE lower(email) = $1",
+      [email],
+    );
+    const account = lookup.rows[0];
+    let valid = false;
+    if (!account || !account.password_hash) {
+      await dummyVerifyPassword(password);
+    } else {
+      valid = await verifyPassword(password, account.password_hash);
+    }
+
+    if (!valid || !account) {
+      await transaction(this.options.pool, async (db) => {
+        await recordLimitHit(db, "login_fail:source:" + ip, 30, now);
+        await recordLimitHit(db, "login_fail:email:" + email, 5, now);
+      });
+      throw new UnauthorizedException({ error: "invalid_credentials" });
+    }
+
+    if (!account.email_verified) {
+      const issued = await transaction(this.options.pool, async (db) => {
+        if (!(await withinLimit(db, "code:source:" + ip, 30, now))) {
+          throw new HttpException("Too many requests", 429);
+        }
+        if (!(await withinLimit(db, "code:email:" + email, 5, now))) {
+          throw new HttpException("Too many requests", 429);
+        }
+        return this.issueCode(db, email, "verify_email", now);
+      });
+      await this.deliverCode(issued.id, email, issued.code, "verify_email");
+      throw new ForbiddenException({ error: "verification_required" });
+    }
+
+    return transaction(this.options.pool, async (db) => {
+      await clearLimit(db, "login_fail:email:" + email);
+      return this.createSession(db, account.id, now);
     });
   }
-  async account(req: Request) {
-    const result = await this.options.pool.query(
-      `SELECT a.id,a.email,a.timezone FROM accounts a JOIN sessions s ON s.account_id=a.id
-       WHERE s.digest=$1 AND s.expires_at>now()`,
-      [sessionHash(req)],
+
+  async forgotPassword(email: string, ip: string) {
+    const now = this.now();
+    const issued = await transaction(this.options.pool, async (db) => {
+      if (!(await withinLimit(db, "code:source:" + ip, 30, now))) {
+        throw new HttpException("Too many requests", 429);
+      }
+      if (!(await withinLimit(db, "code:email:" + email, 5, now))) {
+        throw new HttpException("Too many requests", 429);
+      }
+      const existing = await db.query(
+        "SELECT id FROM accounts WHERE lower(email) = $1",
+        [email],
+      );
+      if (!existing.rowCount) return null;
+      return this.issueCode(db, email, "reset_password", now);
+    });
+    if (issued) {
+      await this.deliverCode(issued.id, email, issued.code, "reset_password");
+    }
+  }
+
+  async verifyResetCode(email: string, code: string, ip: string) {
+    const now = this.now();
+    const valid = await transaction(this.options.pool, async (db) => {
+      if (
+        (await isRateLimited(db, "code_fail:source:" + ip, 30, now)) ||
+        (await isRateLimited(db, "code_fail:email:" + email, 5, now))
+      ) {
+        throw new HttpException("Too many requests", 429);
+      }
+      const found = await db.query(
+        `SELECT 1 FROM auth_codes
+         WHERE lower(email) = $1 AND purpose = 'reset_password' AND code_hash = $2 AND expires_at > $3`,
+        [email, codeDigest("reset_password", email, code), now],
+      );
+      if (!found.rowCount) {
+        await recordLimitHit(db, "code_fail:source:" + ip, 30, now);
+        await recordLimitHit(db, "code_fail:email:" + email, 5, now);
+        return false;
+      }
+      return true;
+    });
+    if (!valid) throw new UnauthorizedException();
+  }
+
+  async resetPassword(
+    email: string,
+    code: string,
+    newPassword: string,
+    ip: string,
+  ): Promise<string> {
+    const now = this.now();
+    const passwordHash = await hashPassword(newPassword);
+    const session = await transaction(this.options.pool, async (db) => {
+      if (
+        (await isRateLimited(db, "code_fail:source:" + ip, 30, now)) ||
+        (await isRateLimited(db, "code_fail:email:" + email, 5, now))
+      ) {
+        throw new HttpException("Too many requests", 429);
+      }
+      const consumed = await db.query(
+        `DELETE FROM auth_codes
+         WHERE lower(email) = $1 AND purpose = 'reset_password' AND code_hash = $2 AND expires_at > $3
+         RETURNING id`,
+        [email, codeDigest("reset_password", email, code), now],
+      );
+      if (!consumed.rowCount) {
+        await recordLimitHit(db, "code_fail:source:" + ip, 30, now);
+        await recordLimitHit(db, "code_fail:email:" + email, 5, now);
+        return null;
+      }
+      await db.query("DELETE FROM auth_codes WHERE lower(email) = $1", [email]);
+      const updated = await db.query<{ id: string }>(
+        `UPDATE accounts
+         SET password_hash = $2,
+             email_verified = true,
+             email_verified_at = coalesce(email_verified_at, $3)
+         WHERE lower(email) = $1
+         RETURNING id`,
+        [email, passwordHash, now],
+      );
+      if (!updated.rowCount) return null;
+      const accountId = updated.rows[0].id;
+      await db.query("DELETE FROM sessions WHERE account_id = $1", [accountId]);
+      await clearLimit(db, "code_fail:email:" + email);
+      await clearLimit(db, "login_fail:email:" + email);
+      return this.createSession(db, accountId, now);
+    });
+    if (!session) throw new UnauthorizedException();
+    return session;
+  }
+
+  async createOAuthState(): Promise<string> {
+    const now = this.now();
+    const state = token();
+    await transaction(this.options.pool, async (db) => {
+      await db.query("DELETE FROM oauth_states WHERE expires_at <= $1", [now]);
+      await db.query(
+        "INSERT INTO oauth_states (digest, expires_at) VALUES ($1, $2)",
+        [digest(state), addMinutes(now, codeExpiryMinutes)],
+      );
+    });
+    return state;
+  }
+
+  async consumeOAuthState(state: string): Promise<boolean> {
+    const now = this.now();
+    const res = await this.options.pool.query(
+      "DELETE FROM oauth_states WHERE digest = $1 AND expires_at > $2 RETURNING digest",
+      [digest(state), now],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async completeGoogleLogin(code: string): Promise<string> {
+    const google = this.options.google;
+    if (!google?.clientId || !google?.clientSecret) {
+      throw new ServiceUnavailableException("Google OAuth not configured");
+    }
+    const fetchImpl = google.fetchImpl ?? fetch;
+    const redirectUri =
+      new URL(this.options.origin).origin + "/api/v1/auth/google/callback";
+    const tokenRes = await fetchImpl(
+      google.tokenUrl ?? "https://oauth2.googleapis.com/token",
+      {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code,
+          client_id: google.clientId,
+          client_secret: google.clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: "authorization_code",
+        }).toString(),
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (!tokenRes.ok) {
+      throw new UnauthorizedException("Google token exchange failed");
+    }
+    const tokenPayload = (await tokenRes.json()) as { access_token?: unknown };
+    if (typeof tokenPayload.access_token !== "string" || !tokenPayload.access_token) {
+      throw new UnauthorizedException("Missing Google access token");
+    }
+
+    const userRes = await fetchImpl(
+      google.userinfoUrl ?? "https://openidconnect.googleapis.com/v1/userinfo",
+      {
+        method: "GET",
+        headers: { Authorization: "Bearer " + tokenPayload.access_token },
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (!userRes.ok) {
+      throw new UnauthorizedException("Google userinfo failed");
+    }
+    const profile = (await userRes.json()) as {
+      sub?: unknown;
+      email?: unknown;
+      email_verified?: unknown;
+      name?: unknown;
+    };
+    if (
+      typeof profile.sub !== "string" ||
+      !profile.sub.trim() ||
+      profile.email_verified !== true
+    ) {
+      throw new UnauthorizedException("Unverified Google account");
+    }
+    const sub = profile.sub.trim();
+    const email = normalizeEmail(profile.email);
+    const rawName =
+      typeof profile.name === "string"
+        ? profile.name.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120)
+        : "";
+    const displayName = rawName || email.split("@")[0];
+    const now = this.now();
+
+    return transaction(this.options.pool, async (db) => {
+      const bySub = await db.query<{ id: string }>(
+        "SELECT id FROM accounts WHERE google_sub = $1",
+        [sub],
+      );
+      let accountId: string;
+      if (bySub.rowCount) {
+        accountId = bySub.rows[0].id;
+        await db.query(
+          `UPDATE accounts
+           SET email_verified = true, email_verified_at = coalesce(email_verified_at, $2)
+           WHERE id = $1`,
+          [accountId, now],
+        );
+      } else {
+        const byEmail = await db.query<{ id: string }>(
+          "SELECT id FROM accounts WHERE lower(email) = $1",
+          [email],
+        );
+        if (byEmail.rowCount) {
+          accountId = byEmail.rows[0].id;
+          await db.query(
+            `UPDATE accounts
+             SET google_sub = $2,
+                 email_verified = true,
+                 email_verified_at = coalesce(email_verified_at, $3),
+                 display_name = coalesce(display_name, $4)
+             WHERE id = $1`,
+            [accountId, sub, now, displayName],
+          );
+        } else {
+          const inserted = await db.query<{ id: string }>(
+            `INSERT INTO accounts (email, display_name, email_verified, email_verified_at, google_sub)
+             VALUES ($1, $2, true, $3, $4)
+             RETURNING id`,
+            [email, displayName, now, sub],
+          );
+          accountId = inserted.rows[0].id;
+        }
+      }
+      await clearLimit(db, "login_fail:email:" + email);
+      return this.createSession(db, accountId, now);
+    });
+  }
+
+  async account(req: Request): Promise<AccountInfo> {
+    const now = this.now();
+    const result = await this.options.pool.query<{
+      id: string;
+      email: string;
+      display_name: string | null;
+      email_verified: boolean;
+      timezone: string;
+    }>(
+      `SELECT a.id, a.email, a.display_name, a.email_verified, a.timezone
+       FROM accounts a JOIN sessions s ON s.account_id = a.id
+       WHERE s.digest = $1 AND s.expires_at > $2`,
+      [sessionHash(req), now],
     );
     if (!result.rowCount) throw new UnauthorizedException();
-    return result.rows[0] as { id: string; email: string; timezone: string };
+    return formatAccount(result.rows[0]);
   }
 }
 
@@ -124,50 +646,192 @@ export class IdentityController {
     @Inject(Identity) private readonly identity: Identity,
     @Inject(API_OPTIONS) private readonly options: ApiOptions,
   ) {}
-  @Post("auth/request")
+
+  private setSessionCookie(res: Response, session: string) {
+    res.cookie(cookieName, session, {
+      ...cookieOptions,
+      maxAge: sessionDays * 86_400_000,
+    });
+  }
+
+  @Post("auth/signup")
   @HttpCode(202)
-  async request(@Body() input: unknown, @Req() req: Request) {
-    const { email } = fields(input, ["email"]);
-    if (
-      typeof email !== "string" ||
-      email.trim().length > 254 ||
-      /[\x00-\x1f\x7f]/.test(email) ||
-      !/^[^\s@<>,;:"]+@[^\s@<>,;:"]+\.[^\s@<>,;:"]+$/.test(email.trim())
-    )
-      throw new BadRequestException();
-    await this.identity.request(
-      email.trim().toLowerCase(),
-      req.ip ?? req.socket.remoteAddress ?? "unknown",
-    );
+  async signup(@Body() input: unknown, @Req() req: Request) {
+    const { name, email, password, consent } = fields(input, [
+      "name",
+      "email",
+      "password",
+      "consent",
+    ]);
+    const cleanName = normalizeName(name);
+    const cleanEmail = normalizeEmail(email);
+    const cleanPassword = validateNewPassword(password);
+    if (consent !== true) throw new BadRequestException("Consent required");
+    await this.identity.signup(cleanName, cleanEmail, cleanPassword, clientIp(req));
     return { accepted: true };
   }
-  @Post("auth/verify")
-  @HttpCode(200)
-  async verify(
+
+  @Post("auth/verify-email")
+  @HttpCode(204)
+  async verifyEmail(
     @Body() input: unknown,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { code } = fields(input, ["code"]);
-    if (typeof code !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(code))
+    const { email, code } = fields(input, ["email", "code"]);
+    const cleanEmail = normalizeEmail(email);
+    if (typeof code !== "string" || !/^\d{6}$/.test(code.trim())) {
       throw new UnauthorizedException();
-    res.cookie(cookieName, await this.identity.verify(code), {
-      ...cookieOptions,
-      maxAge: sessionDays * 86400000,
-    });
-    return { verified: true };
+    }
+    const session = await this.identity.verifyEmail(
+      cleanEmail,
+      code.trim(),
+      clientIp(req),
+    );
+    this.setSessionCookie(res, session);
   }
+
+  @Post("auth/resend-verification")
+  @HttpCode(202)
+  async resendVerification(@Body() input: unknown, @Req() req: Request) {
+    const { email } = fields(input, ["email"]);
+    const cleanEmail = normalizeEmail(email);
+    await this.identity.resendVerification(cleanEmail, clientIp(req));
+    return { accepted: true };
+  }
+
+  @Post("auth/login")
+  @HttpCode(204)
+  async login(
+    @Body() input: unknown,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { email, password } = fields(input, ["email", "password"]);
+    const cleanEmail = normalizeEmail(email);
+    if (typeof password !== "string" || !password || password.length > 256) {
+      throw new UnauthorizedException({ error: "invalid_credentials" });
+    }
+    const session = await this.identity.login(cleanEmail, password, clientIp(req));
+    this.setSessionCookie(res, session);
+  }
+
+  @Post("auth/forgot-password")
+  @HttpCode(202)
+  async forgotPassword(@Body() input: unknown, @Req() req: Request) {
+    const { email } = fields(input, ["email"]);
+    const cleanEmail = normalizeEmail(email);
+    await this.identity.forgotPassword(cleanEmail, clientIp(req));
+    return { accepted: true };
+  }
+
+  @Post("auth/verify-reset-code")
+  @HttpCode(204)
+  async verifyResetCode(@Body() input: unknown, @Req() req: Request) {
+    const { email, code } = fields(input, ["email", "code"]);
+    const cleanEmail = normalizeEmail(email);
+    if (typeof code !== "string" || !/^\d{6}$/.test(code.trim())) {
+      throw new UnauthorizedException();
+    }
+    await this.identity.verifyResetCode(cleanEmail, code.trim(), clientIp(req));
+  }
+
+  @Post("auth/reset-password")
+  @HttpCode(204)
+  async resetPassword(
+    @Body() input: unknown,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { email, code, password } = fields(input, ["email", "code", "password"]);
+    const cleanEmail = normalizeEmail(email);
+    const cleanPassword = validateNewPassword(password);
+    if (typeof code !== "string" || !/^\d{6}$/.test(code.trim())) {
+      throw new UnauthorizedException();
+    }
+    const session = await this.identity.resetPassword(
+      cleanEmail,
+      code.trim(),
+      cleanPassword,
+      clientIp(req),
+    );
+    this.setSessionCookie(res, session);
+  }
+
+  @Get("auth/google")
+  async googleStart(@Res() res: Response) {
+    const google = this.options.google;
+    if (!google?.clientId || !google?.clientSecret) {
+      res.redirect(302, "/login/?error=google_unavailable");
+      return;
+    }
+    const state = await this.identity.createOAuthState();
+    res.cookie(oauthCookieName, state, {
+      ...cookieOptions,
+      maxAge: codeExpiryMinutes * 60_000,
+    });
+    const redirectUri =
+      new URL(this.options.origin).origin + "/api/v1/auth/google/callback";
+    const authUrl = new URL(
+      google.authUrl ?? "https://accounts.google.com/o/oauth2/v2/auth",
+    );
+    authUrl.searchParams.set("client_id", google.clientId);
+    authUrl.searchParams.set("redirect_uri", redirectUri);
+    authUrl.searchParams.set("response_type", "code");
+    authUrl.searchParams.set("scope", "openid email profile");
+    authUrl.searchParams.set("state", state);
+    authUrl.searchParams.set("prompt", "select_account");
+    res.redirect(302, authUrl.toString());
+  }
+
+  @Get("auth/google/callback")
+  async googleCallback(
+    @Query("code") code: string | undefined,
+    @Query("state") state: string | undefined,
+    @Query("error") oauthError: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const cookieState = readCookie(req, oauthCookieName);
+    res.clearCookie(oauthCookieName, cookieOptions);
+    if (
+      typeof state !== "string" ||
+      !state ||
+      !cookieState ||
+      !equalStrings(state, cookieState)
+    ) {
+      throw new BadRequestException("Invalid OAuth state");
+    }
+    const validState = await this.identity.consumeOAuthState(state);
+    if (!validState) {
+      throw new BadRequestException("Invalid OAuth state");
+    }
+    if (oauthError) {
+      res.redirect(302, "/login/?error=google_cancelled");
+      return;
+    }
+    if (typeof code !== "string" || !code) {
+      throw new BadRequestException("Missing authorization code");
+    }
+    const session = await this.identity.completeGoogleLogin(code);
+    this.setSessionCookie(res, session);
+    res.redirect(302, "/app/");
+  }
+
   @Post("auth/logout")
   @HttpCode(204)
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    await this.options.pool.query("DELETE FROM sessions WHERE digest=$1", [
+    await this.options.pool.query("DELETE FROM sessions WHERE digest = $1", [
       sessionHash(req),
     ]);
     res.clearCookie(cookieName, cookieOptions);
   }
+
   @Get("me")
   me(@Req() req: Request) {
     return this.identity.account(req);
   }
+
   @Patch("me")
   async updateMe(@Req() req: Request, @Body() input: unknown) {
     const account = await this.identity.account(req);
@@ -179,11 +843,17 @@ export class IdentityController {
     } catch {
       throw new BadRequestException();
     }
-    return (
-      await this.options.pool.query(
-        "UPDATE accounts SET timezone=$1 WHERE id=$2 RETURNING id,email,timezone",
-        [timezone, account.id],
-      )
-    ).rows[0];
+    const updated = await this.options.pool.query<{
+      id: string;
+      email: string;
+      display_name: string | null;
+      email_verified: boolean;
+      timezone: string;
+    }>(
+      `UPDATE accounts SET timezone = $1 WHERE id = $2
+       RETURNING id, email, display_name, email_verified, timezone`,
+      [timezone, account.id],
+    );
+    return formatAccount(updated.rows[0]);
   }
 }
