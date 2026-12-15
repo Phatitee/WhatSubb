@@ -109,7 +109,23 @@ export function isValidCustomDueDate(
   );
 }
 
+export function trialEndsAfterBilling(
+  bill: Pick<Partial<Bill>, "trialEndDate" | "nextBillingDate">,
+): boolean {
+  return Boolean(
+    bill.trialEndDate &&
+      bill.nextBillingDate &&
+      bill.trialEndDate > bill.nextBillingDate,
+  );
+}
+
 export function isValidBill(bill: Partial<Bill> | null | undefined): bill is Bill {
+  return isValidStoredBill(bill) && !trialEndsAfterBilling(bill);
+}
+
+export function isValidStoredBill(
+  bill: Partial<Bill> | null | undefined,
+): bill is Bill {
   if (
     bill == null ||
     typeof bill.id !== "string" ||
@@ -129,13 +145,6 @@ export function isValidBill(bill: Partial<Bill> | null | undefined): bill is Bil
   const trialEndDate = bill.trialEndDate;
   if (trialEndDate !== undefined) {
     if (typeof trialEndDate !== "string" || !isValidBillingDate(trialEndDate)) {
-      return false;
-    }
-    if (
-      trialEndDate &&
-      bill.nextBillingDate &&
-      trialEndDate > bill.nextBillingDate
-    ) {
       return false;
     }
   }

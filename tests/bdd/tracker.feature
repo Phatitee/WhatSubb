@@ -22,7 +22,7 @@ Feature: สรุปค่าใช้จ่ายและบิลถัด�
       | License    | 120000             | THB      | every_n_years  | 2030-05-01      | 5             |                   |                  |                       |                            |
       | Insurance  | 100000             | THB      | installments   | 2026-12-25      |               | 10                | 2                |                       |                            |
       | PaidOff    | 500000             | THB      | installments   | 2026-12-16      |               | 6                 | 6                |                       |                            |
-      | Electric   | 100000             | THB      | variable       | 2026-12-22      |               |                   |                  | 90000,120000,150000,180000 |                       |
+      | Electric   | 100000             | THB      | variable       | 2026-12-22      |               |                   |                  | 120000,150000,180000  |                            |
       | Tuition    | 3000000            | THB      | custom_dates   |                 |               |                   |                  |                       | 5-15:1500000;11-15:1500000 |
       | CarRepair  | 500000             | THB      | one_time       | 2026-12-17      |               |                   |                  |                       |                            |
       | CloudUSD   | 1000               | USD      | weekly         | 2026-12-19      |               |                   |                  |                       |                            |

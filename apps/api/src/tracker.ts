@@ -116,7 +116,10 @@ function rejectIfPresent(value: unknown, message: string) {
   }
 }
 
-function validate(item: Record<string, unknown>): ValidatedSubscription {
+function validate(
+  item: Record<string, unknown>,
+  current?: SubscriptionRow,
+): ValidatedSubscription {
   const { name, currency, cycle } = item;
   if (
     typeof name !== "string" ||
@@ -140,7 +143,11 @@ function validate(item: Record<string, unknown>): ValidatedSubscription {
     throw new BadRequestException("Invalid billing date source");
 
   const trialEnd = date(item.trialEndDate);
-  if (trialEnd && billing && trialEnd > billing)
+  const datesChanged =
+    !current ||
+    billing !== current.nextBillingDate ||
+    trialEnd !== current.trialEndDate;
+  if (datesChanged && trialEnd && billing && trialEnd > billing)
     throw new BadRequestException("Trial end date cannot be after next billing date");
 
   let amountInMinorUnits: number;
@@ -469,7 +476,7 @@ export class TrackerController {
         delete merged.amountInMinorUnits;
       }
 
-      const data = validate(merged);
+      const data = validate(merged, current);
       const updated = (
         await db.query<SubscriptionRow>(
           `UPDATE subscriptions

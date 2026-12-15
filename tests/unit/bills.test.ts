@@ -3,6 +3,7 @@ import {
   getUpcomingBills,
   getUpcomingEntries,
   isValidBill,
+  isValidStoredBill,
   monthlyTotalMinorUnitsByCurrency,
   monthlyTotalsByCurrency,
   type Bill,
@@ -194,6 +195,17 @@ describe("isValidBill", () => {
       }),
     ).toBe(false);
     expect(isValidBill({ ...subscription, trialEndDate: "2027-02-29" })).toBe(false);
+  });
+
+  it("accepts a stored bill whose trial ends after its billing date but rejects it as a new bill", () => {
+    const legacy = {
+      ...subscription,
+      nextBillingDate: "2026-12-10",
+      trialEndDate: "2026-12-20",
+    };
+    expect(isValidStoredBill(legacy)).toBe(true);
+    expect(isValidBill(legacy)).toBe(false);
+    expect(isValidStoredBill({ ...legacy, trialEndDate: "2027-02-29" })).toBe(false);
   });
 
   it("validates cycle-specific fields strictly for all 9 cycles", () => {

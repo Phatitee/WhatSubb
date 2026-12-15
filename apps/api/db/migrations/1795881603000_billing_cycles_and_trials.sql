@@ -49,12 +49,26 @@ ALTER TABLE subscriptions
       )
     )
     OR (cycle <> 'variable' AND variable_recent_amounts IS NULL)
-  ),
-  ADD CONSTRAINT subscriptions_trial_end_before_billing_check CHECK (
-    trial_end_date IS NULL
-    OR next_billing_date IS NULL
-    OR trial_end_date <= next_billing_date
-  ) NOT VALID;
+  );
+
+CREATE FUNCTION subscriptions_trial_end_before_billing() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.trial_end_date > NEW.next_billing_date AND (
+    TG_OP = 'INSERT'
+    OR NEW.trial_end_date IS DISTINCT FROM OLD.trial_end_date
+    OR NEW.next_billing_date IS DISTINCT FROM OLD.next_billing_date
+  ) THEN
+    RAISE EXCEPTION 'trial_end_date must not be after next_billing_date'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER subscriptions_trial_end_before_billing
+  BEFORE INSERT OR UPDATE ON subscriptions
+  FOR EACH ROW EXECUTE FUNCTION subscriptions_trial_end_before_billing();
 
 CREATE TABLE subscription_custom_dates (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -81,8 +95,10 @@ CREATE INDEX subscription_custom_dates_sub_idx
 -- Down Migration
 DROP TABLE subscription_custom_dates;
 
+DROP TRIGGER subscriptions_trial_end_before_billing ON subscriptions;
+DROP FUNCTION subscriptions_trial_end_before_billing();
+
 ALTER TABLE subscriptions
-  DROP CONSTRAINT subscriptions_trial_end_before_billing_check,
   DROP CONSTRAINT subscriptions_variable_amounts_check,
   DROP CONSTRAINT subscriptions_installments_check,
   DROP CONSTRAINT subscriptions_cycle_interval_check,

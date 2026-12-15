@@ -170,6 +170,15 @@ describe("Phase 2 PostgreSQL migrations", () => {
       ]);
 
       await expect(legacyClient.query(
+        "UPDATE subscriptions SET name = 'Legacy trial renamed' WHERE account_id = $1",
+        [account],
+      )).resolves.toMatchObject({ rowCount: 1 });
+      await expect(legacyClient.query(
+        "UPDATE subscriptions SET next_billing_date = DATE '2026-12-11' WHERE account_id = $1",
+        [account],
+      )).rejects.toMatchObject({ code: "23514" });
+
+      await expect(legacyClient.query(
         `INSERT INTO subscriptions
            (account_id, name, amount_in_minor_units, currency, cycle,
             next_billing_date, next_billing_date_source, trial_end_date)

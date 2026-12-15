@@ -3,8 +3,8 @@ import { useState, type FormEvent, type RefObject } from "react";
 import { PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import {
   customDatesTotalInMinorUnits,
-  isValidBill,
   isValidMinorAmount,
+  isValidStoredBill,
   maxBillAmount,
   maxCustomDueDates,
   maxCycleInterval,
@@ -12,6 +12,7 @@ import {
   maxInstallmentsTotal,
   money,
   roundHalfUpMinorUnits,
+  trialEndsAfterBilling,
   type Bill,
   type BillingCycle,
   type CustomDueDate,
@@ -209,10 +210,16 @@ export function BillForm({
     const effectiveNextBillingDate = cycle === "custom_dates" ? "" : nextBillingDate;
     const effectiveTrialEndDate = cycle === "one_time" ? "" : trialEndDate;
 
+    const datesChanged =
+      !editing ||
+      effectiveNextBillingDate !== (editing.nextBillingDate ?? "") ||
+      effectiveTrialEndDate !== (editing.trialEndDate ?? "");
     if (
-      effectiveTrialEndDate &&
-      effectiveNextBillingDate &&
-      effectiveTrialEndDate > effectiveNextBillingDate
+      datesChanged &&
+      trialEndsAfterBilling({
+        trialEndDate: effectiveTrialEndDate,
+        nextBillingDate: effectiveNextBillingDate,
+      })
     ) {
       onError("วันสิ้นสุดทดลองใช้ต้องไม่หลังวันเริ่มเก็บเงินจริง");
       return;
@@ -321,7 +328,7 @@ export function BillForm({
       ...extra,
     };
 
-    if (!isValidBill(item)) {
+    if (!isValidStoredBill(item)) {
       onError("กรุณาตรวจชื่อบริการ ยอดเงิน และวันที่ก่อนบันทึก");
       return;
     }

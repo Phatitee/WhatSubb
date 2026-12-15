@@ -1,4 +1,4 @@
-import { isValidBill, type Bill, type CustomDueDate } from "./bills";
+import { isValidStoredBill, type Bill, type CustomDueDate } from "./bills";
 
 export class ApiError extends Error {
   constructor(readonly status: number) {
@@ -74,7 +74,7 @@ export function accountBill(row: ApiSubscriptionRow): TrackerBill {
     version: row.version,
   };
   if (
-    !isValidBill(item) ||
+    !isValidStoredBill(item) ||
     !Number.isSafeInteger(row.version) ||
     Number(row.version) < 1
   )
