@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  addDays,
-  addMonths,
-  addYears,
-  advanceDueDate,
   daysUntil,
   getNextDueAmountInMinorUnits,
   getNextDueDate,
@@ -24,29 +20,7 @@ const base: Bill = {
   nextBillingDate: "2026-12-15",
 };
 
-describe("calendar date arithmetic", () => {
-  it("adds days across month, leap-day, and year boundaries", () => {
-    expect(addDays("2026-12-28", 7)).toBe("2027-01-04");
-    expect(addDays("2028-02-25", 7)).toBe("2028-03-03");
-    expect(addDays("2027-02-25", 7)).toBe("2027-03-04");
-  });
-
-  it("adds months and clamps month-end dates to the target month last day", () => {
-    expect(addMonths("2028-01-31", 1)).toBe("2028-02-29");
-    expect(addMonths("2027-01-31", 1)).toBe("2027-02-28");
-    expect(addMonths("2026-03-31", 1)).toBe("2026-04-30");
-    expect(addMonths("2026-01-31", 3)).toBe("2026-04-30");
-    expect(addMonths("2027-08-31", 6)).toBe("2028-02-29");
-    expect(addMonths("2026-11-30", 3)).toBe("2027-02-28");
-  });
-
-  it("adds years and clamps Feb 29 in non-leap target years", () => {
-    expect(addYears("2028-02-29", 1)).toBe("2029-02-28");
-    expect(addYears("2028-02-29", 4)).toBe("2032-02-29");
-    expect(addYears("2028-02-29", 5)).toBe("2033-02-28");
-    expect(addYears("2026-06-15", 5)).toBe("2031-06-15");
-  });
-
+describe("daysUntil", () => {
   it("computes calendar day differences without time-zone drift", () => {
     expect(daysUntil("2026-12-15", "2026-12-15")).toBe(0);
     expect(daysUntil("2026-12-15", "2026-12-18")).toBe(3);
@@ -126,11 +100,11 @@ describe("monthlyAverageMinorUnits (Feature List Appendix A)", () => {
   });
 
   it("variable: averages last 3 paid amounts, falls back to entered amount, flagged as estimate", () => {
-    const withFour: Bill = {
+    const withThree: Bill = {
       ...base,
       cycle: "variable",
       amountInMinorUnits: 100_000,
-      variableRecentAmounts: [90_000, 120_000, 150_000, 180_000],
+      variableRecentAmounts: [120_000, 150_000, 180_000],
     };
     const withTwo: Bill = {
       ...base,
@@ -144,9 +118,9 @@ describe("monthlyAverageMinorUnits (Feature List Appendix A)", () => {
       amountInMinorUnits: 110_000,
     };
 
-    expect(isEstimatedBill(withFour)).toBe(true);
+    expect(isEstimatedBill(withThree)).toBe(true);
     expect(isEstimatedBill(base)).toBe(false);
-    expect(monthlyAverageMinorUnits(withFour)).toBe(150_000);
+    expect(monthlyAverageMinorUnits(withThree)).toBe(150_000);
     expect(monthlyAverageMinorUnits(withTwo)).toBe(135_000);
     expect(monthlyAverageMinorUnits(noHistory)).toBe(110_000);
   });
@@ -172,36 +146,7 @@ describe("monthlyAverageMinorUnits (Feature List Appendix A)", () => {
   });
 });
 
-describe("advanceDueDate and getNextDueDate", () => {
-  it("advances each repeating cycle by its rule", () => {
-    expect(advanceDueDate({ ...base, cycle: "monthly" }, "2028-01-31")).toBe("2028-02-29");
-    expect(advanceDueDate({ ...base, cycle: "annual" }, "2028-02-29")).toBe("2029-02-28");
-    expect(advanceDueDate({ ...base, cycle: "weekly" }, "2026-12-28")).toBe("2027-01-04");
-    expect(
-      advanceDueDate({ ...base, cycle: "every_n_months", cycleInterval: 3 }, "2026-01-31"),
-    ).toBe("2026-04-30");
-    expect(
-      advanceDueDate({ ...base, cycle: "every_n_years", cycleInterval: 5 }, "2028-02-29"),
-    ).toBe("2033-02-28");
-    expect(advanceDueDate({ ...base, cycle: "variable" }, "2027-01-31")).toBe("2027-02-28");
-  });
-
-  it("closes installments when advancing past the last instalment and never repeats one_time", () => {
-    expect(
-      advanceDueDate(
-        { ...base, cycle: "installments", installmentsTotal: 10, installmentsPaid: 8 },
-        "2026-01-31",
-      ),
-    ).toBe("2026-02-28");
-    expect(
-      advanceDueDate(
-        { ...base, cycle: "installments", installmentsTotal: 10, installmentsPaid: 9 },
-        "2026-01-31",
-      ),
-    ).toBeNull();
-    expect(advanceDueDate({ ...base, cycle: "one_time" }, "2026-12-20")).toBeNull();
-  });
-
+describe("getNextDueDate", () => {
   it("computes next due date and due amount for custom_dates across year rollover and leap day", () => {
     const tuition: Bill = {
       ...base,
@@ -219,7 +164,6 @@ describe("advanceDueDate and getNextDueDate", () => {
     expect(getNextDueDate(tuition, "2026-11-15")).toBe("2026-11-15");
     expect(getNextDueDate(tuition, "2026-11-16")).toBe("2027-05-15");
     expect(getNextDueAmountInMinorUnits(tuition, "2026-11-16")).toBe(1_500_000);
-    expect(advanceDueDate(tuition, "2026-11-15")).toBe("2027-05-15");
 
     const leapCustom: Bill = {
       ...base,
@@ -230,7 +174,39 @@ describe("advanceDueDate and getNextDueDate", () => {
     };
     expect(getNextDueDate(leapCustom, "2027-01-01")).toBe("2027-02-28");
     expect(getNextDueDate(leapCustom, "2028-01-01")).toBe("2028-02-29");
-    expect(advanceDueDate(leapCustom, "2028-02-29")).toBe("2029-02-28");
+  });
+
+  it("starts the first real charge on or after the trial end, never inside the trial", () => {
+    const tuitionInTrial: Bill = {
+      ...base,
+      cycle: "custom_dates",
+      amountInMinorUnits: 3_500_000,
+      nextBillingDate: "",
+      trialEndDate: "2026-12-01",
+      customDates: [
+        { month: 5, day: 15, amountInMinorUnits: 1_500_000 },
+        { month: 11, day: 15, amountInMinorUnits: 2_000_000 },
+      ],
+    };
+    expect(getNextDueDate(tuitionInTrial, "2026-04-01")).toBe("2027-05-15");
+    expect(getNextDueAmountInMinorUnits(tuitionInTrial, "2026-04-01")).toBe(1_500_000);
+    expect(getNextDueDate({ ...tuitionInTrial, trialEndDate: "2026-11-15" }, "2026-04-01")).toBe(
+      "2026-11-15",
+    );
+    expect(getNextDueDate(tuitionInTrial, "2026-12-02")).toBe("2027-05-15");
+
+    expect(
+      getNextDueDate(
+        { ...base, trialEndDate: "2026-12-20", nextBillingDate: "2026-12-18" },
+        "2026-12-15",
+      ),
+    ).toBeNull();
+    expect(
+      getNextDueDate(
+        { ...base, trialEndDate: "2026-12-20", nextBillingDate: "2026-12-20" },
+        "2026-12-15",
+      ),
+    ).toBe("2026-12-20");
   });
 
   it("returns null next due date for closed installments or missing dates", () => {

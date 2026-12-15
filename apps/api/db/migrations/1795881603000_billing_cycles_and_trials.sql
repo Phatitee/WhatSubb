@@ -41,7 +41,7 @@ ALTER TABLE subscriptions
         variable_recent_amounts IS NULL
         OR (
           array_ndims(variable_recent_amounts) = 1
-          AND array_length(variable_recent_amounts, 1) BETWEEN 1 AND 24
+          AND array_length(variable_recent_amounts, 1) BETWEEN 1 AND 3
           AND array_position(variable_recent_amounts, NULL) IS NULL
           AND 1 <= ALL (variable_recent_amounts)
           AND 9999999900 >= ALL (variable_recent_amounts)
@@ -54,7 +54,7 @@ ALTER TABLE subscriptions
     trial_end_date IS NULL
     OR next_billing_date IS NULL
     OR trial_end_date <= next_billing_date
-  );
+  ) NOT VALID;
 
 CREATE TABLE subscription_custom_dates (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -139,6 +139,49 @@ describe("Phase 2 PostgreSQL migrations", () => {
     }
   });
 
+  it("keeps legacy rows whose trial ends after the billing date and rejects new ones", async () => {
+    const legacyClient = new Client({ connectionString: postgres.getConnectionUri() });
+
+    await legacyClient.connect();
+    try {
+      await migrate("legacy_trial_test", 3);
+      await legacyClient.query("SET search_path TO legacy_trial_test");
+      const { rows: [{ id: account }] } = await legacyClient.query<{ id: string }>(
+        "INSERT INTO accounts (email) VALUES ('legacy-trial@example.test') RETURNING id",
+      );
+      await legacyClient.query(
+        `INSERT INTO subscriptions
+           (account_id, name, amount_in_minor_units, currency, cycle,
+            next_billing_date, next_billing_date_source, trial_end_date)
+         VALUES ($1, 'Legacy trial', 34900, 'THB', 'monthly',
+            DATE '2026-12-10', 'user-confirmed', DATE '2026-12-20')`,
+        [account],
+      );
+
+      await migrate("legacy_trial_test");
+      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(4);
+      const { rows } = await legacyClient.query(
+        `SELECT name, next_billing_date::text, trial_end_date::text
+         FROM subscriptions WHERE account_id = $1`,
+        [account],
+      );
+      expect(rows).toEqual([
+        { name: "Legacy trial", next_billing_date: "2026-12-10", trial_end_date: "2026-12-20" },
+      ]);
+
+      await expect(legacyClient.query(
+        `INSERT INTO subscriptions
+           (account_id, name, amount_in_minor_units, currency, cycle,
+            next_billing_date, next_billing_date_source, trial_end_date)
+         VALUES ($1, 'New trial', 34900, 'THB', 'monthly',
+            DATE '2026-12-10', 'user-confirmed', DATE '2026-12-20')`,
+        [account],
+      )).rejects.toMatchObject({ code: "23514" });
+    } finally {
+      await legacyClient.end();
+    }
+  });
+
   it("enforces billing constraints and keeps optional dates independent", async () => {
     const account = await addAccount("billing@example.test");
     const subscription = await addSubscription(account);
@@ -206,6 +249,12 @@ describe("Phase 2 PostgreSQL migrations", () => {
     await expect(client.query(
       `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle, variable_recent_amounts)
        VALUES ($1, 'Bad variable', 100000, 'THB', 'variable', ARRAY[0]::bigint[])`,
+      [account],
+    )).rejects.toMatchObject({ code: "23514" });
+
+    await expect(client.query(
+      `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle, variable_recent_amounts)
+       VALUES ($1, 'Too many variable', 100000, 'THB', 'variable', ARRAY[90000, 100000, 120000, 140000]::bigint[])`,
       [account],
     )).rejects.toMatchObject({ code: "23514" });
 

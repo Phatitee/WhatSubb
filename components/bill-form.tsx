@@ -68,7 +68,7 @@ function parseAmountToMinorUnits(raw: string): number | null {
 }
 
 function initialRecentDrafts(editing: TrackerBill | null): [string, string, string] {
-  const recent = editing?.variableRecentAmounts?.slice(-3) ?? [];
+  const recent = editing?.variableRecentAmounts ?? [];
   return [
     formatMinorInput(recent[0]),
     formatMinorInput(recent[1]),

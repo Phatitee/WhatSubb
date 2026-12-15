@@ -25,10 +25,6 @@ import {
 
 export {
   BILLING_CYCLES,
-  addDays,
-  addMonths,
-  addYears,
-  advanceDueDate,
   customDatesTotalInMinorUnits,
   daysUntil,
   getNextDueAmountInMinorUnits,

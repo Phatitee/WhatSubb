@@ -76,7 +76,7 @@ describe("monthlyTotalsByCurrency", () => {
         id: "electric",
         cycle: "variable",
         amountInMinorUnits: 100_000,
-        variableRecentAmounts: [90_000, 120_000, 150_000, 180_000],
+        variableRecentAmounts: [120_000, 150_000, 180_000],
       },
       {
         ...subscription,
@@ -246,6 +246,13 @@ describe("isValidBill", () => {
         variableRecentAmounts: [0],
       }),
     ).toBe(false);
+    expect(
+      isValidBill({
+        ...subscription,
+        cycle: "variable",
+        variableRecentAmounts: [90_000, 120_000, 150_000, 180_000],
+      }),
+    ).toBe(false);
 
     expect(
       isValidBill({
@@ -368,5 +375,30 @@ describe("getUpcomingBills and getUpcomingEntries", () => {
       dueDate: "2026-12-20",
       amountInMinorUnits: 1_500_000,
     });
+  });
+
+  it("shows a custom-dates bill in trial with its first real charge after the trial end", () => {
+    const tuition: Bill = {
+      ...subscription,
+      id: "tuition-trial",
+      cycle: "custom_dates",
+      amountInMinorUnits: 3_500_000,
+      nextBillingDate: "",
+      trialEndDate: "2026-12-01",
+      customDates: [
+        { month: 5, day: 15, amountInMinorUnits: 1_500_000 },
+        { month: 11, day: 15, amountInMinorUnits: 2_000_000 },
+      ],
+    };
+
+    expect(getUpcomingEntries([tuition], "2026-04-01")).toEqual([
+      expect.objectContaining({
+        inTrial: true,
+        trialEndDate: "2026-12-01",
+        sortDate: "2026-12-01",
+        dueDate: "2027-05-15",
+        amountInMinorUnits: 1_500_000,
+      }),
+    ]);
   });
 });
