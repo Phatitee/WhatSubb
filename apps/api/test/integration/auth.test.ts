@@ -207,7 +207,7 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
     ).toBe(204);
   });
 
-  it("Row 4: signing up again for an unverified email replaces the name and password and sends a fresh code", async () => {
+  it("Row 4: signing up again for an unverified email sends a fresh code that applies the newer name and password", async () => {
     await call("/auth/signup", "POST", {
       name: "Ploy",
       email: "ploy@example.test",
@@ -223,48 +223,46 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ accepted: true });
     expect(sentEmails).toHaveLength(2);
-    expect(
-      (
-        await call("/auth/verify-email", "POST", {
-          email: "ploy@example.test",
-          code: sentEmails[0].code,
-        })
-      ).status,
-    ).toBe(401);
-    expect(
-      (
-        await call("/auth/verify-email", "POST", {
-          email: "ploy@example.test",
-          code: sentEmails[1].code,
-        })
-      ).status,
-    ).toBe(204);
-    const { rows } = await pool.query("SELECT display_name FROM accounts");
-    expect(rows).toEqual([{ display_name: "Ploy Again" }]);
+    const verify = await call("/auth/verify-email", "POST", {
+      email: "ploy@example.test",
+      code: sentEmails[1].code,
+    });
+    expect(verify.status).toBe(204);
+    const me = await (
+      await call("/me", "GET", undefined, { cookie: sessionCookieFrom(verify)! })
+    ).json();
+    expect(me).toMatchObject({ name: "Ploy Again", emailVerified: true });
     expect(
       (await call("/auth/login", "POST", { email: "ploy@example.test", password: "second-password" }))
         .status,
     ).toBe(204);
+    expect(
+      (await call("/auth/login", "POST", { email: "ploy@example.test", password: "first-password" }))
+        .status,
+    ).toBe(401);
   });
 
-  it("a password chosen by someone who pre-registered the email stops working once the owner signs up and verifies", async () => {
-    await call("/auth/signup", "POST", {
-      name: "Attacker",
+  async function signUp(name: string, password: string) {
+    const res = await call("/auth/signup", "POST", {
+      name,
       email: "victim@example.test",
-      password: "attacker-password",
+      password,
       consent: true,
     });
-    await call("/auth/signup", "POST", {
-      name: "Victim",
-      email: "victim@example.test",
-      password: "victim-password",
-      consent: true,
-    });
+    expect(res.status).toBe(202);
+    return sentEmails[sentEmails.length - 1].code;
+  }
+
+  async function expectVictimOwnsAccount(victimCode: string) {
     const verify = await call("/auth/verify-email", "POST", {
       email: "victim@example.test",
-      code: sentEmails[1].code,
+      code: victimCode,
     });
     expect(verify.status).toBe(204);
+    const me = await (
+      await call("/me", "GET", undefined, { cookie: sessionCookieFrom(verify)! })
+    ).json();
+    expect(me).toMatchObject({ name: "Victim", emailVerified: true });
     expect(
       (await call("/auth/login", "POST", { email: "victim@example.test", password: "victim-password" }))
         .status,
@@ -273,6 +271,37 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
       (await call("/auth/login", "POST", { email: "victim@example.test", password: "attacker-password" }))
         .status,
     ).toBe(401);
+  }
+
+  it("a password chosen by someone who pre-registered the email stops working once the owner signs up and verifies", async () => {
+    await signUp("Attacker", "attacker-password");
+    const victimCode = await signUp("Victim", "victim-password");
+    await expectVictimOwnsAccount(victimCode);
+  });
+
+  it("a signup posted after the owner's cannot swap in another password before the owner verifies", async () => {
+    const victimCode = await signUp("Victim", "victim-password");
+    currentTime = new Date(currentTime.getTime() + 3 * 60 * 1000);
+    await signUp("Attacker", "attacker-password");
+    await expectVictimOwnsAccount(victimCode);
+  });
+
+  it("signing in to an unverified account checks the password of the latest signup", async () => {
+    await signUp("Attacker", "attacker-password");
+    await signUp("Victim", "victim-password");
+    const attacker = await call("/auth/login", "POST", {
+      email: "victim@example.test",
+      password: "attacker-password",
+    });
+    expect(attacker.status).toBe(401);
+    expect(sentEmails).toHaveLength(2);
+    const victim = await call("/auth/login", "POST", {
+      email: "victim@example.test",
+      password: "victim-password",
+    });
+    expect(victim.status).toBe(403);
+    expect(sentEmails).toHaveLength(3);
+    await expectVictimOwnsAccount(sentEmails[2].code);
   });
 
   it("code emails are answered with 202 even when delivery fails, and the undelivered code is discarded", async () => {

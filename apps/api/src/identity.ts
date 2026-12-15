@@ -23,7 +23,7 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 import {
   dummyVerifyPassword,
   hashPassword,
@@ -172,6 +172,11 @@ async function clearLimit(db: PoolClient, bucket: string) {
   ]);
 }
 
+interface PendingCredentials {
+  passwordHash: string | null;
+  displayName: string | null;
+}
+
 export interface AccountInfo {
   id: string;
   email: string;
@@ -209,19 +214,55 @@ export class Identity {
     email: string,
     purpose: CodePurpose,
     now: Date,
+    pending: PendingCredentials = { passwordHash: null, displayName: null },
   ): Promise<{ id: string; code: string }> {
     const code = sixDigitCode();
     await db.query("DELETE FROM auth_codes WHERE expires_at <= $1", [now]);
-    await db.query(
-      "DELETE FROM auth_codes WHERE lower(email) = $1 AND purpose = $2",
-      [email, purpose],
-    );
+    if (purpose !== "verify_email") {
+      await db.query(
+        "DELETE FROM auth_codes WHERE lower(email) = $1 AND purpose = $2",
+        [email, purpose],
+      );
+    }
     const inserted = await db.query<{ id: string }>(
-      `INSERT INTO auth_codes (email, purpose, code_hash, expires_at)
-       VALUES ($1, $2, $3, $4) RETURNING id`,
-      [email, purpose, codeDigest(purpose, email, code), addMinutes(now, codeExpiryMinutes)],
+      `INSERT INTO auth_codes (email, purpose, code_hash, expires_at, pending_password_hash, pending_display_name)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      [
+        email,
+        purpose,
+        codeDigest(purpose, email, code),
+        addMinutes(now, codeExpiryMinutes),
+        pending.passwordHash,
+        pending.displayName,
+      ],
     );
     return { id: inserted.rows[0].id, code };
+  }
+
+  private async latestPendingCredentials(
+    db: Pool | PoolClient,
+    email: string,
+    now: Date,
+  ): Promise<PendingCredentials> {
+    const result = await db.query<{
+      password_hash: string | null;
+      display_name: string | null;
+    }>(
+      `SELECT coalesce(c.pending_password_hash, a.password_hash) AS password_hash,
+              coalesce(c.pending_display_name, a.display_name) AS display_name
+       FROM accounts a
+       LEFT JOIN LATERAL (
+         SELECT pending_password_hash, pending_display_name FROM auth_codes
+         WHERE lower(email) = lower(a.email) AND purpose = 'verify_email' AND expires_at > $2
+         ORDER BY created_at DESC LIMIT 1
+       ) c ON true
+       WHERE lower(a.email) = $1`,
+      [email, now],
+    );
+    return {
+      passwordHash: result.rows[0]?.password_hash ?? null,
+      displayName: result.rows[0]?.display_name ?? null,
+    };
   }
 
   private async deliverCode(
@@ -280,21 +321,17 @@ export class Identity {
       if (existing.rows[0]?.email_verified) {
         return null;
       }
-      if (existing.rowCount) {
+      if (!existing.rowCount) {
         await db.query(
-          `UPDATE accounts
-           SET display_name = $2, password_hash = $3, consent_accepted_at = $4
-           WHERE lower(email) = $1`,
+          `INSERT INTO accounts (email, display_name, password_hash, email_verified, consent_accepted_at)
+           VALUES ($1, $2, $3, false, $4)`,
           [email, name, passwordHash, now],
         );
-        return this.issueCode(db, email, "verify_email", now);
       }
-      await db.query(
-        `INSERT INTO accounts (email, display_name, password_hash, email_verified, consent_accepted_at)
-         VALUES ($1, $2, $3, false, $4)`,
-        [email, name, passwordHash, now],
-      );
-      return this.issueCode(db, email, "verify_email", now);
+      return this.issueCode(db, email, "verify_email", now, {
+        passwordHash,
+        displayName: name,
+      });
     });
     if (issued) {
       void this.deliverCode(issued.id, email, issued.code, "verify_email");
@@ -317,7 +354,13 @@ export class Identity {
       if (!existing.rowCount || existing.rows[0].email_verified) {
         return null;
       }
-      return this.issueCode(db, email, "verify_email", now);
+      return this.issueCode(
+        db,
+        email,
+        "verify_email",
+        now,
+        await this.latestPendingCredentials(db, email, now),
+      );
     });
     if (issued) {
       void this.deliverCode(issued.id, email, issued.code, "verify_email");
@@ -328,10 +371,13 @@ export class Identity {
     const now = this.now();
     const session = await transaction(this.options.pool, async (db) => {
       await reserveAttempt(db, "code_fail", ip, email, now);
-      const consumed = await db.query(
+      const consumed = await db.query<{
+        pending_password_hash: string | null;
+        pending_display_name: string | null;
+      }>(
         `DELETE FROM auth_codes
          WHERE lower(email) = $1 AND purpose = 'verify_email' AND code_hash = $2 AND expires_at > $3
-         RETURNING id`,
+         RETURNING pending_password_hash, pending_display_name`,
         [email, codeDigest("verify_email", email, code), now],
       );
       if (!consumed.rowCount) return null;
@@ -339,12 +385,18 @@ export class Identity {
         "DELETE FROM auth_codes WHERE lower(email) = $1 AND purpose = 'verify_email'",
         [email],
       );
+      const pending = consumed.rows[0];
       const updated = await db.query<{ id: string }>(
         `UPDATE accounts
-         SET email_verified = true, email_verified_at = coalesce(email_verified_at, $2)
+         SET password_hash = CASE WHEN email_verified THEN password_hash
+                                  ELSE coalesce($3, password_hash) END,
+             display_name = CASE WHEN email_verified THEN display_name
+                                 ELSE coalesce($4, display_name) END,
+             email_verified = true,
+             email_verified_at = coalesce(email_verified_at, $2)
          WHERE lower(email) = $1
          RETURNING id`,
-        [email, now],
+        [email, now, pending.pending_password_hash, pending.pending_display_name],
       );
       if (!updated.rowCount) return null;
       await releaseAttempt(db, "code_fail", ip, email);
@@ -370,18 +422,23 @@ export class Identity {
       [email],
     );
     const account = lookup.rows[0];
+    const pending =
+      account && !account.email_verified
+        ? await this.latestPendingCredentials(this.options.pool, email, now)
+        : null;
+    const checkedHash = pending ? pending.passwordHash : account?.password_hash;
     let valid = false;
-    if (!account || !account.password_hash) {
+    if (!account || !checkedHash) {
       await dummyVerifyPassword(password);
     } else {
-      valid = await verifyPassword(password, account.password_hash);
+      valid = await verifyPassword(password, checkedHash);
     }
 
     if (!valid || !account) {
       throw new UnauthorizedException({ error: "invalid_credentials" });
     }
 
-    if (!account.email_verified) {
+    if (pending) {
       const issued = await transaction(this.options.pool, async (db) => {
         await releaseAttempt(db, "login_fail", ip, email);
         if (!(await withinLimit(db, "code:source:" + ip, 30, now))) {
@@ -390,7 +447,7 @@ export class Identity {
         if (!(await withinLimit(db, "code:email:" + email, 5, now))) {
           throw new HttpException("Too many requests", 429);
         }
-        return this.issueCode(db, email, "verify_email", now);
+        return this.issueCode(db, email, "verify_email", now, pending);
       });
       if (!(await this.deliverCode(issued.id, email, issued.code, "verify_email"))) {
         throw new ServiceUnavailableException();
