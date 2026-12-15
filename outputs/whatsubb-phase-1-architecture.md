@@ -24,8 +24,8 @@ flowchart LR
 | `app/page.tsx`, `components/` | หน้าแรกและตัวอย่าง | คงเดิม |
 | `app/tracker/page.tsx` | หน้า Tracker | เพิ่มส่วนรถ ตัวกรองหมวด และแม่แบบ |
 | `components/tracker.tsx` | ฟอร์ม อ่านเขียน storage แสดงยอด | แยก storage adapter ออกเป็นโมดูลเดียว ฟอร์มรายการและฟอร์มรถแยก component |
-| `lib/bills.ts` | ชนิด `Bill` (รายเดือน/รายปี) ตรวจข้อมูล สูตรแยกสกุล บิลถัดไป | ขยายรอบจ่ายตาม C-03 และเพิ่มฟิลด์ C-04 ถึง C-09 |
-| `lib/cycles.ts` (ใหม่) | ไม่มี | ยอดเฉลี่ยต่อเดือนและวันครบกำหนดถัดไปของทุกรอบ |
+| `lib/bills.ts` | ชนิด `Bill` รอบจ่ายทุกแบบ (C-03) วันสิ้นสุดทดลอง (C-04) ตรวจข้อมูล สูตรแยกสกุล บิลถัดไป | เพิ่มฟิลด์ C-05 ถึง C-09 |
+| `lib/cycles.ts` | ยอดเฉลี่ยต่อเดือนและวันครบกำหนดถัดไปของทุกรอบ | คงเดิม |
 | `lib/cars.ts` (ใหม่) | ไม่มี | โปรไฟล์รถ ยอดเริ่มต้น พ.ร.บ. เกณฑ์ ตรอ. และสูตรภาษี |
 | `lib/templates.ts` (ใหม่) | ไม่มี | แม่แบบรายการ (C-06) |
 | `next.config.mjs` | static export, trailing slash, ผลลัพธ์ที่ `out/` | คงเดิม |
@@ -40,9 +40,9 @@ flowchart LR
 | `name` | C-01 | ไม่ว่าง |
 | `amountInMinorUnits` | C-01 | จำนวนเต็มบวก หน่วยสตางค์หรือเซนต์ สูงสุด 99,999,999 หน่วยเงินต่อรอบ |
 | `currency` | C-02 | `THB` หรือ `USD` |
-| `cycle` | C-03 | ดูตารางรอบจ่ายด้านล่าง |
+| `cycle` | C-03 | ดูตารางรอบจ่ายด้านล่าง ข้อมูลเพิ่มของแต่ละรอบเป็นฟิลด์แยก ฟิลด์ของรอบอื่นต้องว่าง |
 | `nextDueDate` | C-01 | `YYYY-MM-DD` หรือว่าง (รุ่น v2 ใช้ชื่อ `nextBillingDate`) |
-| `trialEndsOn` | C-04 | `YYYY-MM-DD` หรือว่าง ต้องไม่หลังวันเริ่มเก็บเงิน |
+| `trialEndDate` | C-04 | `YYYY-MM-DD` หรือว่าง ต้องไม่หลัง `nextBillingDate` รอบ `custom_dates` เริ่มเก็บจริงที่วันในรายการวันแรกหลังสิ้นสุดทดลอง |
 | `category` | C-05 | `subscription`, `vehicle`, `home_utilities`, `insurance_health`, `education`, `installment`, `other` |
 | `templateId` | C-06 | ว่างได้ ใช้เพื่อสถิติเท่านั้น ไม่ผูกค่าที่ผู้ใช้แก้แล้ว |
 | `paymentMethod` | C-07 | `auto_charge`, `manual_transfer`, `counter` หรือว่าง |
@@ -55,15 +55,15 @@ flowchart LR
 
 | ค่า | ข้อมูลเพิ่ม | ยอดเฉลี่ยต่อเดือน |
 |---|---|---|
-| `{ kind: "monthly" }` | - | ยอด |
-| `{ kind: "annual" }` | - | ยอด ÷ 12 |
-| `{ kind: "weekly" }` | - | ยอด × 52 ÷ 12 |
-| `{ kind: "every_n_months", n }` | n ≥ 2 | ยอด ÷ n |
-| `{ kind: "every_n_years", n }` | n ≥ 2 | ยอด ÷ (12 × n) |
-| `{ kind: "installments", total, paid }` | total ≥ 2 | ยอดต่องวดจนครบ แล้วรายการปิด |
-| `{ kind: "variable" }` | ยอดจาก `payments` | เฉลี่ย 3 รอบล่าสุด ป้าย "ประมาณการ" ถ้ายังไม่มีประวัติใช้ยอดที่กรอก |
-| `{ kind: "custom_dates", dates }` | วันที่ในปี และยอดต่อวัน | ผลรวมทั้งปี ÷ 12 |
-| `{ kind: "one_time" }` | - | ไม่นับในยอดเฉลี่ย |
+| `monthly` | - | ยอด |
+| `annual` | - | ยอด ÷ 12 |
+| `weekly` | - | ยอด × 52 ÷ 12 |
+| `every_n_months` | `cycleInterval` 2–120 | ยอด ÷ n |
+| `every_n_years` | `cycleInterval` 2–120 | ยอด ÷ (12 × n) |
+| `installments` | `installmentsTotal` 2–600, `installmentsPaid` 0 ถึง total | ยอดต่องวดจนครบ แล้วรายการปิด |
+| `variable` | `variableRecentAmounts` ว่างได้ สูงสุด 3 ยอดล่าสุด | เฉลี่ยยอดที่เก็บไว้ ป้าย "ประมาณการ" ถ้ายังไม่มีใช้ยอดที่กรอก |
+| `custom_dates` | `customDates` 1–36 รายการ `{ month, day, amountInMinorUnits }` ผลรวมต้องเท่ากับ `amountInMinorUnits` วันที่ไม่มีในเดือนนั้นใช้วันสุดท้ายของเดือน | ผลรวมทั้งปี ÷ 12 |
+| `one_time` | - | ไม่นับในยอดเฉลี่ย |
 
 ยอดเก็บเป็นหน่วยย่อยจำนวนเต็มเสมอ หารที่ชั้นแสดงผลและปัดครึ่งขึ้นเป็นทศนิยม 2 ตำแหน่ง ไม่รวมยอดต่างสกุลกัน
 
