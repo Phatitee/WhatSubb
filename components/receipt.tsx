@@ -6,8 +6,18 @@ import {
   StackIcon,
   ReceiptIcon,
   ArrowBendDownRightIcon,
+  FilmSlateIcon,
+  MusicNotesIcon,
+  PlayCircleIcon,
+  type Icon,
 } from "@phosphor-icons/react";
 import { examples, money } from "../lib/bills";
+
+const serviceIcons: Record<string, Icon> = {
+  netflix: FilmSlateIcon,
+  spotify: MusicNotesIcon,
+  youtube: PlayCircleIcon,
+};
 
 export function Receipt() {
   const [added, setAdded] = useState(false);
@@ -35,26 +45,24 @@ export function Receipt() {
           </small>
         </div>
         <div className="receiptRows">
-          {examples.slice(0, added ? 3 : 2).map((item) => (
-            <div key={item.slug} className="receiptRow">
-              <span className={"serviceIcon " + item.slug}>
-                <img
-                  src={"/brands/" + item.slug + ".svg"}
-                  width="25"
-                  height="25"
-                  alt=""
-                />
-              </span>
-              <div className="serviceText">
-                <b>{item.name}</b>
-                <small>{item.plan}</small>
+          {examples.slice(0, added ? 3 : 2).map((item) => {
+            const ServiceIcon = serviceIcons[item.slug] ?? ReceiptIcon;
+            return (
+              <div key={item.slug} className="receiptRow">
+                <span className="serviceIcon">
+                  <ServiceIcon size={22} weight="bold" aria-hidden="true" />
+                </span>
+                <div className="serviceText">
+                  <b>{item.name}</b>
+                  <small>{item.plan}</small>
+                </div>
+                <div className="cost">
+                  <b>{money(item.amount, "THB")}</b>
+                  <small>ต่อเดือน</small>
+                </div>
               </div>
-              <div className="cost">
-                <b>{money(item.amount, "THB")}</b>
-                <small>ต่อเดือน</small>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
         <button className="demoButton" onClick={() => setAdded(!added)}>
           {added ? <ArrowCounterClockwiseIcon /> : <PlusIcon weight="bold" />}

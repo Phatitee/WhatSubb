@@ -6,7 +6,7 @@ import {
 } from "@testcontainers/postgresql";
 import { runner } from "node-pg-migrate";
 import { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApi } from "../../src/api";
 
 let db: StartedPostgreSqlContainer;
@@ -22,6 +22,7 @@ const googleUsers = new Map<
   { sub: string; email: string; email_verified: boolean; name: string }
 >();
 const tokenExchanges: { redirectUri: string; code: string }[] = [];
+let failDelivery = false;
 
 const mockGoogleFetch = (async (input: string | URL, init?: RequestInit) => {
   const url = String(input);
@@ -93,6 +94,7 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
       now: () => new Date(currentTime.getTime()),
       sendCode: async (email, code, purpose) => {
         sentEmails.push({ email, code, purpose });
+        if (failDelivery) throw new Error("synthetic mail outage");
       },
       google: {
         clientId: "test-google-client-id",
@@ -109,6 +111,7 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
     sentEmails.length = 0;
     googleUsers.clear();
     tokenExchanges.length = 0;
+    failDelivery = false;
     await pool.query(
       "TRUNCATE login_rate_limits, auth_codes, oauth_states, sessions, accounts CASCADE",
     );
@@ -171,12 +174,16 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
     ).toBe(0);
   });
 
-  it("Row 4: signing up with an existing email looks the same and creates nothing", async () => {
+  it("Row 4: signing up with an existing verified email looks the same and changes nothing", async () => {
     await call("/auth/signup", "POST", {
       name: "Ploy",
       email: "ploy@example.test",
       password: "correct-horse",
       consent: true,
+    });
+    await call("/auth/verify-email", "POST", {
+      email: "ploy@example.test",
+      code: sentEmails[0].code,
     });
     const res = await call("/auth/signup", "POST", {
       name: "Other",
@@ -187,8 +194,102 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ accepted: true });
     expect(sessionCookieFrom(res)).toBeNull();
+    expect(sentEmails).toHaveLength(1);
     const { rows } = await pool.query("SELECT display_name FROM accounts");
     expect(rows).toEqual([{ display_name: "Ploy" }]);
+    expect(
+      (await call("/auth/login", "POST", { email: "ploy@example.test", password: "another-password" }))
+        .status,
+    ).toBe(401);
+    expect(
+      (await call("/auth/login", "POST", { email: "ploy@example.test", password: "correct-horse" }))
+        .status,
+    ).toBe(204);
+  });
+
+  it("Row 4: signing up again for an unverified email replaces the name and password and sends a fresh code", async () => {
+    await call("/auth/signup", "POST", {
+      name: "Ploy",
+      email: "ploy@example.test",
+      password: "first-password",
+      consent: true,
+    });
+    const res = await call("/auth/signup", "POST", {
+      name: "Ploy Again",
+      email: "ploy@example.test",
+      password: "second-password",
+      consent: true,
+    });
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ accepted: true });
+    expect(sentEmails).toHaveLength(2);
+    expect(
+      (
+        await call("/auth/verify-email", "POST", {
+          email: "ploy@example.test",
+          code: sentEmails[0].code,
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await call("/auth/verify-email", "POST", {
+          email: "ploy@example.test",
+          code: sentEmails[1].code,
+        })
+      ).status,
+    ).toBe(204);
+    const { rows } = await pool.query("SELECT display_name FROM accounts");
+    expect(rows).toEqual([{ display_name: "Ploy Again" }]);
+    expect(
+      (await call("/auth/login", "POST", { email: "ploy@example.test", password: "second-password" }))
+        .status,
+    ).toBe(204);
+  });
+
+  it("a password chosen by someone who pre-registered the email stops working once the owner signs up and verifies", async () => {
+    await call("/auth/signup", "POST", {
+      name: "Attacker",
+      email: "victim@example.test",
+      password: "attacker-password",
+      consent: true,
+    });
+    await call("/auth/signup", "POST", {
+      name: "Victim",
+      email: "victim@example.test",
+      password: "victim-password",
+      consent: true,
+    });
+    const verify = await call("/auth/verify-email", "POST", {
+      email: "victim@example.test",
+      code: sentEmails[1].code,
+    });
+    expect(verify.status).toBe(204);
+    expect(
+      (await call("/auth/login", "POST", { email: "victim@example.test", password: "victim-password" }))
+        .status,
+    ).toBe(204);
+    expect(
+      (await call("/auth/login", "POST", { email: "victim@example.test", password: "attacker-password" }))
+        .status,
+    ).toBe(401);
+  });
+
+  it("code emails are answered with 202 even when delivery fails, and the undelivered code is discarded", async () => {
+    await pool.query(
+      "INSERT INTO accounts (email, email_verified_at, email_verified) VALUES ($1, $2, true)",
+      ["ploy@example.test", currentTime],
+    );
+    failDelivery = true;
+    const known = await call("/auth/forgot-password", "POST", { email: "ploy@example.test" });
+    const unknown = await call("/auth/forgot-password", "POST", { email: "nobody@example.test" });
+    expect(known.status).toBe(202);
+    expect(unknown.status).toBe(202);
+    expect(await known.json()).toEqual(await unknown.json());
+    expect(sentEmails).toHaveLength(1);
+    await vi.waitFor(async () => {
+      expect((await pool.query("SELECT 1 FROM auth_codes")).rowCount).toBe(0);
+    });
   });
 
   it("Row 5: the right 6-digit code verifies the email and signs in", async () => {
@@ -319,6 +420,41 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
       password: "wrong-5",
     });
     expect(sixth.status).toBe(429);
+  });
+
+  it("Row 9: parallel wrong sign-ins cannot exceed 5 attempts in 15 minutes", async () => {
+    await pool.query(
+      "INSERT INTO accounts (email, email_verified_at, email_verified) VALUES ($1, $2, true)",
+      ["ploy@example.test", currentTime],
+    );
+    const results = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        call("/auth/login", "POST", { email: "ploy@example.test", password: "guess-" + i }),
+      ),
+    );
+    const statuses = results.map((r) => r.status);
+    expect(statuses.filter((s) => s === 401)).toHaveLength(5);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(7);
+  });
+
+  it("successful sign-ins do not use up the failed sign-in allowance", async () => {
+    await call("/auth/signup", "POST", {
+      name: "Ploy",
+      email: "ploy@example.test",
+      password: "correct-horse",
+      consent: true,
+    });
+    await call("/auth/verify-email", "POST", {
+      email: "ploy@example.test",
+      code: sentEmails[0].code,
+    });
+    for (let i = 0; i < 8; i++) {
+      const res = await call("/auth/login", "POST", {
+        email: "ploy@example.test",
+        password: "correct-horse",
+      });
+      expect(res.status).toBe(204);
+    }
   });
 
   it("Row 10: signing in to an unverified account sends a new code and returns 403 verification_required", async () => {
@@ -468,6 +604,10 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
       name: "Ploy",
       emailVerified: true,
     });
+    expect(
+      (await call("/auth/login", "POST", { email: "ploy@example.test", password: "correct-horse" }))
+        .status,
+    ).toBe(401);
     expect(tokenExchanges[0].redirectUri).toBe(
       origin + "/api/v1/auth/google/callback",
     );
@@ -512,5 +652,55 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
     );
     expect(bad.status).toBe(400);
     expect(sessionCookieFrom(bad)).toBeNull();
+  });
+
+  it("a Google callback that fails after a valid state returns to the sign-in page with google_failed", async () => {
+    for (const query of ["code=unknown-code", ""]) {
+      const start = await fetch(base + "/auth/google", { redirect: "manual" });
+      const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+      const oauthCookie = start.headers
+        .get("set-cookie")!
+        .match(/__Host-whatsubb-oauth=[^;]+/)![0];
+      const res = await fetch(
+        `${base}/auth/google/callback?${query}&state=${encodeURIComponent(state)}`,
+        { redirect: "manual", headers: { cookie: oauthCookie } },
+      );
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toBe("/login/?error=google_failed");
+      expect(sessionCookieFrom(res)).toBeNull();
+    }
+  });
+
+  it("Google linking keeps the password of an already verified account", async () => {
+    await call("/auth/signup", "POST", {
+      name: "Ploy",
+      email: "ploy@example.test",
+      password: "correct-horse",
+      consent: true,
+    });
+    await call("/auth/verify-email", "POST", {
+      email: "ploy@example.test",
+      code: sentEmails[0].code,
+    });
+    googleUsers.set("code-ploy", {
+      sub: "google-sub-ploy",
+      email: "ploy@example.test",
+      email_verified: true,
+      name: "Ploy Google",
+    });
+    const start = await fetch(base + "/auth/google", { redirect: "manual" });
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    const oauthCookie = start.headers
+      .get("set-cookie")!
+      .match(/__Host-whatsubb-oauth=[^;]+/)![0];
+    const cb = await fetch(
+      `${base}/auth/google/callback?code=code-ploy&state=${encodeURIComponent(state)}`,
+      { redirect: "manual", headers: { cookie: oauthCookie } },
+    );
+    expect(cb.headers.get("location")).toBe("/app/");
+    expect(
+      (await call("/auth/login", "POST", { email: "ploy@example.test", password: "correct-horse" }))
+        .status,
+    ).toBe(204);
   });
 });
