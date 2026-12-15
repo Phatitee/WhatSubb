@@ -190,9 +190,9 @@ async function clearLimit(db: PoolClient, bucket: string) {
 
 export class GoogleConsentRequired extends Error {}
 
-export const loginScryptChecks = 2;
+const loginScryptChecks = 2;
 
-export function loginCandidateSlots(
+function loginCandidateSlots(
   account: {
     password_hash: string | null;
     display_name: string | null;

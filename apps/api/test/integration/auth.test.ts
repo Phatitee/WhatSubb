@@ -8,7 +8,17 @@ import { runner } from "node-pg-migrate";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApi } from "../../src/api";
-import { loginCandidateSlots, loginScryptChecks } from "../../src/identity";
+
+const scryptCalls = vi.hoisted(() => ({ count: 0 }));
+
+vi.mock("node:crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:crypto")>();
+  const scrypt = ((...args: Parameters<typeof actual.scrypt>) => {
+    scryptCalls.count += 1;
+    return (actual.scrypt as (...a: unknown[]) => void)(...args);
+  }) as typeof actual.scrypt;
+  return { ...actual, scrypt, default: { ...actual, scrypt } };
+});
 
 let db: StartedPostgreSqlContainer;
 let pool: Pool;
@@ -839,29 +849,40 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
     expect(consentRows[0].consent_accepted_at).not.toBeNull();
   });
 
-  it("every sign-in attempt runs exactly two password checks whatever the account state", () => {
-    const hash = (n: number) => ({ passwordHash: `scrypt$${n}`, displayName: null });
-    const verified = { password_hash: "scrypt$a", display_name: "A", email_verified: true };
-    const verifiedNoPassword = { password_hash: null, display_name: "A", email_verified: true };
-    const unverified = { password_hash: "scrypt$a", display_name: "A", email_verified: false };
-    const cases = [
-      loginCandidateSlots(null, null),
-      loginCandidateSlots(verifiedNoPassword, null),
-      loginCandidateSlots(verified, null),
-      loginCandidateSlots(unverified, null),
-      loginCandidateSlots(unverified, hash(1)),
+  it("every sign-in attempt runs exactly two password checks whatever the account state", async () => {
+    await pool.query(
+      "INSERT INTO accounts (email, email_verified_at, email_verified) VALUES ($1, $2, true)",
+      ["legacy@example.test", currentTime],
+    );
+    await call("/auth/signup", "POST", {
+      name: "Ploy",
+      email: "ploy@example.test",
+      password: "correct-horse",
+      consent: true,
+    });
+    await call("/auth/verify-email", "POST", {
+      email: "ploy@example.test",
+      code: sentEmails[0].code,
+    });
+    await signUp("First", "first-password");
+    await signUp("Second", "second-password");
+    await signUp("Third", "third-password");
+    await call("/auth/login", "POST", { email: "warmup@example.test", password: "warm-up-pw" });
+
+    const attempts: Array<[string, string, number]> = [
+      ["nobody@example.test", "wrong-password", 401],
+      ["legacy@example.test", "wrong-password", 401],
+      ["ploy@example.test", "wrong-password", 401],
+      ["ploy@example.test", "correct-horse", 204],
+      ["victim@example.test", "wrong-password", 401],
+      ["victim@example.test", "third-password", 403],
     ];
-    expect(loginScryptChecks).toBe(2);
-    for (const slots of cases) expect(slots).toHaveLength(2);
-    expect(loginCandidateSlots(null, null)).toEqual([null, null]);
-    expect(loginCandidateSlots(verified, hash(1))).toEqual([
-      { passwordHash: "scrypt$a", displayName: "A" },
-      null,
-    ]);
-    expect(loginCandidateSlots(unverified, hash(1))).toEqual([
-      hash(1),
-      { passwordHash: "scrypt$a", displayName: "A" },
-    ]);
+    for (const [email, password, status] of attempts) {
+      scryptCalls.count = 0;
+      const res = await call("/auth/login", "POST", { email, password }, { cookie: "" });
+      expect(res.status).toBe(status);
+      expect(scryptCalls.count).toBe(2);
+    }
   });
 
   it("an unverified sign-in accepts the newest signup and the account password but not an older superseded signup", async () => {

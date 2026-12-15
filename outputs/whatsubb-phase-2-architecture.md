@@ -44,7 +44,7 @@ flowchart LR
 | ตาราง | สาระสำคัญ |
 |---|---|
 | `accounts` | อีเมล (unique ไม่สนตัวพิมพ์), `email_verified_at`, `email_verified`, `display_name`, `password_hash` (scrypt), `google_sub` (unique), `consent_accepted_at`, `timezone` ค่าเริ่มต้น `Asia/Bangkok` |
-| `auth_codes`, `oauth_states` | รหัส 6 หลักแบบ digest สำหรับยืนยันอีเมลและรีเซ็ตรหัสผ่าน อายุ 10 นาที รหัสยืนยันผูกรหัสผ่านและชื่อที่รอยืนยันกับ token ใน cookie ของเบราว์เซอร์ที่สมัคร และ state ของ Google OAuth |
+| `auth_codes`, `oauth_states` | รหัส 6 หลักแบบ digest สำหรับยืนยันอีเมลและรีเซ็ตรหัสผ่าน อายุ 10 นาที รหัสยืนยันผูกรหัสผ่านและชื่อที่รอยืนยันกับ token ใน cookie ของเบราว์เซอร์ที่สมัคร และ state ของ Google OAuth ซึ่งเก็บ `consent_accepted` ว่าผู้ใช้ยอมรับข้อกำหนดก่อนกดสมัครด้วย Google หรือไม่ |
 | `subscriptions` | ชื่อ, `amount_in_minor_units`, `currency` THB/USD, `cycle` ทุกแบบของ C-03 พร้อม `cycle_interval`, `installments_total`, `installments_paid`, `variable_recent_amounts`, `next_billing_date` และที่มาของวัน, `trial_end_date` (trigger ปฏิเสธการบันทึกที่ทำให้หลัง `next_billing_date` แถวเดิมที่ผิดกติกายังเก็บไว้), `version` |
 | `subscription_custom_dates` | เดือน วัน และยอดของรอบ `custom_dates` ลบตามรายการ |
 | `legacy_import_batches`, `legacy_import_items` | idempotency key ต่อบัญชี mapping legacy ID → subscription เมื่อผู้ใช้ลบรายการที่ย้ายมา mapping ยังอยู่แต่ `subscription_id` เป็น null จึงไม่สร้างรายการที่ลบแล้วซ้ำตอน retry |
@@ -74,7 +74,7 @@ migration ใหม่ต้องเพิ่มคอลัมน์ก่อ�
 
 | เส้นทางที่เสนอ | สัญญา | รหัส |
 |---|---|---|
-| `POST /auth/signup`, `/auth/verify-email`, `/auth/resend-verification`, `/auth/login`, `/auth/forgot-password`, `/auth/verify-reset-code`, `/auth/reset-password`, `/auth/logout`, `GET /auth/google`, `/auth/google/callback` | สมัครด้วยรหัสผ่านแล้วยืนยันรหัส 6 หลัก เข้าสู่ระบบด้วยอีเมลและรหัสผ่านหรือ Google ลืมรหัสผ่าน และออก ตอบเหมือนกันไม่ว่าจะมีบัญชีหรือไม่ | C-16 |
+| `POST /auth/signup`, `/auth/verify-email`, `/auth/resend-verification`, `/auth/login`, `/auth/forgot-password`, `/auth/verify-reset-code`, `/auth/reset-password`, `/auth/logout`, `GET /auth/google`, `/auth/google/callback` | สมัครด้วยรหัสผ่านแล้วยืนยันรหัส 6 หลัก เข้าสู่ระบบด้วยอีเมลและรหัสผ่านหรือ Google ลืมรหัสผ่าน และออก ตอบเหมือนกันไม่ว่าจะมีบัญชีหรือไม่ `GET /auth/google?consent=true` ใช้จากหน้าสมัครหลังติ๊กยอมรับ บัญชี Google ใหม่จะบันทึก `consent_accepted_at` ถ้าไม่มี `consent=true` และยังไม่มีบัญชีอีเมลนี้ จะไม่สร้างบัญชีและส่งกลับไป `/login/?mode=signup&error=consent_required` บัญชีที่มีอยู่แล้วเชื่อม Google ได้ตามเดิม | C-16 |
 | `GET/PATCH /me` | อีเมล เขตเวลา และสวิตช์เตือนทั้งบัญชี | C-16, C-21 |
 | `GET/POST /subscriptions`, `PATCH/DELETE /subscriptions/:id` | อ่านคืน `version` แก้หรือลบต้องส่ง If-Match ตอบ 412 เมื่อข้อมูลเปลี่ยนแล้ว 404 เมื่อไม่พบในบัญชี | C-17 |
 | `POST /subscriptions/:id/payments` | ยืนยันจ่าย บันทึกประวัติ เลื่อนวันครบกำหนด และสร้างงานเตือนรอบใหม่ในธุรกรรมเดียว | C-08, C-15 |
