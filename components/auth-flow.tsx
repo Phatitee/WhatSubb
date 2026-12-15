@@ -42,8 +42,8 @@ function broadcastSession() {
   }
 }
 
-export function AuthFlow() {
-  const [mode, setMode] = useState<AuthMode>("signin");
+export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode }) {
+  const [mode, setMode] = useState<AuthMode>(initialMode);
   const [forgotStep, setForgotStep] = useState<ForgotStep>("email");
   const [email, setEmail] = useState("");
   const [emailLocked, setEmailLocked] = useState(false);

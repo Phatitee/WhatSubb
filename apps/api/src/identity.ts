@@ -713,13 +713,15 @@ export class Identity {
         if (byEmail.rowCount) {
           accountId = byEmail.rows[0].id;
           const wasVerified = byEmail.rows[0].email_verified;
+          if (!wasVerified && !consentAccepted) throw new GoogleConsentRequired();
           await db.query(
             `UPDATE accounts
              SET google_sub = $2,
                  email_verified = true,
                  email_verified_at = coalesce(email_verified_at, $3),
-                 display_name = coalesce(display_name, $4),
-                 password_hash = CASE WHEN $5::boolean THEN password_hash ELSE NULL END
+                 display_name = CASE WHEN $5::boolean THEN coalesce(display_name, $4) ELSE $4 END,
+                 password_hash = CASE WHEN $5::boolean THEN password_hash ELSE NULL END,
+                 consent_accepted_at = CASE WHEN $5::boolean THEN consent_accepted_at ELSE $3 END
              WHERE id = $1`,
             [accountId, sub, now, displayName, wasVerified],
           );
@@ -991,7 +993,7 @@ export class IdentityController {
       res.redirect(
         302,
         consentRequired
-          ? "/login/?mode=signup&error=consent_required"
+          ? "/signup/?error=consent_required"
           : "/login/?error=google_failed",
       );
       return;

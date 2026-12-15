@@ -767,7 +767,31 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
       email_verified: true,
       name: "Ploy Google",
     });
-    const start1 = await fetch(base + "/auth/google", { redirect: "manual" });
+    await pool.query(
+      "UPDATE accounts SET consent_accepted_at = $2 WHERE id = $1",
+      [existingId, new Date("2020-01-01T00:00:00Z")],
+    );
+    const linkStart = await fetch(base + "/auth/google", { redirect: "manual" });
+    const linkState = new URL(linkStart.headers.get("location")!).searchParams.get("state")!;
+    const linkCookie = linkStart.headers
+      .get("set-cookie")!
+      .match(/__Host-whatsubb-oauth=[^;]+/)![0];
+    const linkWithoutConsent = await fetch(
+      `${base}/auth/google/callback?code=code-ploy&state=${encodeURIComponent(linkState)}`,
+      { redirect: "manual", headers: { cookie: linkCookie } },
+    );
+    expect(linkWithoutConsent.status).toBe(302);
+    expect(linkWithoutConsent.headers.get("location")).toBe(
+      "/signup/?error=consent_required",
+    );
+    expect(sessionCookieFrom(linkWithoutConsent)).toBeNull();
+    const { rows: unlinked } = await pool.query(
+      "SELECT google_sub, email_verified FROM accounts WHERE id = $1",
+      [existingId],
+    );
+    expect(unlinked[0]).toMatchObject({ google_sub: null, email_verified: false });
+
+    const start1 = await fetch(base + "/auth/google?consent=true", { redirect: "manual" });
     expect(start1.status).toBe(302);
     const location1 = new URL(start1.headers.get("location")!);
     expect(location1.origin).toBe("https://accounts.google.com");
@@ -791,14 +815,21 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
     expect(me1).toMatchObject({
       id: existingId,
       email: "ploy@example.test",
-      name: "Ploy",
+      name: "Ploy Google",
       emailVerified: true,
     });
+    const { rows: linkedConsent } = await pool.query(
+      "SELECT consent_accepted_at FROM accounts WHERE id = $1",
+      [existingId],
+    );
+    expect(linkedConsent[0].consent_accepted_at.toISOString()).toBe(
+      currentTime.toISOString(),
+    );
     expect(
       (await call("/auth/login", "POST", { email: "ploy@example.test", password: "correct-horse" }))
         .status,
     ).toBe(401);
-    expect(tokenExchanges[0].redirectUri).toBe(
+    expect(tokenExchanges.at(-1)!.redirectUri).toBe(
       origin + "/api/v1/auth/google/callback",
     );
 
@@ -823,7 +854,7 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
     const withoutConsent = await googleRoundTrip("/auth/google");
     expect(withoutConsent.status).toBe(302);
     expect(withoutConsent.headers.get("location")).toBe(
-      "/login/?mode=signup&error=consent_required",
+      "/signup/?error=consent_required",
     );
     expect(sessionCookieFrom(withoutConsent)).toBeNull();
     expect(
@@ -969,6 +1000,10 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
       { redirect: "manual", headers: { cookie: oauthCookie } },
     );
     expect(cb.headers.get("location")).toBe("/app/");
+    const me = await (
+      await call("/me", "GET", undefined, { cookie: sessionCookieFrom(cb)! })
+    ).json();
+    expect(me.name).toBe("Ploy");
     expect(
       (await call("/auth/login", "POST", { email: "ploy@example.test", password: "correct-horse" }))
         .status,
