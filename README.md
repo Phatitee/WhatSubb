@@ -15,7 +15,7 @@ npm run dev
 
 ## รัน API บัญชีและ Tracker
 
-ใช้ PostgreSQL และ SMTP (ในเครื่องใช้ SMTP sandbox เช่น Mailpit) ตั้ง `DATABASE_URL`, `SMTP_URL`, `MAIL_FROM` และ `WEB_ORIGIN` ให้ตรงกับ origin ของเว็บ จากนั้นรัน `npm run db:migrate` และ `npm run api:start` โดยปริยาย API ฟังที่ `127.0.0.1:3001/api/v1` เปลี่ยนได้ด้วย `API_HOST` และ `API_PORT` เมื่อวางหลัง reverse proxy ให้ส่ง `/api/v1/` จาก origin เดียวกันผ่าน HTTPS หากต้องจำกัดคำขอตาม IP ของผู้ใช้ ให้ตั้ง `TRUSTED_PROXY` เป็น IP/CIDR ของ proxy ที่เขียน forwarded headers ใหม่
+ใช้ PostgreSQL และ SMTP (ในเครื่องใช้ SMTP sandbox เช่น Mailpit) ตั้ง `DATABASE_URL`, `SMTP_URL` (หรือ `BREVO_API_KEY` ซึ่ง API จะเลือกใช้ก่อน), `MAIL_FROM` และ `WEB_ORIGIN` ให้ตรงกับ origin ของเว็บ จากนั้นรัน `npm run db:migrate` และ `npm run api:start` โดยปริยาย API ฟังที่ `127.0.0.1:3001/api/v1` เปลี่ยนได้ด้วย `API_HOST` และ `API_PORT` เมื่อวางหลัง reverse proxy ให้ส่ง `/api/v1/` จาก origin เดียวกันผ่าน HTTPS หากต้องจำกัดคำขอตาม IP ของผู้ใช้ ให้ตั้ง `TRUSTED_PROXY` เป็น IP/CIDR ของ proxy ที่เขียน forwarded headers ใหม่
 
 สำหรับทดลองในเครื่อง ให้รัน `npm run build` แล้วใช้ `SERVE_WEB=1 WEB_ORIGIN=http://127.0.0.1:3001 npm run api:start` หลังตั้งค่า PostgreSQL และ SMTP ข้างต้น เปิด `http://127.0.0.1:3001/tracker/` แล้วเลือก “เข้าสู่ระบบ” เมื่อยืนยันรหัสจากอีเมล หน้า Tracker จะแสดงรายการของบัญชี ออกจากระบบเพื่อกลับไปดูรายการเดิมในเครื่อง
 
@@ -37,7 +37,7 @@ npm run dev
 
 1. Cloudflare: สร้างโปรเจกต์ Pages ชื่อ `whatsubb` แบบ Direct Upload ใน dashboard ไปที่ Settings → Variables ตั้ง `API_ORIGIN` เช่น `https://whatsubb-api.onrender.com`
 2. GitHub: ใน Settings → Secrets and variables → Actions ใส่ secret `CLOUDFLARE_API_TOKEN` (ใช้สิทธิ์ Cloudflare Pages: Edit) และ `CLOUDFLARE_ACCOUNT_ID` ใส่ variable `PRODUCTION_WEB_URL` และใส่ `CLOUDFLARE_PAGES_PROJECT` เฉพาะเมื่อโปรเจกต์ไม่ได้ชื่อ `whatsubb`
-3. Render: ใช้ New → Blueprint แล้วเลือก repo นี้ ใส่ `WEB_ORIGIN` เป็น URL ของเว็บ production และใส่ `SMTP_URL` กับ `MAIL_FROM`
+3. Render: ใช้ New → Blueprint แล้วเลือก repo นี้ ใส่ `WEB_ORIGIN` เป็น URL ของเว็บ production ใส่ `MAIL_FROM` และใส่ `BREVO_API_KEY` (แพ็กเกจฟรีของ Render บล็อกพอร์ต SMTP ขาออก production จึงส่งอีเมลผ่าน Brevo HTTP API)
 4. รัน workflow "Deploy web (production)" ด้วยมือได้จากแท็บ Actions เมื่อต้องการ deploy ซ้ำ
 
 ข้อจำกัดของแพ็กเกจฟรีของ Render

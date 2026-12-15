@@ -1,6 +1,6 @@
 import { Pool } from "pg";
-import nodemailer from "nodemailer";
 import { createApi } from "./api";
+import { mailerFromEnv } from "./mail";
 
 function required(name: string) {
   const value = process.env[name];
@@ -9,23 +9,13 @@ function required(name: string) {
 }
 async function main() {
   const pool = new Pool({ connectionString: required("DATABASE_URL") });
-  const smtp = nodemailer.createTransport(required("SMTP_URL"));
-  const from = required("MAIL_FROM");
+  const mailer = mailerFromEnv(process.env);
   const app = await createApi(
     {
       pool,
       origin: required("WEB_ORIGIN"),
       trustedProxy: process.env.TRUSTED_PROXY,
-      async sendCode(email, code) {
-        await smtp.sendMail({
-          from,
-          to: { name: "", address: email },
-          subject: "WhatSubb sign-in code",
-          text:
-            "Enter this one-time code in WhatSubb within 10 minutes:\n\n" +
-            code,
-        });
-      },
+      sendCode: mailer.sendCode,
     },
     process.env.SERVE_WEB === "1",
   );
@@ -33,7 +23,7 @@ async function main() {
     process.once(signal, async () => {
       await app.close();
       await pool.end();
-      smtp.close();
+      mailer.close();
     });
   await app.listen(
     Number(process.env.API_PORT ?? 3001),
