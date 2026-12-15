@@ -11,7 +11,7 @@
 
 T2-02 และ T2-03 ใช้ NestJS แยกโปรเซสจาก static web โดยมี SMTP adapter สำหรับส่งรหัสยืนยัน
 
-เสิร์ฟเว็บบน origin เดิม และส่ง `/api/v1/*` ไปที่ API เพื่อให้ cookie อยู่ origin เดียวและหน้าเว็บอ่านข้อมูล Phase 1 ใน localStorage ได้ระหว่างย้าย ถ้าต้องเปลี่ยน origin ให้ปล่อยหน้าช่วยย้ายข้อมูลบน origin เดิมก่อน
+เสิร์ฟเว็บบน origin เดิม และส่ง `/api/v1/*` ไปที่ API เพื่อให้ cookie อยู่ origin เดียว `/app/` ต้องมี session ของบัญชีที่ยืนยันแล้ว ไม่มีโหมดเก็บในเบราว์เซอร์อย่างเดียว และไม่ย้ายข้อมูล localStorage ของ Phase 1 (C-18 ยกเลิก)
 
 ```mermaid
 flowchart LR
@@ -39,12 +39,14 @@ flowchart LR
 
 ### มีแล้วใน repo
 
-`apps/api/db/migrations/` มีสาม migration:
+`apps/api/db/migrations/` มี migration ดังนี้:
 
 | ตาราง | สาระสำคัญ |
 |---|---|
-| `accounts` | อีเมล (unique ไม่สนตัวพิมพ์), `email_verified_at`, `timezone` ค่าเริ่มต้น `Asia/Bangkok` |
-| `subscriptions` | ชื่อ, `amount_in_minor_units`, `currency` THB/USD, `cycle` monthly/annual, `next_billing_date` และที่มาของวัน, `trial_end_date`, `version` |
+| `accounts` | อีเมล (unique ไม่สนตัวพิมพ์), `email_verified_at`, `email_verified`, `display_name`, `password_hash` (scrypt), `google_sub` (unique), `consent_accepted_at`, `timezone` ค่าเริ่มต้น `Asia/Bangkok` |
+| `auth_codes`, `oauth_states` | รหัส 6 หลักแบบ digest สำหรับยืนยันอีเมลและรีเซ็ตรหัสผ่าน อายุ 10 นาที รหัสยืนยันผูกรหัสผ่านและชื่อที่รอยืนยันกับ token ใน cookie ของเบราว์เซอร์ที่สมัคร และ state ของ Google OAuth ซึ่งเก็บ `consent_accepted` ว่าผู้ใช้ยอมรับข้อกำหนดก่อนกดสมัครด้วย Google หรือไม่ |
+| `subscriptions` | ชื่อ, `amount_in_minor_units`, `currency` THB/USD, `cycle` ทุกแบบของ C-03 พร้อม `cycle_interval`, `installments_total`, `installments_paid`, `variable_recent_amounts`, `next_billing_date` และที่มาของวัน, `trial_end_date` (trigger ปฏิเสธการบันทึกที่ทำให้หลัง `next_billing_date` แถวเดิมที่ผิดกติกายังเก็บไว้), `version` |
+| `subscription_custom_dates` | เดือน วัน และยอดของรอบ `custom_dates` ลบตามรายการ |
 | `legacy_import_batches`, `legacy_import_items` | idempotency key ต่อบัญชี mapping legacy ID → subscription เมื่อผู้ใช้ลบรายการที่ย้ายมา mapping ยังอยู่แต่ `subscription_id` เป็น null จึงไม่สร้างรายการที่ลบแล้วซ้ำตอน retry |
 
 เทสต์ใน `apps/api/test/integration/` ตรวจ migration บน PostgreSQL 16 ผ่าน Testcontainers
@@ -55,7 +57,6 @@ flowchart LR
 
 | การเปลี่ยน | รองรับ |
 |---|---|
-| `subscriptions.cycle` เปลี่ยนเป็น `cycle_kind` พร้อม `cycle_n`, `installments_total`, `installments_paid` และตาราง `subscription_custom_dates` | รอบจ่ายทุกแบบ C-03 |
 | `subscriptions.category`, `payment_method`, `reference`, `note`, `template_id` | C-05 ถึง C-07, C-09 |
 | ตาราง `payments` (`subscription_id`, `paid_on`, `amount_in_minor_units`, `due_date`) | ยืนยันจ่าย ยอดผันแปร และประวัติ C-08, C-15 |
 | ตาราง `cars` และ `subscriptions.car_id`, `car_item_type` | รถและรายการของรถ C-10 ถึง C-14 |
@@ -73,7 +74,7 @@ migration ใหม่ต้องเพิ่มคอลัมน์ก่อ�
 
 | เส้นทางที่เสนอ | สัญญา | รหัส |
 |---|---|---|
-| `POST /auth/request`, `POST /auth/verify`, `POST /auth/logout` | ขอลิงก์หรือรหัสใช้ครั้งเดียว ยืนยัน และออก ตอบเหมือนกันไม่ว่าจะมีบัญชีหรือไม่ | C-16 |
+| `POST /auth/signup`, `/auth/verify-email`, `/auth/resend-verification`, `/auth/login`, `/auth/forgot-password`, `/auth/verify-reset-code`, `/auth/reset-password`, `/auth/logout`, `GET /auth/google`, `/auth/google/callback` | สมัครด้วยรหัสผ่านแล้วยืนยันรหัส 6 หลัก เข้าสู่ระบบด้วยอีเมลและรหัสผ่านหรือ Google ลืมรหัสผ่าน และออก ตอบเหมือนกันไม่ว่าจะมีบัญชีหรือไม่ `GET /auth/google?consent=true` ใช้จากหน้าสมัครหลังติ๊กยอมรับ บัญชี Google ใหม่จะบันทึก `consent_accepted_at` ถ้าไม่มี `consent=true` และยังไม่มีบัญชีอีเมลนี้ หรือมีบัญชีอีเมลนี้ที่ยังไม่ยืนยัน จะไม่สร้างหรือเชื่อมบัญชีและส่งกลับไป `/signup/?error=consent_required` เมื่อมี `consent=true` บัญชีที่ยังไม่ยืนยันจะถูกเชื่อมและยืนยัน ใช้ชื่อจาก Google ลบรหัสผ่านเดิม และบันทึก `consent_accepted_at` ใหม่ บัญชีที่ยืนยันแล้วเชื่อม Google ได้ตามเดิมโดยคงชื่อและรหัสผ่าน | C-16 |
 | `GET/PATCH /me` | อีเมล เขตเวลา และสวิตช์เตือนทั้งบัญชี | C-16, C-21 |
 | `GET/POST /subscriptions`, `PATCH/DELETE /subscriptions/:id` | อ่านคืน `version` แก้หรือลบต้องส่ง If-Match ตอบ 412 เมื่อข้อมูลเปลี่ยนแล้ว 404 เมื่อไม่พบในบัญชี | C-17 |
 | `POST /subscriptions/:id/payments` | ยืนยันจ่าย บันทึกประวัติ เลื่อนวันครบกำหนด และสร้างงานเตือนรอบใหม่ในธุรกรรมเดียว | C-08, C-15 |
@@ -86,7 +87,7 @@ migration ใหม่ต้องเพิ่มคอลัมน์ก่อ�
 
 **Session และความปลอดภัย** cookie แบบ Secure, HttpOnly, SameSite ตรวจ CSRF สำหรับ mutation เก็บ token ยืนยันเป็น digest พร้อมวันหมดอายุ ใช้ซ้ำไม่ได้ จำกัดอัตราตามอีเมลและแหล่งคำขอ การเปิดลิงก์อย่างเดียวไม่ใช้สิทธิ์ของลิงก์ ต้องกดยืนยันบนหน้า เพื่อกัน mail scanner เปิดลิงก์ล่วงหน้า
 
-**การย้ายข้อมูล (C-18)** หลังเข้าสู่ระบบ หน้าเว็บอ่าน `whatsubb.data.v3` (หรือ v2/v1 ผ่านตัวแปลงของ Phase 1) แสดง preview ให้ผู้ใช้ยืนยัน แล้วส่งเป็น batch เดียว ข้อมูลในเบราว์เซอร์เก็บไว้จนเห็นผลยืนยันจาก server หลังย้าย server เป็นแหล่งข้อมูลหลักทุกเครื่อง
+**การย้ายข้อมูล (C-18) ยกเลิก** ต้องเข้าสู่ระบบก่อนใช้งานทุกครั้ง จึงไม่มีข้อมูลในเบราว์เซอร์ให้ย้าย server เป็นแหล่งข้อมูลหลักทุกเครื่อง
 
 ## 4. งานแจ้งเตือน
 

@@ -83,6 +83,11 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881600000_accounts_and_subscriptions" },
       { name: "1795881601000_legacy_import" },
       { name: "1795881602000_identity" },
+      { name: "1795881603000_billing_cycles_and_trials" },
+      { name: "1795881604000_auth_password_google" },
+      { name: "1795881605000_auth_code_pending_credentials" },
+      { name: "1795881606000_pending_signup_token" },
+      { name: "1795881607000_oauth_state_consent" },
     ]);
   });
 
@@ -98,19 +103,105 @@ describe("Phase 2 PostgreSQL migrations", () => {
       );
       await upgradeClient.query(
         `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle)
-         VALUES ($1, 'Saved subscription', 9999999900, 'THB', 'annual')`,
+         VALUES
+           ($1, 'Saved annual', 9999999900, 'THB', 'annual'),
+           ($1, 'Saved monthly', 34900, 'THB', 'monthly')`,
         [id],
       );
 
       await migrate("upgrade_test");
       const { rows } = await upgradeClient.query(
-        "SELECT name, amount_in_minor_units, version FROM subscriptions WHERE account_id = $1",
+        `SELECT name, amount_in_minor_units, cycle, cycle_interval, installments_total, installments_paid, variable_recent_amounts, version
+         FROM subscriptions WHERE account_id = $1 ORDER BY name`,
         [id],
       );
-      expect(rows).toEqual([{ name: "Saved subscription", amount_in_minor_units: "9999999900", version: 1 }]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(3);
+      expect(rows).toEqual([
+        {
+          name: "Saved annual",
+          amount_in_minor_units: "9999999900",
+          cycle: "annual",
+          cycle_interval: null,
+          installments_total: null,
+          installments_paid: null,
+          variable_recent_amounts: null,
+          version: 1,
+        },
+        {
+          name: "Saved monthly",
+          amount_in_minor_units: "34900",
+          cycle: "monthly",
+          cycle_interval: null,
+          installments_total: null,
+          installments_paid: null,
+          variable_recent_amounts: null,
+          version: 1,
+        },
+      ]);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(8);
+      const { rows: acctRows } = await upgradeClient.query(
+        "SELECT display_name, password_hash, email_verified, google_sub FROM accounts WHERE id = $1",
+        [id],
+      );
+      expect(acctRows).toEqual([{
+        display_name: null,
+        password_hash: null,
+        email_verified: false,
+        google_sub: null,
+      }]);
     } finally {
       await upgradeClient.end();
+    }
+  });
+
+  it("keeps legacy rows whose trial ends after the billing date and rejects new ones", async () => {
+    const legacyClient = new Client({ connectionString: postgres.getConnectionUri() });
+
+    await legacyClient.connect();
+    try {
+      await migrate("legacy_trial_test", 3);
+      await legacyClient.query("SET search_path TO legacy_trial_test");
+      const { rows: [{ id: account }] } = await legacyClient.query<{ id: string }>(
+        "INSERT INTO accounts (email) VALUES ('legacy-trial@example.test') RETURNING id",
+      );
+      await legacyClient.query(
+        `INSERT INTO subscriptions
+           (account_id, name, amount_in_minor_units, currency, cycle,
+            next_billing_date, next_billing_date_source, trial_end_date)
+         VALUES ($1, 'Legacy trial', 34900, 'THB', 'monthly',
+            DATE '2026-12-10', 'user-confirmed', DATE '2026-12-20')`,
+        [account],
+      );
+
+      await migrate("legacy_trial_test");
+      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(8);
+      const { rows } = await legacyClient.query(
+        `SELECT name, next_billing_date::text, trial_end_date::text
+         FROM subscriptions WHERE account_id = $1`,
+        [account],
+      );
+      expect(rows).toEqual([
+        { name: "Legacy trial", next_billing_date: "2026-12-10", trial_end_date: "2026-12-20" },
+      ]);
+
+      await expect(legacyClient.query(
+        "UPDATE subscriptions SET name = 'Legacy trial renamed' WHERE account_id = $1",
+        [account],
+      )).resolves.toMatchObject({ rowCount: 1 });
+      await expect(legacyClient.query(
+        "UPDATE subscriptions SET next_billing_date = DATE '2026-12-11' WHERE account_id = $1",
+        [account],
+      )).rejects.toMatchObject({ code: "23514" });
+
+      await expect(legacyClient.query(
+        `INSERT INTO subscriptions
+           (account_id, name, amount_in_minor_units, currency, cycle,
+            next_billing_date, next_billing_date_source, trial_end_date)
+         VALUES ($1, 'New trial', 34900, 'THB', 'monthly',
+            DATE '2026-12-10', 'user-confirmed', DATE '2026-12-20')`,
+        [account],
+      )).rejects.toMatchObject({ code: "23514" });
+    } finally {
+      await legacyClient.end();
     }
   });
 
@@ -131,6 +222,72 @@ describe("Phase 2 PostgreSQL migrations", () => {
       [subscription],
     );
     expect(rows).toEqual([{ next_billing_date: null, trial_end_date: "2026-12-02" }]);
+    await expect(client.query(
+      `UPDATE subscriptions
+       SET next_billing_date = DATE '2026-12-01', next_billing_date_source = 'user-confirmed'
+       WHERE id = $1`,
+      [subscription],
+    )).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("enforces billing cycle parameters, custom dates, and account isolation", async () => {
+    const account = await addAccount("cycles@example.test");
+    const otherAccount = await addAccount("cycles-other@example.test");
+
+    const { rows: [customSub] } = await client.query<{ id: string }>(
+      `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle)
+       VALUES ($1, 'Tuition', 3000000, 'THB', 'custom_dates') RETURNING id`,
+      [account],
+    );
+    await client.query(
+      `INSERT INTO subscription_custom_dates (account_id, subscription_id, due_month, due_day, amount_in_minor_units, position)
+       VALUES ($1, $2, 5, 15, 1500000, 0), ($1, $2, 11, 15, 1500000, 1)`,
+      [account, customSub.id],
+    );
+
+    await expect(client.query(
+      `INSERT INTO subscription_custom_dates (account_id, subscription_id, due_month, due_day, amount_in_minor_units, position)
+       VALUES ($1, $2, 2, 30, 100000, 2)`,
+      [account, customSub.id],
+    )).rejects.toMatchObject({ code: "23514" });
+
+    await expect(client.query(
+      `INSERT INTO subscription_custom_dates (account_id, subscription_id, due_month, due_day, amount_in_minor_units, position)
+       VALUES ($1, $2, 5, 15, 100000, 2)`,
+      [otherAccount, customSub.id],
+    )).rejects.toMatchObject({ code: "23503" });
+
+    await expect(client.query(
+      `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle, cycle_interval)
+       VALUES ($1, 'Bad interval', 90000, 'THB', 'every_n_months', 1)`,
+      [account],
+    )).rejects.toMatchObject({ code: "23514" });
+
+    await expect(client.query(
+      `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle, installments_total, installments_paid)
+       VALUES ($1, 'Bad installments', 180000, 'THB', 'installments', 10, 11)`,
+      [account],
+    )).rejects.toMatchObject({ code: "23514" });
+
+    await expect(client.query(
+      `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle, variable_recent_amounts)
+       VALUES ($1, 'Bad variable', 100000, 'THB', 'variable', ARRAY[0]::bigint[])`,
+      [account],
+    )).rejects.toMatchObject({ code: "23514" });
+
+    await expect(client.query(
+      `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle, variable_recent_amounts)
+       VALUES ($1, 'Too many variable', 100000, 'THB', 'variable', ARRAY[90000, 100000, 120000, 140000]::bigint[])`,
+      [account],
+    )).rejects.toMatchObject({ code: "23514" });
+
+    const { rows: [variableSub] } = await client.query<{ variable_recent_amounts: string[] }>(
+      `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle, variable_recent_amounts)
+       VALUES ($1, 'Electric', 120000, 'THB', 'variable', ARRAY[100000, 120000, 140000]::bigint[])
+       RETURNING variable_recent_amounts`,
+      [account],
+    );
+    expect(variableSub.variable_recent_amounts).toEqual(["100000", "120000", "140000"]);
   });
 
   it("rejects duplicate import keys, duplicate IDs, and cross-account references", async () => {
@@ -241,5 +398,26 @@ describe("Phase 2 PostgreSQL migrations", () => {
     } finally {
       await restored.end();
     }
+  });
+
+  it("enforces password hash prefix, display name, and unique google_sub constraints", async () => {
+    const account = await addAccount("auth-constraints@example.test");
+    await expect(client.query(
+      "UPDATE accounts SET password_hash = 'plaintext' WHERE id = $1",
+      [account],
+    )).rejects.toMatchObject({ code: "23514" });
+    await expect(client.query(
+      "UPDATE accounts SET display_name = '   ' WHERE id = $1",
+      [account],
+    )).rejects.toMatchObject({ code: "23514" });
+    await client.query(
+      "UPDATE accounts SET display_name = 'Ploy', password_hash = 'scrypt$16384$8$1$salt$hash', google_sub = 'g-sub-1', email_verified = true WHERE id = $1",
+      [account],
+    );
+    const other = await addAccount("auth-constraints-2@example.test");
+    await expect(client.query(
+      "UPDATE accounts SET google_sub = 'g-sub-1' WHERE id = $1",
+      [other],
+    )).rejects.toMatchObject({ code: "23505" });
   });
 });
