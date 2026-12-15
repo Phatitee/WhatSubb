@@ -945,13 +945,11 @@ export class IdentityController {
       typeof state !== "string" ||
       !state ||
       !cookieState ||
-      !equalStrings(state, cookieState)
+      !equalStrings(state, cookieState) ||
+      !(await this.identity.consumeOAuthState(state))
     ) {
-      throw new BadRequestException("Invalid OAuth state");
-    }
-    const validState = await this.identity.consumeOAuthState(state);
-    if (!validState) {
-      throw new BadRequestException("Invalid OAuth state");
+      res.redirect(302, "/login/?error=google_failed");
+      return;
     }
     if (oauthError) {
       res.redirect(302, "/login/?error=google_cancelled");

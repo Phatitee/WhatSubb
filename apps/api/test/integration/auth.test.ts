@@ -818,19 +818,28 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
     expect(me2.id).not.toBe(existingId);
   });
 
-  it("Row 14: a Google callback with a mismatched state is refused with 400 and no session cookie", async () => {
+  it("Row 14: a Google callback with a mismatched or missing state returns to sign-in with google_failed and no session cookie", async () => {
     const start = await fetch(base + "/auth/google", { redirect: "manual" });
     expect(start.status).toBe(302);
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
     const oauthCookie = start.headers
       .get("set-cookie")!
       .match(/__Host-whatsubb-oauth=[^;]+/)![0];
 
-    const bad = await fetch(
-      `${base}/auth/google/callback?code=code-ploy&state=wrong-state`,
-      { redirect: "manual", headers: { cookie: oauthCookie } },
-    );
-    expect(bad.status).toBe(400);
-    expect(sessionCookieFrom(bad)).toBeNull();
+    const attempts: Array<[string, Record<string, string>]> = [
+      [`code=code-ploy&state=wrong-state`, { cookie: oauthCookie }],
+      [`code=code-ploy&state=${encodeURIComponent(state)}`, {}],
+      [`code=code-ploy`, { cookie: oauthCookie }],
+    ];
+    for (const [query, headers] of attempts) {
+      const bad = await fetch(`${base}/auth/google/callback?${query}`, {
+        redirect: "manual",
+        headers,
+      });
+      expect(bad.status).toBe(302);
+      expect(bad.headers.get("location")).toBe("/login/?error=google_failed");
+      expect(sessionCookieFrom(bad)).toBeNull();
+    }
   });
 
   it("a Google callback that fails after a valid state returns to the sign-in page with google_failed", async () => {
