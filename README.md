@@ -21,6 +21,28 @@ npm run dev
 
 ใช้ `GET/POST /subscriptions` และ `GET/PATCH/DELETE /subscriptions/:id` เช่นสร้างด้วย `{"name":"Music","amountInMinorUnits":13900,"currency":"THB","cycle":"monthly"}` การแก้และลบต้องส่งค่า `ETag` ล่าสุดใน `If-Match` หากขาด header ได้ 428 หากรุ่นเก่าได้ 412 ให้อ่านรายการใหม่ รายการที่ไม่มีในบัญชีตอบ 404
 
+## Deploy production (branch `main`)
+
+`main` คือ production ส่วน `develop` ไม่ deploy เมื่อ push ขึ้น `main` แล้ว Quality ผ่าน ระบบจะ deploy สองส่วนดังนี้
+
+| ส่วน | ที่ deploy | ไฟล์ที่ควบคุม |
+|---|---|---|
+| เว็บ (static export) | Cloudflare Pages | `.github/workflows/deploy-web.yml` |
+| `/api/*` บนโดเมนเว็บ | Pages Function ส่งต่อไปที่ API เพื่อให้เว็บกับ API อยู่ origin เดียวกัน | `functions/api/[[path]].js` |
+| API และ PostgreSQL | Render (deploy อัตโนมัติจาก `main` หลัง GitHub checks ผ่าน ก่อนเริ่ม API จะรัน migration) | `render.yaml` |
+
+ตั้งค่าครั้งแรก
+
+1. Cloudflare: สร้างโปรเจกต์ Pages ชื่อ `whatsubb` แบบ Direct Upload ใน dashboard ไปที่ Settings → Variables ตั้ง `API_ORIGIN` เช่น `https://whatsubb-api.onrender.com`
+2. GitHub: ใน Settings → Secrets and variables → Actions ใส่ secret `CLOUDFLARE_API_TOKEN` (ใช้สิทธิ์ Cloudflare Pages: Edit) และ `CLOUDFLARE_ACCOUNT_ID` ใส่ variable `PRODUCTION_WEB_URL` และใส่ `CLOUDFLARE_PAGES_PROJECT` เฉพาะเมื่อโปรเจกต์ไม่ได้ชื่อ `whatsubb`
+3. Render: ใช้ New → Blueprint แล้วเลือก repo นี้ ใส่ `WEB_ORIGIN` เป็น URL ของเว็บ production และใส่ `SMTP_URL` กับ `MAIL_FROM`
+4. รัน workflow "Deploy web (production)" ด้วยมือได้จากแท็บ Actions เมื่อต้องการ deploy ซ้ำ
+
+ข้อจำกัดของแพ็กเกจฟรีของ Render
+
+- API หลับเมื่อไม่มีคนใช้ คำขอแรกหลังหลับจะช้า
+- PostgreSQL ฟรีหมดอายุภายใน 30 วัน ก่อนเก็บข้อมูลจริงต้องเปลี่ยน `plan` ใน `render.yaml` เป็นแพ็กเกจเสียเงิน
+
 ## สถานะของระบบ
 
 | Phase | สถานะและขอบเขต |

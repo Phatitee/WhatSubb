@@ -1,0 +1,34 @@
+# Render Blueprint: production API and PostgreSQL, deployed from main.
+services:
+  - type: web
+    name: whatsubb-api
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    autoDeployTrigger: checksPass
+    buildCommand: npm ci --include=dev
+    startCommand: npm run db:migrate && npm run api:start
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: API_HOST
+        value: 0.0.0.0
+      - key: API_PORT
+        value: "10000"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: whatsubb-db
+          property: connectionString
+      - key: WEB_ORIGIN
+        sync: false
+      - key: SMTP_URL
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+
+databases:
+  - name: whatsubb-db
+    plan: free
+    region: singapore
+    postgresMajorVersion: "16"
