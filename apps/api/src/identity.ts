@@ -74,7 +74,11 @@ export class Identity {
     if (!allowed) throw new HttpException("Too many requests", 429);
     try {
       await this.options.sendCode(email, code);
-    } catch {
+    } catch (error) {
+      console.error(
+        "sign-in code delivery failed:",
+        error instanceof Error ? error.message : error,
+      );
       await this.options.pool.query(
         "DELETE FROM login_tokens WHERE digest=$1",
         [digest(code)],

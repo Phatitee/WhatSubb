@@ -29,7 +29,10 @@ export function brevoSender(
       }),
       signal: AbortSignal.timeout(10_000),
     });
-    if (!response.ok) throw new Error("Brevo send failed: " + response.status);
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => "")).slice(0, 300);
+      throw new Error("Brevo send failed: " + response.status + " " + detail);
+    }
   };
 }
 
