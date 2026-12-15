@@ -32,6 +32,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Run browser tests
         run: npm run test:e2e
+      - name: Test account Tracker with PostgreSQL and Chromium
+        run: npm run test:account
       - name: Upload browser results on failure
         if: failure()
         uses: actions/upload-artifact@v5

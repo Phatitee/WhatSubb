@@ -1,6 +1,12 @@
 "use client";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import {
+  api,
+  ApiError,
+  accountBill,
+  type TrackerBill,
+} from "../lib/tracker-api";
+import {
   CalendarBlankIcon,
   PencilSimpleIcon,
   ReceiptIcon,
@@ -35,12 +41,21 @@ function localToday() {
     String(now.getDate()).padStart(2, "0"),
   ].join("-");
 }
-export function Tracker() {
-  const [bills, setBills] = useState<Bill[]>([]);
+export function Tracker({
+  accountMode,
+  onExpired,
+}: {
+  accountMode: boolean;
+  onExpired: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [stale, setStale] = useState(false);
+  const [bills, setBills] = useState<TrackerBill[]>([]);
   const [ready, setReady] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [editing, setEditing] = useState<Bill | null>(null);
+  const [editing, setEditing] = useState<TrackerBill | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [today, setToday] = useState("");
   const nameInput = useRef<HTMLInputElement>(null);
@@ -50,12 +65,36 @@ export function Tracker() {
     if (formOpen) {
       nameInput.current?.focus();
     } else if (formTrigger.current) {
-      const target = formTrigger.current.isConnected ? formTrigger.current : addButton.current;
+      const target = formTrigger.current.isConnected
+        ? formTrigger.current
+        : addButton.current;
       target?.focus();
       formTrigger.current = null;
     }
   }, [formOpen, editing]);
   useEffect(() => {
+    if (accountMode) {
+      let active = true;
+      setToday(localToday());
+      setReady(false);
+      setError("");
+      setBills([]);
+      api("/subscriptions")
+        .then((r) => r.json())
+        .then((rows) => {
+          if (!active) return;
+          setBills(rows.map(accountBill));
+          setReady(true);
+        })
+        .catch((e) => {
+          if (!active) return;
+          if (e instanceof ApiError && e.status === 401) onExpired();
+          else setError("โหลดรายการบัญชีไม่สำเร็จ กรุณาลองอีกครั้ง");
+        });
+      return () => {
+        active = false;
+      };
+    }
     try {
       const raw = localStorage.getItem(storageKey);
       const legacy = raw === null ? localStorage.getItem(legacyKey) : null;
@@ -86,15 +125,13 @@ export function Tracker() {
         "เปิดรายการที่บันทึกไว้ไม่ได้ กรุณาตรวจการตั้งค่าของเบราว์เซอร์แล้วลองโหลดหน้าใหม่",
       );
     }
-  }, []);
+  }, [accountMode, onExpired, reload]);
   function save(next: Bill[], message: string) {
     try {
       localStorage.setItem(storageKey, JSON.stringify(next));
     } catch {
       setNotice("");
-      setError(
-        "บันทึกไม่สำเร็จ กรุณาตรวจพื้นที่จัดเก็บของเบราว์เซอร์แล้วลองอีกครั้ง",
-      );
+      setError("บันทึกไม่สำเร็จ กรุณาตรวจพื้นที่จัดเก็บของเบราว์เซอร์แล้วลองอีกครั้ง");
       return false;
     }
     setBills(next);
@@ -102,14 +139,14 @@ export function Tracker() {
     setNotice(message);
     return true;
   }
-  function openForm(bill: Bill | null, trigger: HTMLButtonElement) {
+  function openForm(bill: TrackerBill | null, trigger: HTMLButtonElement) {
     formTrigger.current = trigger;
     setEditing(bill);
     setFormOpen(true);
     setError("");
     setNotice("");
   }
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const amount = String(fields.get("amount"));
@@ -125,14 +162,83 @@ export function Tracker() {
       setError("กรุณาตรวจชื่อบริการ ยอดเงิน และวันที่ก่อนบันทึก");
       return;
     }
+    if (accountMode) {
+      const { name, amountInMinorUnits, currency, cycle, nextBillingDate } =
+        item;
+      const payload = {
+        name,
+        amountInMinorUnits,
+        currency,
+        cycle,
+        nextBillingDate: nextBillingDate || null,
+        nextBillingDateSource: nextBillingDate
+          ? editing?.nextBillingDate === nextBillingDate
+            ? editing.nextBillingDateSource
+            : "user-confirmed"
+          : null,
+      };
+      await mutate(async () => {
+        const response = editing
+          ? await api(
+              "/subscriptions/" + editing.id,
+              "PATCH",
+              payload,
+              editing.version,
+            )
+          : await api("/subscriptions", "POST", payload);
+        const saved = accountBill(await response.json());
+        setBills((items) =>
+          editing
+            ? items.map((b) => (b.id === saved.id ? saved : b))
+            : [...items, saved],
+        );
+        setFormOpen(false);
+        setNotice(editing ? "บันทึกการแก้ไขแล้ว" : "เพิ่ม " + saved.name + " แล้ว");
+      });
+      return;
+    }
     const next = editing
       ? bills.map((b) => (b.id === item.id ? item : b))
       : [...bills, item];
-    if (
+    if (save(next, editing ? "บันทึกการแก้ไขแล้ว" : "เพิ่ม " + item.name + " แล้ว"))
+      setFormOpen(false);
+  }
+  async function mutate(action: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await action();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        onExpired();
+        return;
+      }
+      if (e instanceof ApiError && (e.status === 412 || e.status === 404)) {
+        setStale(true);
+        setError("รายการเปลี่ยนจากอีกเครื่อง กรุณาโหลดรายการล่าสุดก่อนแก้ต่อ");
+      } else {
+        setError("บันทึกไม่สำเร็จ กรุณาตรวจรายการและการเชื่อมต่อแล้วลองอีกครั้ง");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove(b: TrackerBill) {
+    if (!window.confirm("ลบ " + b.name + " ออกจากรายการ?")) return;
+    if (accountMode) {
+      await mutate(async () => {
+        await api("/subscriptions/" + b.id, "DELETE", undefined, b.version);
+        setBills((items) => items.filter((item) => item.id !== b.id));
+        if (editing?.id === b.id) setFormOpen(false);
+        setNotice("ลบรายการแล้ว");
+      });
+    } else if (
       save(
-        next,
-        editing ? "บันทึกการแก้ไขแล้ว" : "เพิ่ม " + item.name + " แล้ว",
-      )
+        bills.filter((item) => item.id !== b.id),
+        "ลบรายการแล้ว",
+      ) &&
+      editing?.id === b.id
     )
       setFormOpen(false);
   }
@@ -150,8 +256,7 @@ export function Tracker() {
             {totals.size ? (
               Array.from(totals, ([currency, amount]) => (
                 <strong key={currency}>
-                  {money(amount, currency)}{" "}
-                  <small>{currency}</small>
+                  {money(amount, currency)} <small>{currency}</small>
                 </strong>
               ))
             ) : (
@@ -191,7 +296,7 @@ export function Tracker() {
           <h2>บริการของคุณ</h2>
           <button
             className="primary"
-            disabled={!ready}
+            disabled={!ready || busy || stale}
             ref={addButton}
             onClick={(event) => openForm(null, event.currentTarget)}
           >
@@ -254,9 +359,12 @@ export function Tracker() {
               </p>
             )}
             <div className="actions">
-              <button className="primary">บันทึกบริการ</button>
+              <button disabled={busy || stale} className="primary">
+                บันทึกบริการ
+              </button>
               <button
                 type="button"
+                disabled={busy}
                 className="secondary"
                 onClick={() => {
                   setFormOpen(false);
@@ -272,6 +380,19 @@ export function Tracker() {
           <p role="alert" className="message">
             {error}
           </p>
+        )}
+        {accountMode && (stale || (!ready && error)) && (
+          <button
+            className="secondary"
+            onClick={() => {
+              setFormOpen(false);
+              setEditing(null);
+              setStale(false);
+              setReload((n) => n + 1);
+            }}
+          >
+            {stale ? "โหลดรายการล่าสุด" : "ลองโหลดอีกครั้ง"}
+          </button>
         )}
         {!bills.length ? (
           <p className="empty">
@@ -301,6 +422,7 @@ export function Tracker() {
               </div>
               <div className="billActions">
                 <button
+                  disabled={busy || stale}
                   className="iconButton"
                   aria-label={"แก้ไข " + b.name}
                   onClick={(event) => openForm(b, event.currentTarget)}
@@ -308,19 +430,10 @@ export function Tracker() {
                   <PencilSimpleIcon />
                 </button>
                 <button
+                  disabled={busy || stale}
                   className="iconButton"
                   aria-label={"ลบ " + b.name}
-                  onClick={() => {
-                    if (
-                      window.confirm("ลบ " + b.name + " ออกจากรายการ?") &&
-                      save(
-                        bills.filter((item) => item.id !== b.id),
-                        "ลบรายการแล้ว",
-                      ) &&
-                      editing?.id === b.id
-                    )
-                      setFormOpen(false);
-                  }}
+                  onClick={() => void remove(b)}
                 >
                   <TrashIcon />
                 </button>

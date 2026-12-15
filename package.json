@@ -13,7 +13,8 @@
     "test:types": "tsc --noEmit",
     "db:migrate": "node-pg-migrate up --migrations-dir apps/api/db/migrations",
     "test:integration": "vitest run --config vitest.integration.config.mts",
-    "api:start": "tsx apps/api/src/main.ts"
+    "api:start": "tsx apps/api/src/main.ts",
+    "test:account": "vitest run --config vitest.account.config.mts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",

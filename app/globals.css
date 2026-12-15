@@ -884,3 +884,12 @@ html {
     gap: 10px;
   }
 }
+
+.trackerAccount {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .75rem;
+  margin-bottom: 1.25rem;
+  overflow-wrap: anywhere;
+}
