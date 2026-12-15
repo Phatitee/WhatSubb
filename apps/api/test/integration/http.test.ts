@@ -39,7 +39,9 @@ async function signupAndLogin(email: string, name = "Tester") {
   });
   expect(signup.status).toBe(202);
   const code = inbox.get(email)!;
-  const verify = await call("/auth/verify-email", "POST", { email, code });
+  const verify = await call("/auth/verify-email", "POST", { email, code }, {
+    cookie: signup.headers.get("set-cookie")!.split(";")[0],
+  });
   expect(verify.status).toBe(204);
   return verify.headers.get("set-cookie")!.split(";")[0];
 }
@@ -89,14 +91,16 @@ describe("Identity and Tracker over HTTP", () => {
 
   it("consumes a valid verification code once under concurrency and enforces Origin on mutations", async () => {
     const email = "verify@example.test";
-    await call("/auth/signup", "POST", {
+    const signup = await call("/auth/signup", "POST", {
       name: "Verify User",
       email,
       password: defaultPassword,
       consent: true,
     });
+    const pending = signup.headers.get("set-cookie")!.split(";")[0];
     const code = inbox.get(email)!;
-    const verify = () => call("/auth/verify-email", "POST", { email, code });
+    const verify = () =>
+      call("/auth/verify-email", "POST", { email, code }, { cookie: pending });
     const attempts = await Promise.all([verify(), verify()]);
     expect(attempts.map((r) => r.status).sort()).toEqual([204, 401]);
     const setCookie = attempts.find((r) => r.status === 204)!.headers.get("set-cookie")!;

@@ -56,17 +56,35 @@ const mockGoogleFetch = (async (input: string | URL, init?: RequestInit) => {
   throw new Error("Unexpected external fetch: " + url);
 }) as unknown as typeof fetch;
 
-function call(
+let browserPendingCookie: string | null = null;
+
+function pendingCookieFrom(res: Response) {
+  const match = (res.headers.get("set-cookie") ?? "").match(/__Host-whatsubb-pending=([^;]*)/);
+  if (!match) return undefined;
+  return match[1] ? match[0] : null;
+}
+
+async function call(
   path: string,
   method = "GET",
   body?: object,
   headers: Record<string, string> = {},
 ) {
-  return fetch(base + path, {
+  const res = await fetch(base + path, {
     method,
-    headers: { origin, "content-type": "application/json", ...headers },
+    headers: {
+      origin,
+      "content-type": "application/json",
+      ...(browserPendingCookie && { cookie: browserPendingCookie }),
+      ...headers,
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (!headers.cookie) {
+    const pending = pendingCookieFrom(res);
+    if (pending !== undefined) browserPendingCookie = pending;
+  }
+  return res;
 }
 
 function sessionCookieFrom(res: Response) {
@@ -112,6 +130,7 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
     googleUsers.clear();
     tokenExchanges.length = 0;
     failDelivery = false;
+    browserPendingCookie = null;
     await pool.query(
       "TRUNCATE login_rate_limits, auth_codes, oauth_states, sessions, accounts CASCADE",
     );
@@ -194,6 +213,7 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ accepted: true });
     expect(sessionCookieFrom(res)).toBeNull();
+    expect(pendingCookieFrom(res)).toBeTruthy();
     expect(sentEmails).toHaveLength(1);
     const { rows } = await pool.query("SELECT display_name FROM accounts");
     expect(rows).toEqual([{ display_name: "Ploy" }]);
@@ -243,21 +263,28 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
   });
 
   async function signUp(name: string, password: string) {
-    const res = await call("/auth/signup", "POST", {
-      name,
-      email: "victim@example.test",
-      password,
-      consent: true,
-    });
+    const res = await call(
+      "/auth/signup",
+      "POST",
+      { name, email: "victim@example.test", password, consent: true },
+      { cookie: "" },
+    );
     expect(res.status).toBe(202);
-    return sentEmails[sentEmails.length - 1].code;
+    const cookie = pendingCookieFrom(res);
+    expect(cookie).toBeTruthy();
+    return { code: sentEmails[sentEmails.length - 1].code, cookie: cookie! };
   }
 
-  async function expectVictimOwnsAccount(victimCode: string) {
-    const verify = await call("/auth/verify-email", "POST", {
-      email: "victim@example.test",
-      code: victimCode,
-    });
+  function verifyAs(cookie: string, code: string) {
+    return call(
+      "/auth/verify-email",
+      "POST",
+      { email: "victim@example.test", code },
+      { cookie },
+    );
+  }
+
+  async function expectVictimOwnsAccount(verify: Response) {
     expect(verify.status).toBe(204);
     const me = await (
       await call("/me", "GET", undefined, { cookie: sessionCookieFrom(verify)! })
@@ -275,33 +302,84 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
 
   it("a password chosen by someone who pre-registered the email stops working once the owner signs up and verifies", async () => {
     await signUp("Attacker", "attacker-password");
-    const victimCode = await signUp("Victim", "victim-password");
-    await expectVictimOwnsAccount(victimCode);
+    const victim = await signUp("Victim", "victim-password");
+    await expectVictimOwnsAccount(await verifyAs(victim.cookie, victim.code));
   });
 
   it("a signup posted after the owner's cannot swap in another password before the owner verifies", async () => {
-    const victimCode = await signUp("Victim", "victim-password");
+    const victim = await signUp("Victim", "victim-password");
     currentTime = new Date(currentTime.getTime() + 3 * 60 * 1000);
     await signUp("Attacker", "attacker-password");
-    await expectVictimOwnsAccount(victimCode);
+    await expectVictimOwnsAccount(await verifyAs(victim.cookie, victim.code));
   });
 
-  it("signing in to an unverified account checks the password of the latest signup", async () => {
+  it("the owner's browser refuses the code that a later signup by someone else caused to be emailed", async () => {
+    const victim = await signUp("Victim", "victim-password");
+    const attacker = await signUp("Attacker", "attacker-password");
+    expect((await verifyAs(victim.cookie, attacker.code)).status).toBe(401);
+    expect(
+      (await pool.query("SELECT email_verified FROM accounts")).rows,
+    ).toEqual([{ email_verified: false }]);
+  });
+
+  it("resending from the owner's browser after a later signup keeps the owner's password and name", async () => {
+    const victim = await signUp("Victim", "victim-password");
     await signUp("Attacker", "attacker-password");
-    await signUp("Victim", "victim-password");
-    const attacker = await call("/auth/login", "POST", {
-      email: "victim@example.test",
-      password: "attacker-password",
-    });
-    expect(attacker.status).toBe(401);
-    expect(sentEmails).toHaveLength(2);
-    const victim = await call("/auth/login", "POST", {
-      email: "victim@example.test",
-      password: "victim-password",
-    });
-    expect(victim.status).toBe(403);
+    const resend = await call(
+      "/auth/resend-verification",
+      "POST",
+      { email: "victim@example.test" },
+      { cookie: victim.cookie },
+    );
+    expect(resend.status).toBe(202);
+    expect(await resend.json()).toEqual({ accepted: true });
     expect(sentEmails).toHaveLength(3);
-    await expectVictimOwnsAccount(sentEmails[2].code);
+    const resent = sentEmails[2].code;
+    await expectVictimOwnsAccount(await verifyAs(victim.cookie, resent));
+  });
+
+  it("resending without the signup browser's cookie sends no code", async () => {
+    await signUp("Victim", "victim-password");
+    const resend = await call(
+      "/auth/resend-verification",
+      "POST",
+      { email: "victim@example.test" },
+      { cookie: "" },
+    );
+    expect(resend.status).toBe(202);
+    expect(await resend.json()).toEqual({ accepted: true });
+    expect(sentEmails).toHaveLength(1);
+  });
+
+  it("the owner can still sign in to an unverified account after a later signup by someone else", async () => {
+    await signUp("Victim", "victim-password");
+    await signUp("Attacker", "attacker-password");
+    const login = await call(
+      "/auth/login",
+      "POST",
+      { email: "victim@example.test", password: "victim-password" },
+      { cookie: "" },
+    );
+    expect(login.status).toBe(403);
+    expect(await login.json()).toEqual({ error: "verification_required" });
+    expect(sentEmails).toHaveLength(3);
+    const loginCookie = pendingCookieFrom(login)!;
+    expect(loginCookie).toBeTruthy();
+    await expectVictimOwnsAccount(await verifyAs(loginCookie, sentEmails[2].code));
+  });
+
+  it("a code sent because someone else signed in with their pre-registered password is refused in the owner's browser", async () => {
+    await signUp("Attacker", "attacker-password");
+    const victim = await signUp("Victim", "victim-password");
+    const attackerLogin = await call(
+      "/auth/login",
+      "POST",
+      { email: "victim@example.test", password: "attacker-password" },
+      { cookie: "" },
+    );
+    expect(attackerLogin.status).toBe(403);
+    expect((await verifyAs(victim.cookie, sentEmails[2].code)).status).toBe(401);
+    await expectVictimOwnsAccount(await verifyAs(victim.cookie, victim.code));
   });
 
   it("code emails are answered with 202 even when delivery fails, and the undelivered code is discarded", async () => {

@@ -23,7 +23,7 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
-import type { Pool, PoolClient } from "pg";
+import type { PoolClient } from "pg";
 import {
   dummyVerifyPassword,
   hashPassword,
@@ -39,6 +39,7 @@ import {
 
 const cookieName = "__Host-whatsubb";
 const oauthCookieName = "__Host-whatsubb-oauth";
+const pendingCookieName = "__Host-whatsubb-pending";
 const cookieOptions = {
   secure: true,
   httpOnly: true,
@@ -214,55 +215,31 @@ export class Identity {
     email: string,
     purpose: CodePurpose,
     now: Date,
-    pending: PendingCredentials = { passwordHash: null, displayName: null },
-  ): Promise<{ id: string; code: string }> {
+    pending: PendingCredentials | null = null,
+  ): Promise<{ id: string; code: string; pendingToken: string | null }> {
     const code = sixDigitCode();
+    const pendingToken = pending ? token() : null;
     await db.query("DELETE FROM auth_codes WHERE expires_at <= $1", [now]);
-    if (purpose !== "verify_email") {
+    if (!pending) {
       await db.query(
         "DELETE FROM auth_codes WHERE lower(email) = $1 AND purpose = $2",
         [email, purpose],
       );
     }
     const inserted = await db.query<{ id: string }>(
-      `INSERT INTO auth_codes (email, purpose, code_hash, expires_at, pending_password_hash, pending_display_name)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+      `INSERT INTO auth_codes (email, purpose, code_hash, expires_at, pending_password_hash, pending_display_name, pending_token_digest)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
       [
         email,
         purpose,
         codeDigest(purpose, email, code),
         addMinutes(now, codeExpiryMinutes),
-        pending.passwordHash,
-        pending.displayName,
+        pending?.passwordHash ?? null,
+        pending?.displayName ?? null,
+        pendingToken && digest(pendingToken),
       ],
     );
-    return { id: inserted.rows[0].id, code };
-  }
-
-  private async latestPendingCredentials(
-    db: Pool | PoolClient,
-    email: string,
-    now: Date,
-  ): Promise<PendingCredentials> {
-    const result = await db.query<{
-      password_hash: string | null;
-      display_name: string | null;
-    }>(
-      `SELECT coalesce(c.pending_password_hash, a.password_hash) AS password_hash,
-              coalesce(c.pending_display_name, a.display_name) AS display_name
-       FROM accounts a
-       LEFT JOIN LATERAL (
-         SELECT pending_password_hash, pending_display_name FROM auth_codes
-         WHERE lower(email) = lower(a.email) AND purpose = 'verify_email' AND expires_at > $2
-         ORDER BY created_at DESC LIMIT 1
-       ) c ON true
-       WHERE lower(a.email) = $1`,
-      [email, now],
-    );
-    return {
-      passwordHash: result.rows[0]?.password_hash ?? null,
-      displayName: result.rows[0]?.display_name ?? null,
-    };
+    return { id: inserted.rows[0].id, code, pendingToken };
   }
 
   private async deliverCode(
@@ -301,7 +278,12 @@ export class Identity {
     return session;
   }
 
-  async signup(name: string, email: string, password: string, ip: string) {
+  async signup(
+    name: string,
+    email: string,
+    password: string,
+    ip: string,
+  ): Promise<string> {
     const now = this.now();
     const passwordHash = await hashPassword(password);
     const issued = await transaction(this.options.pool, async (db) => {
@@ -333,12 +315,12 @@ export class Identity {
         displayName: name,
       });
     });
-    if (issued) {
-      void this.deliverCode(issued.id, email, issued.code, "verify_email");
-    }
+    if (!issued) return token();
+    void this.deliverCode(issued.id, email, issued.code, "verify_email");
+    return issued.pendingToken!;
   }
 
-  async resendVerification(email: string, ip: string) {
+  async resendVerification(email: string, pendingToken: string | null, ip: string) {
     const now = this.now();
     const issued = await transaction(this.options.pool, async (db) => {
       if (!(await withinLimit(db, "code:source:" + ip, 30, now))) {
@@ -347,38 +329,46 @@ export class Identity {
       if (!(await withinLimit(db, "code:email:" + email, 5, now))) {
         throw new HttpException("Too many requests", 429);
       }
-      const existing = await db.query<{ email_verified: boolean }>(
-        "SELECT email_verified FROM accounts WHERE lower(email) = $1",
-        [email],
+      if (!pendingToken) return null;
+      const code = sixDigitCode();
+      const refreshed = await db.query<{ id: string }>(
+        `UPDATE auth_codes SET code_hash = $3, expires_at = $4
+         WHERE pending_token_digest = $2 AND lower(email) = $1 AND purpose = 'verify_email'
+           AND EXISTS (SELECT 1 FROM accounts WHERE lower(email) = $1 AND NOT email_verified)
+         RETURNING id`,
+        [
+          email,
+          digest(pendingToken),
+          codeDigest("verify_email", email, code),
+          addMinutes(now, codeExpiryMinutes),
+        ],
       );
-      if (!existing.rowCount || existing.rows[0].email_verified) {
-        return null;
-      }
-      return this.issueCode(
-        db,
-        email,
-        "verify_email",
-        now,
-        await this.latestPendingCredentials(db, email, now),
-      );
+      return refreshed.rowCount ? { id: refreshed.rows[0].id, code } : null;
     });
     if (issued) {
       void this.deliverCode(issued.id, email, issued.code, "verify_email");
     }
   }
 
-  async verifyEmail(email: string, code: string, ip: string): Promise<string> {
+  async verifyEmail(
+    email: string,
+    code: string,
+    pendingToken: string | null,
+    ip: string,
+  ): Promise<string> {
     const now = this.now();
     const session = await transaction(this.options.pool, async (db) => {
       await reserveAttempt(db, "code_fail", ip, email, now);
+      if (!pendingToken) return null;
       const consumed = await db.query<{
         pending_password_hash: string | null;
         pending_display_name: string | null;
       }>(
         `DELETE FROM auth_codes
          WHERE lower(email) = $1 AND purpose = 'verify_email' AND code_hash = $2 AND expires_at > $3
+           AND pending_token_digest = $4
          RETURNING pending_password_hash, pending_display_name`,
-        [email, codeDigest("verify_email", email, code), now],
+        [email, codeDigest("verify_email", email, code), now, digest(pendingToken)],
       );
       if (!consumed.rowCount) return null;
       await db.query(
@@ -407,7 +397,12 @@ export class Identity {
     return session;
   }
 
-  async login(email: string, password: string, ip: string): Promise<string> {
+  async login(
+    email: string,
+    password: string,
+    pendingToken: string | null,
+    ip: string,
+  ): Promise<{ session: string } | { pendingToken: string }> {
     const now = this.now();
     await transaction(this.options.pool, (db) =>
       reserveAttempt(db, "login_fail", ip, email, now),
@@ -416,29 +411,35 @@ export class Identity {
     const lookup = await this.options.pool.query<{
       id: string;
       password_hash: string | null;
+      display_name: string | null;
       email_verified: boolean;
     }>(
-      "SELECT id, password_hash, email_verified FROM accounts WHERE lower(email) = $1",
+      "SELECT id, password_hash, display_name, email_verified FROM accounts WHERE lower(email) = $1",
       [email],
     );
     const account = lookup.rows[0];
-    const pending =
-      account && !account.email_verified
-        ? await this.latestPendingCredentials(this.options.pool, email, now)
-        : null;
-    const checkedHash = pending ? pending.passwordHash : account?.password_hash;
-    let valid = false;
-    if (!account || !checkedHash) {
+    const candidates = account
+      ? account.email_verified
+        ? [{ passwordHash: account.password_hash, displayName: account.display_name }]
+        : await this.unverifiedCredentials(account, email, pendingToken, now)
+      : [];
+    let matched: PendingCredentials | null = null;
+    for (const candidate of candidates) {
+      if (candidate.passwordHash && (await verifyPassword(password, candidate.passwordHash))) {
+        matched = candidate;
+        break;
+      }
+    }
+    if (!candidates.some((candidate) => candidate.passwordHash)) {
       await dummyVerifyPassword(password);
-    } else {
-      valid = await verifyPassword(password, checkedHash);
     }
 
-    if (!valid || !account) {
+    if (!matched || !account) {
       throw new UnauthorizedException({ error: "invalid_credentials" });
     }
 
-    if (pending) {
+    if (!account.email_verified) {
+      const pending = matched;
       const issued = await transaction(this.options.pool, async (db) => {
         await releaseAttempt(db, "login_fail", ip, email);
         if (!(await withinLimit(db, "code:source:" + ip, 30, now))) {
@@ -452,13 +453,42 @@ export class Identity {
       if (!(await this.deliverCode(issued.id, email, issued.code, "verify_email"))) {
         throw new ServiceUnavailableException();
       }
-      throw new ForbiddenException({ error: "verification_required" });
+      return { pendingToken: issued.pendingToken! };
     }
 
     return transaction(this.options.pool, async (db) => {
       await releaseAttempt(db, "login_fail", ip, email);
-      return this.createSession(db, account.id, now);
+      return { session: await this.createSession(db, account.id, now) };
     });
+  }
+
+  private async unverifiedCredentials(
+    account: { password_hash: string | null; display_name: string | null },
+    email: string,
+    pendingToken: string | null,
+    now: Date,
+  ): Promise<PendingCredentials[]> {
+    const pending = await this.options.pool.query<{
+      own: boolean;
+      pending_password_hash: string | null;
+      pending_display_name: string | null;
+    }>(
+      `SELECT coalesce(pending_token_digest = $3, false) AS own, pending_password_hash, pending_display_name
+       FROM auth_codes
+       WHERE lower(email) = $1 AND purpose = 'verify_email' AND expires_at > $2
+         AND pending_password_hash IS NOT NULL
+       ORDER BY created_at DESC
+       LIMIT 20`,
+      [email, now, pendingToken ? digest(pendingToken) : null],
+    );
+    if (!pending.rowCount) {
+      return [{ passwordHash: account.password_hash, displayName: account.display_name }];
+    }
+    const own = pending.rows.filter((row) => row.own);
+    return (own.length ? own : pending.rows).map((row) => ({
+      passwordHash: row.pending_password_hash,
+      displayName: row.pending_display_name,
+    }));
   }
 
   async forgotPassword(email: string, ip: string) {
@@ -698,6 +728,13 @@ export class IdentityController {
     @Inject(API_OPTIONS) private readonly options: ApiOptions,
   ) {}
 
+  private setPendingCookie(res: Response, pendingToken: string) {
+    res.cookie(pendingCookieName, pendingToken, {
+      ...cookieOptions,
+      maxAge: codeExpiryMinutes * 60_000,
+    });
+  }
+
   private setSessionCookie(res: Response, session: string) {
     res.cookie(cookieName, session, {
       ...cookieOptions,
@@ -707,7 +744,11 @@ export class IdentityController {
 
   @Post("auth/signup")
   @HttpCode(202)
-  async signup(@Body() input: unknown, @Req() req: Request) {
+  async signup(
+    @Body() input: unknown,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
     const { name, email, password, consent } = fields(input, [
       "name",
       "email",
@@ -718,7 +759,13 @@ export class IdentityController {
     const cleanEmail = normalizeEmail(email);
     const cleanPassword = validateNewPassword(password);
     if (consent !== true) throw new BadRequestException("Consent required");
-    await this.identity.signup(cleanName, cleanEmail, cleanPassword, clientIp(req));
+    const pendingToken = await this.identity.signup(
+      cleanName,
+      cleanEmail,
+      cleanPassword,
+      clientIp(req),
+    );
+    this.setPendingCookie(res, pendingToken);
     return { accepted: true };
   }
 
@@ -737,17 +784,25 @@ export class IdentityController {
     const session = await this.identity.verifyEmail(
       cleanEmail,
       code.trim(),
+      readCookie(req, pendingCookieName),
       clientIp(req),
     );
     this.setSessionCookie(res, session);
+    res.clearCookie(pendingCookieName, cookieOptions);
   }
 
   @Post("auth/resend-verification")
   @HttpCode(202)
-  async resendVerification(@Body() input: unknown, @Req() req: Request) {
+  async resendVerification(
+    @Body() input: unknown,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
     const { email } = fields(input, ["email"]);
     const cleanEmail = normalizeEmail(email);
-    await this.identity.resendVerification(cleanEmail, clientIp(req));
+    const pendingToken = readCookie(req, pendingCookieName);
+    await this.identity.resendVerification(cleanEmail, pendingToken, clientIp(req));
+    if (pendingToken) this.setPendingCookie(res, pendingToken);
     return { accepted: true };
   }
 
@@ -763,8 +818,17 @@ export class IdentityController {
     if (typeof password !== "string" || !password || password.length > 256) {
       throw new UnauthorizedException({ error: "invalid_credentials" });
     }
-    const session = await this.identity.login(cleanEmail, password, clientIp(req));
-    this.setSessionCookie(res, session);
+    const result = await this.identity.login(
+      cleanEmail,
+      password,
+      readCookie(req, pendingCookieName),
+      clientIp(req),
+    );
+    if ("pendingToken" in result) {
+      this.setPendingCookie(res, result.pendingToken);
+      throw new ForbiddenException({ error: "verification_required" });
+    }
+    this.setSessionCookie(res, result.session);
   }
 
   @Post("auth/forgot-password")
