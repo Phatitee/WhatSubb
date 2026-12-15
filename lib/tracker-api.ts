@@ -1,10 +1,22 @@
 import { isValidBill, type Bill } from "./bills";
 
 export class ApiError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly code?: string,
+  ) {
     super("HTTP " + status);
   }
 }
+
+export interface AccountProfile {
+  id: string;
+  email: string;
+  name: string;
+  emailVerified: boolean;
+  timezone: string;
+}
+
 export async function api(
   path: string,
   method = "GET",
@@ -21,13 +33,24 @@ export async function api(
     },
     body: body && JSON.stringify(body),
   });
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok) {
+    let code: string | undefined;
+    try {
+      const payload = (await response.json()) as { error?: unknown };
+      if (typeof payload.error === "string") code = payload.error;
+    } catch {
+      // ignore non-JSON error responses
+    }
+    throw new ApiError(response.status, code);
+  }
   return response;
 }
+
 export type TrackerBill = Bill & {
   version?: number;
   nextBillingDateSource?: string | null;
 };
+
 export function accountBill(row: TrackerBill): TrackerBill {
   const item = { ...row, nextBillingDate: row.nextBillingDate ?? "" };
   if (

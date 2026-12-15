@@ -83,6 +83,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881600000_accounts_and_subscriptions" },
       { name: "1795881601000_legacy_import" },
       { name: "1795881602000_identity" },
+      { name: "1795881603000_auth_password_google" },
     ]);
   });
 
@@ -108,7 +109,17 @@ describe("Phase 2 PostgreSQL migrations", () => {
         [id],
       );
       expect(rows).toEqual([{ name: "Saved subscription", amount_in_minor_units: "9999999900", version: 1 }]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(3);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(4);
+      const { rows: acctRows } = await upgradeClient.query(
+        "SELECT display_name, password_hash, email_verified, google_sub FROM accounts WHERE id = $1",
+        [id],
+      );
+      expect(acctRows).toEqual([{
+        display_name: null,
+        password_hash: null,
+        email_verified: false,
+        google_sub: null,
+      }]);
     } finally {
       await upgradeClient.end();
     }
@@ -241,5 +252,26 @@ describe("Phase 2 PostgreSQL migrations", () => {
     } finally {
       await restored.end();
     }
+  });
+
+  it("enforces password hash prefix, display name, and unique google_sub constraints", async () => {
+    const account = await addAccount("auth-constraints@example.test");
+    await expect(client.query(
+      "UPDATE accounts SET password_hash = 'plaintext' WHERE id = $1",
+      [account],
+    )).rejects.toMatchObject({ code: "23514" });
+    await expect(client.query(
+      "UPDATE accounts SET display_name = '   ' WHERE id = $1",
+      [account],
+    )).rejects.toMatchObject({ code: "23514" });
+    await client.query(
+      "UPDATE accounts SET display_name = 'Ploy', password_hash = 'scrypt$16384$8$1$salt$hash', google_sub = 'g-sub-1', email_verified = true WHERE id = $1",
+      [account],
+    );
+    const other = await addAccount("auth-constraints-2@example.test");
+    await expect(client.query(
+      "UPDATE accounts SET google_sub = 'g-sub-1' WHERE id = $1",
+      [other],
+    )).rejects.toMatchObject({ code: "23505" });
   });
 });

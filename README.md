@@ -11,15 +11,15 @@ npm ci
 npm run dev
 ```
 
-เปิด `http://localhost:3000` สำหรับหน้าแรก หรือ `http://localhost:3000/tracker/` สำหรับเพิ่ม แก้ และลบรายการ Phase 1 เก็บข้อมูลในเบราว์เซอร์ที่ใช้กรอก โดยแยกตาม origin สำหรับดู static build ใช้ `npm run build` แล้ว `npm start`
+เปิด `http://localhost:3000` สำหรับหน้าแรก (`/`) หรือ `http://localhost:3000/login/` สำหรับสมัครสมาชิกและเข้าสู่ระบบ เมื่อเข้าสู่ระบบแล้วจะไปที่ `/app/` ส่วน `/tracker/` จะส่งต่อไปที่ `/app/` อัตโนมัติ มีหน้าร่าง `/terms/` และ `/privacy/` สำหรับดู static build ใช้ `npm run build` แล้ว `npm start`
 
 ## รัน API บัญชีและ Tracker
 
-ใช้ PostgreSQL และ SMTP (ในเครื่องใช้ SMTP sandbox เช่น Mailpit) ตั้ง `DATABASE_URL`, `SMTP_URL` (หรือ `BREVO_API_KEY` ซึ่ง API จะเลือกใช้ก่อน), `MAIL_FROM` และ `WEB_ORIGIN` ให้ตรงกับ origin ของเว็บ จากนั้นรัน `npm run db:migrate` และ `npm run api:start` โดยปริยาย API ฟังที่ `127.0.0.1:3001/api/v1` เปลี่ยนได้ด้วย `API_HOST` และ `API_PORT` เมื่อวางหลัง reverse proxy ให้ส่ง `/api/v1/` จาก origin เดียวกันผ่าน HTTPS หากต้องจำกัดคำขอตาม IP ของผู้ใช้ ให้ตั้ง `TRUSTED_PROXY` เป็น IP/CIDR ของ proxy ที่เขียน forwarded headers ใหม่
+ใช้ PostgreSQL และ SMTP (ในเครื่องใช้ SMTP sandbox เช่น Mailpit) ตั้ง `DATABASE_URL`, `SMTP_URL` (หรือ `BREVO_API_KEY` ซึ่ง API จะเลือกใช้ก่อน), `MAIL_FROM` และ `WEB_ORIGIN` ให้ตรงกับ origin ของเว็บ และหากต้องการเปิดเข้าสู่ระบบด้วย Google ให้ตั้ง `GOOGLE_CLIENT_ID` และ `GOOGLE_CLIENT_SECRET` (Redirect URI ใช้ `<WEB_ORIGIN>/api/v1/auth/google/callback`) จากนั้นรัน `npm run db:migrate` และ `npm run api:start` โดยปริยาย API ฟังที่ `127.0.0.1:3001/api/v1` เปลี่ยนได้ด้วย `API_HOST` และ `API_PORT` เมื่อวางหลัง reverse proxy ให้ส่ง `/api/v1/` จาก origin เดียวกันผ่าน HTTPS หากต้องจำกัดคำขอตาม IP ของผู้ใช้ ให้ตั้ง `TRUSTED_PROXY` เป็น IP/CIDR ของ proxy ที่เขียน forwarded headers ใหม่
 
-สำหรับทดลองในเครื่อง ให้รัน `npm run build` แล้วใช้ `SERVE_WEB=1 WEB_ORIGIN=http://127.0.0.1:3001 npm run api:start` หลังตั้งค่า PostgreSQL และ SMTP ข้างต้น เปิด `http://127.0.0.1:3001/tracker/` แล้วเลือก “เข้าสู่ระบบ” เมื่อยืนยันรหัสจากอีเมล หน้า Tracker จะแสดงรายการของบัญชี ออกจากระบบเพื่อกลับไปดูรายการเดิมในเครื่อง
+สำหรับทดลองในเครื่อง ให้รัน `npm run build` แล้วใช้ `SERVE_WEB=1 WEB_ORIGIN=http://127.0.0.1:3001 npm run api:start` หลังตั้งค่า PostgreSQL และ SMTP ข้างต้น เปิด `http://127.0.0.1:3001/` เพื่อดูหน้าแรก หรือ `http://127.0.0.1:3001/login/` เพื่อสมัครสมาชิก ยืนยันรหัส 6 หลักจากอีเมล และเข้าสู่ระบบไปที่ `/app/`
 
-ขอรหัสด้วย `POST /auth/request` และ JSON `{"email":"tester@example.test"}` จากนั้นส่งรหัสจากอีเมลไปที่ `POST /auth/verify` ในฟิลด์ `code` ทุกคำขอที่เปลี่ยนข้อมูลต้องมี header `Origin` ตรงกับ `WEB_ORIGIN` รหัสมีอายุ 10 นาที จำกัดคำขอ 5 ครั้งต่ออีเมลและ 30 ครั้งต่อแหล่งคำขอใน 15 นาที เมื่อยืนยันสำเร็จ API ส่ง session cookie อายุ 30 วัน ใช้กับ `GET/PATCH /me` (แก้ timezone) และ `POST /auth/logout`
+API ยืนยันตัวตนประกอบด้วย `POST /auth/signup`, `POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/login`, `POST /auth/forgot-password`, `POST /auth/verify-reset-code`, `POST /auth/reset-password`, `GET /auth/google`, `GET /auth/google/callback` และ `POST /auth/logout` ทุกคำขอที่เปลี่ยนข้อมูลต้องมี header `Origin` ตรงกับ `WEB_ORIGIN` รหัส 6 หลักมีอายุ 10 นาที รหัสผ่านเข้ารหัสด้วย scrypt การเข้าสู่ระบบผิดพลาดถูกจำกัดที่ 5 ครั้งต่ออีเมลใน 15 นาที เมื่อเข้าสู่ระบบสำเร็จ API ส่ง session cookie `__Host-whatsubb` อายุ 30 วัน ใช้กับ `GET/PATCH /me` และ `/subscriptions`
 
 ใช้ `GET/POST /subscriptions` และ `GET/PATCH/DELETE /subscriptions/:id` เช่นสร้างด้วย `{"name":"Music","amountInMinorUnits":13900,"currency":"THB","cycle":"monthly"}` การแก้และลบต้องส่งค่า `ETag` ล่าสุดใน `If-Match` หากขาด header ได้ 428 หากรุ่นเก่าได้ 412 ให้อ่านรายการใหม่ รายการที่ไม่มีในบัญชีตอบ 404
 
@@ -37,7 +37,7 @@ npm run dev
 
 1. Cloudflare: สร้างโปรเจกต์ Pages ชื่อ `whatsubb` แบบ Direct Upload ใน dashboard ไปที่ Settings → Variables ตั้ง `API_ORIGIN` เช่น `https://whatsubb-api.onrender.com`
 2. GitHub: ใน Settings → Secrets and variables → Actions ใส่ secret `CLOUDFLARE_API_TOKEN` (ใช้สิทธิ์ Cloudflare Pages: Edit) และ `CLOUDFLARE_ACCOUNT_ID` ใส่ variable `PRODUCTION_WEB_URL` และใส่ `CLOUDFLARE_PAGES_PROJECT` เฉพาะเมื่อโปรเจกต์ไม่ได้ชื่อ `whatsubb`
-3. Render: ใช้ New → Blueprint แล้วเลือก repo นี้ ใส่ `WEB_ORIGIN` เป็น URL ของเว็บ production ใส่ `MAIL_FROM` และใส่ `BREVO_API_KEY` (แพ็กเกจฟรีของ Render บล็อกพอร์ต SMTP ขาออก production จึงส่งอีเมลผ่าน Brevo HTTP API)
+3. Render: ใช้ New → Blueprint แล้วเลือก repo นี้ ใส่ `WEB_ORIGIN` เป็น URL ของเว็บ production ใส่ `MAIL_FROM`, `BREVO_API_KEY` (แพ็กเกจฟรีของ Render บล็อกพอร์ต SMTP ขาออก production จึงส่งอีเมลผ่าน Brevo HTTP API), `GOOGLE_CLIENT_ID` และ `GOOGLE_CLIENT_SECRET` โดยตั้ง Authorized redirect URI ใน Google Cloud เป็น `<WEB_ORIGIN>/api/v1/auth/google/callback`
 4. รัน workflow "Deploy web (production)" ด้วยมือได้จากแท็บ Actions เมื่อต้องการ deploy ซ้ำ
 
 ข้อจำกัดของแพ็กเกจฟรีของ Render

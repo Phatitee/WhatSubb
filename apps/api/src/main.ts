@@ -10,12 +10,20 @@ function required(name: string) {
 async function main() {
   const pool = new Pool({ connectionString: required("DATABASE_URL") });
   const mailer = mailerFromEnv(process.env);
+  const google =
+    process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
+      ? {
+          clientId: process.env.GOOGLE_CLIENT_ID,
+          clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+        }
+      : undefined;
   const app = await createApi(
     {
       pool,
       origin: required("WEB_ORIGIN"),
       trustedProxy: process.env.TRUSTED_PROXY,
       sendCode: mailer.sendCode,
+      google,
     },
     process.env.SERVE_WEB === "1",
   );
