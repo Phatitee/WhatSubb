@@ -87,6 +87,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881604000_auth_password_google" },
       { name: "1795881605000_auth_code_pending_credentials" },
       { name: "1795881606000_pending_signup_token" },
+      { name: "1795881607000_oauth_state_consent" },
     ]);
   });
 
@@ -136,7 +137,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
           version: 1,
         },
       ]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(7);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(8);
       const { rows: acctRows } = await upgradeClient.query(
         "SELECT display_name, password_hash, email_verified, google_sub FROM accounts WHERE id = $1",
         [id],
@@ -172,7 +173,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       );
 
       await migrate("legacy_trial_test");
-      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(7);
+      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(8);
       const { rows } = await legacyClient.query(
         `SELECT name, next_billing_date::text, trial_end_date::text
          FROM subscriptions WHERE account_id = $1`,

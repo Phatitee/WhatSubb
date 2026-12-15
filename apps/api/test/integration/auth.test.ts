@@ -8,6 +8,7 @@ import { runner } from "node-pg-migrate";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApi } from "../../src/api";
+import { loginCandidateSlots, loginScryptChecks } from "../../src/identity";
 
 let db: StartedPostgreSqlContainer;
 let pool: Pool;
@@ -797,17 +798,32 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
       email_verified: true,
       name: "New User",
     });
-    const start2 = await fetch(base + "/auth/google", { redirect: "manual" });
-    const state2 = new URL(start2.headers.get("location")!).searchParams.get("state")!;
-    const oauthCookie2 = start2.headers
-      .get("set-cookie")!
-      .match(/__Host-whatsubb-oauth=[^;]+/)![0];
+    const googleRoundTrip = async (startPath: string) => {
+      const start = await fetch(base + startPath, { redirect: "manual" });
+      const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+      const oauthCookie = start.headers
+        .get("set-cookie")!
+        .match(/__Host-whatsubb-oauth=[^;]+/)![0];
+      return fetch(
+        `${base}/auth/google/callback?code=code-new&state=${encodeURIComponent(state)}`,
+        { redirect: "manual", headers: { cookie: oauthCookie } },
+      );
+    };
 
-    const cb2 = await fetch(
-      `${base}/auth/google/callback?code=code-new&state=${encodeURIComponent(state2)}`,
-      { redirect: "manual", headers: { cookie: oauthCookie2 } },
+    const withoutConsent = await googleRoundTrip("/auth/google");
+    expect(withoutConsent.status).toBe(302);
+    expect(withoutConsent.headers.get("location")).toBe(
+      "/login/?mode=signup&error=consent_required",
     );
+    expect(sessionCookieFrom(withoutConsent)).toBeNull();
+    expect(
+      (await pool.query("SELECT 1 FROM accounts WHERE email = $1", ["new@example.test"]))
+        .rowCount,
+    ).toBe(0);
+
+    const cb2 = await googleRoundTrip("/auth/google?consent=true");
     expect(cb2.status).toBe(302);
+    expect(cb2.headers.get("location")).toBe("/app/");
     const session2 = sessionCookieFrom(cb2)!;
     const me2 = await (await call("/me", "GET", undefined, { cookie: session2 })).json();
     expect(me2).toMatchObject({
@@ -816,6 +832,52 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
       emailVerified: true,
     });
     expect(me2.id).not.toBe(existingId);
+    const { rows: consentRows } = await pool.query(
+      "SELECT consent_accepted_at FROM accounts WHERE email = $1",
+      ["new@example.test"],
+    );
+    expect(consentRows[0].consent_accepted_at).not.toBeNull();
+  });
+
+  it("every sign-in attempt runs exactly two password checks whatever the account state", () => {
+    const hash = (n: number) => ({ passwordHash: `scrypt$${n}`, displayName: null });
+    const verified = { password_hash: "scrypt$a", display_name: "A", email_verified: true };
+    const verifiedNoPassword = { password_hash: null, display_name: "A", email_verified: true };
+    const unverified = { password_hash: "scrypt$a", display_name: "A", email_verified: false };
+    const cases = [
+      loginCandidateSlots(null, null),
+      loginCandidateSlots(verifiedNoPassword, null),
+      loginCandidateSlots(verified, null),
+      loginCandidateSlots(unverified, null),
+      loginCandidateSlots(unverified, hash(1)),
+    ];
+    expect(loginScryptChecks).toBe(2);
+    for (const slots of cases) expect(slots).toHaveLength(2);
+    expect(loginCandidateSlots(null, null)).toEqual([null, null]);
+    expect(loginCandidateSlots(verified, hash(1))).toEqual([
+      { passwordHash: "scrypt$a", displayName: "A" },
+      null,
+    ]);
+    expect(loginCandidateSlots(unverified, hash(1))).toEqual([
+      hash(1),
+      { passwordHash: "scrypt$a", displayName: "A" },
+    ]);
+  });
+
+  it("an unverified sign-in accepts the newest signup and the account password but not an older superseded signup", async () => {
+    await signUp("First", "first-password");
+    await signUp("Second", "second-password");
+    await signUp("Third", "third-password");
+    const attempt = (password: string) =>
+      call(
+        "/auth/login",
+        "POST",
+        { email: "victim@example.test", password },
+        { cookie: "" },
+      );
+    expect((await attempt("second-password")).status).toBe(401);
+    expect((await attempt("third-password")).status).toBe(403);
+    expect((await attempt("first-password")).status).toBe(403);
   });
 
   it("Row 14: a Google callback with a mismatched or missing state returns to sign-in with google_failed and no session cookie", async () => {

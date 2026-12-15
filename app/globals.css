@@ -1542,9 +1542,13 @@ html {
   font-weight: 580;
   transition: transform 0.16s ease-out, background 0.16s ease-out;
 }
-.googleButton:hover {
+.googleButton:hover:not(:disabled) {
   background: var(--soft);
   transform: translateY(-1px);
+}
+.googleButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 .authLinks {
   margin-top: 20px;

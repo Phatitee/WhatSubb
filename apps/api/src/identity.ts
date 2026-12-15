@@ -188,6 +188,29 @@ async function clearLimit(db: PoolClient, bucket: string) {
   ]);
 }
 
+export class GoogleConsentRequired extends Error {}
+
+export const loginScryptChecks = 2;
+
+export function loginCandidateSlots(
+  account: {
+    password_hash: string | null;
+    display_name: string | null;
+    email_verified: boolean;
+  } | null,
+  newestPending: PendingCredentials | null,
+): (PendingCredentials | null)[] {
+  const fromAccount =
+    account?.password_hash
+      ? { passwordHash: account.password_hash, displayName: account.display_name }
+      : null;
+  const slots =
+    !account || account.email_verified
+      ? [fromAccount]
+      : [newestPending, fromAccount];
+  return [...slots, null, null].slice(0, loginScryptChecks);
+}
+
 interface PendingCredentials {
   passwordHash: string | null;
   displayName: string | null;
@@ -440,20 +463,19 @@ export class Identity {
       [email],
     );
     const account = lookup.rows[0];
-    const candidates = account
-      ? account.email_verified
-        ? [{ passwordHash: account.password_hash, displayName: account.display_name }]
-        : await this.unverifiedCredentials(account, email, rawPendingCookie, now)
-      : [];
+    const slots = loginCandidateSlots(
+      account ?? null,
+      account && !account.email_verified
+        ? await this.newestPendingCredentials(email, rawPendingCookie, now)
+        : null,
+    );
     let matched: PendingCredentials | null = null;
-    for (const candidate of candidates) {
-      if (candidate.passwordHash && (await verifyPassword(password, candidate.passwordHash))) {
-        matched = candidate;
-        break;
+    for (const slot of slots) {
+      if (!slot?.passwordHash) {
+        await dummyVerifyPassword(password);
+      } else if ((await verifyPassword(password, slot.passwordHash)) && !matched) {
+        matched = slot;
       }
-    }
-    if (!candidates.some((candidate) => candidate.passwordHash)) {
-      await dummyVerifyPassword(password);
     }
 
     if (!matched || !account) {
@@ -484,12 +506,11 @@ export class Identity {
     });
   }
 
-  private async unverifiedCredentials(
-    account: { password_hash: string | null; display_name: string | null },
+  private async newestPendingCredentials(
     email: string,
     rawPendingCookie: string | null,
     now: Date,
-  ): Promise<PendingCredentials[]> {
+  ): Promise<PendingCredentials | null> {
     const pendingCookie = validPendingCookie(rawPendingCookie, now);
     const pending = await this.options.pool.query<{
       pending_password_hash: string;
@@ -500,24 +521,13 @@ export class Identity {
        WHERE lower(email) = $1 AND purpose = 'verify_email' AND expires_at > $2
          AND pending_password_hash IS NOT NULL
        ORDER BY coalesce(pending_token_digest = $3, false) DESC, created_at DESC
-       LIMIT 20`,
+       LIMIT 1`,
       [email, now, pendingCookie && digest(pendingCookie)],
     );
-    const candidates = pending.rows.map((row) => ({
-      passwordHash: row.pending_password_hash,
-      displayName: row.pending_display_name,
-    }));
-    if (account.password_hash) {
-      candidates.push({
-        passwordHash: account.password_hash,
-        displayName: account.display_name,
-      });
-    }
-    return candidates.filter(
-      (candidate, index) =>
-        candidates.findIndex((other) => other.passwordHash === candidate.passwordHash) ===
-        index,
-    );
+    const row = pending.rows[0];
+    return row
+      ? { passwordHash: row.pending_password_hash, displayName: row.pending_display_name }
+      : null;
   }
 
   async forgotPassword(email: string, ip: string) {
@@ -595,29 +605,29 @@ export class Identity {
     return session;
   }
 
-  async createOAuthState(): Promise<string> {
+  async createOAuthState(consentAccepted: boolean): Promise<string> {
     const now = this.now();
     const state = token();
     await transaction(this.options.pool, async (db) => {
       await db.query("DELETE FROM oauth_states WHERE expires_at <= $1", [now]);
       await db.query(
-        "INSERT INTO oauth_states (digest, expires_at) VALUES ($1, $2)",
-        [digest(state), addMinutes(now, codeExpiryMinutes)],
+        "INSERT INTO oauth_states (digest, expires_at, consent_accepted) VALUES ($1, $2, $3)",
+        [digest(state), addMinutes(now, codeExpiryMinutes), consentAccepted],
       );
     });
     return state;
   }
 
-  async consumeOAuthState(state: string): Promise<boolean> {
+  async consumeOAuthState(state: string): Promise<{ consentAccepted: boolean } | null> {
     const now = this.now();
-    const res = await this.options.pool.query(
-      "DELETE FROM oauth_states WHERE digest = $1 AND expires_at > $2 RETURNING digest",
+    const res = await this.options.pool.query<{ consent_accepted: boolean }>(
+      "DELETE FROM oauth_states WHERE digest = $1 AND expires_at > $2 RETURNING consent_accepted",
       [digest(state), now],
     );
-    return (res.rowCount ?? 0) > 0;
+    return res.rowCount ? { consentAccepted: res.rows[0].consent_accepted } : null;
   }
 
-  async completeGoogleLogin(code: string): Promise<string> {
+  async completeGoogleLogin(code: string, consentAccepted: boolean): Promise<string> {
     const google = this.options.google;
     if (!google?.clientId || !google?.clientSecret) {
       throw new ServiceUnavailableException("Google OAuth not configured");
@@ -717,9 +727,10 @@ export class Identity {
             await db.query("DELETE FROM sessions WHERE account_id = $1", [accountId]);
           }
         } else {
+          if (!consentAccepted) throw new GoogleConsentRequired();
           const inserted = await db.query<{ id: string }>(
-            `INSERT INTO accounts (email, display_name, email_verified, email_verified_at, google_sub)
-             VALUES ($1, $2, true, $3, $4)
+            `INSERT INTO accounts (email, display_name, email_verified, email_verified_at, google_sub, consent_accepted_at)
+             VALUES ($1, $2, true, $3, $4, $3)
              RETURNING id`,
             [email, displayName, now, sub],
           );
@@ -906,13 +917,16 @@ export class IdentityController {
   }
 
   @Get("auth/google")
-  async googleStart(@Res() res: Response) {
+  async googleStart(
+    @Query("consent") consent: string | undefined,
+    @Res() res: Response,
+  ) {
     const google = this.options.google;
     if (!google?.clientId || !google?.clientSecret) {
       res.redirect(302, "/login/?error=google_unavailable");
       return;
     }
-    const state = await this.identity.createOAuthState();
+    const state = await this.identity.createOAuthState(consent === "true");
     res.cookie(oauthCookieName, state, {
       ...cookieOptions,
       maxAge: codeExpiryMinutes * 60_000,
@@ -941,13 +955,14 @@ export class IdentityController {
   ) {
     const cookieState = readCookie(req, oauthCookieName);
     res.clearCookie(oauthCookieName, cookieOptions);
-    if (
-      typeof state !== "string" ||
-      !state ||
-      !cookieState ||
-      !equalStrings(state, cookieState) ||
-      !(await this.identity.consumeOAuthState(state))
-    ) {
+    const validState =
+      typeof state === "string" &&
+      !!state &&
+      !!cookieState &&
+      equalStrings(state, cookieState)
+        ? await this.identity.consumeOAuthState(state)
+        : null;
+    if (!validState) {
       res.redirect(302, "/login/?error=google_failed");
       return;
     }
@@ -955,18 +970,30 @@ export class IdentityController {
       res.redirect(302, "/login/?error=google_cancelled");
       return;
     }
+    let consentRequired = false;
     const session =
       typeof code === "string" && code
-        ? await this.identity.completeGoogleLogin(code).catch((error: unknown) => {
-            console.error(
-              "google sign-in failed:",
-              error instanceof Error ? error.message : error,
-            );
-            return null;
-          })
+        ? await this.identity
+            .completeGoogleLogin(code, validState.consentAccepted)
+            .catch((error: unknown) => {
+              if (error instanceof GoogleConsentRequired) {
+                consentRequired = true;
+                return null;
+              }
+              console.error(
+                "google sign-in failed:",
+                error instanceof Error ? error.message : error,
+              );
+              return null;
+            })
         : null;
     if (!session) {
-      res.redirect(302, "/login/?error=google_failed");
+      res.redirect(
+        302,
+        consentRequired
+          ? "/login/?mode=signup&error=consent_required"
+          : "/login/?error=google_failed",
+      );
       return;
     }
     this.setSessionCookie(res, session);

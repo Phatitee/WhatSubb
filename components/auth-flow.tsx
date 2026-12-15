@@ -53,6 +53,7 @@ export function AuthFlow() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
+  const [signupConsent, setSignupConsent] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -76,6 +77,10 @@ export function AuthFlow() {
       setError("ยังไม่เปิดใช้งานการเข้าสู่ระบบด้วย Google ในขณะนี้");
     } else if (oauthError === "google_failed") {
       setError("เข้าสู่ระบบด้วย Google ไม่สำเร็จ กรุณาลองอีกครั้ง");
+    } else if (oauthError === "consent_required") {
+      setError(
+        "กรุณายอมรับข้อกำหนดการใช้งานและนโยบายความเป็นส่วนตัวก่อนสมัครด้วย Google",
+      );
     }
   }, []);
 
@@ -480,7 +485,13 @@ export function AuthFlow() {
                   <small className="fieldHint">อย่างน้อย 8 ตัวอักษร</small>
                 </div>
                 <label className="consentRow">
-                  <input type="checkbox" name="consent" required />
+                  <input
+                    type="checkbox"
+                    name="consent"
+                    required
+                    checked={signupConsent}
+                    onChange={(e) => setSignupConsent(e.target.checked)}
+                  />
                   <span>
                     ฉันยินยอมให้เก็บรวบรวมและใช้ข้อมูลส่วนบุคคลตาม{" "}
                     <a href="/terms/" target="_blank" rel="noopener noreferrer">
@@ -504,10 +515,17 @@ export function AuthFlow() {
               <div className="authDivider" role="separator">
                 <span>หรือ</span>
               </div>
-              <a className="googleButton" href="/api/v1/auth/google">
+              <button
+                type="button"
+                className="googleButton"
+                disabled={!signupConsent}
+                onClick={() =>
+                  window.location.assign("/api/v1/auth/google?consent=true")
+                }
+              >
                 <GoogleMark />
                 สมัครด้วย Google
-              </a>
+              </button>
               <div className="authLinks">
                 <p className="authSwitch">
                   มีบัญชีอยู่แล้ว?{" "}
