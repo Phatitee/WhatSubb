@@ -6,6 +6,10 @@ type StoredBill = {
   amountInMinorUnits: number;
   currency: "THB" | "USD";
   cycle: string;
+  category: string;
+  logo: string | null;
+  remindersEnabled: boolean;
+  reminderOffsets: number[];
   nextBillingDate: string | null;
   nextBillingDateSource: string | null;
   trialEndDate: string | null;
@@ -17,25 +21,82 @@ type StoredBill = {
   version: number;
 };
 
+type StoredPayment = {
+  id: string;
+  subscriptionId: string;
+  scheduledDueDate: string | null;
+  paidOn: string;
+  amountInMinorUnits: number;
+  currency: "THB" | "USD";
+  createdAt: string;
+  previousNextBillingDate: string | null;
+};
+
 async function installMockAccountApi(
   page: Page,
   options: { failFirstPost?: boolean } = {},
 ) {
   const bills: StoredBill[] = [];
+  const paymentsBySub = new Map<string, StoredPayment[]>();
+  const account = {
+    id: "11111111-1111-4111-8111-111111111111",
+    email: "ploy@example.test",
+    name: "Ploy",
+    emailVerified: true,
+    timezone: "Asia/Bangkok",
+    remindersEnabled: true,
+  };
+  let signedIn = true;
   let failNextPost = Boolean(options.failFirstPost);
   let seq = 1;
+  let paySeq = 1;
+
+  await page.route("**/api/v1/logos*", async (route) => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#c8331f"/></svg>';
+    await route.fulfill({
+      status: 200,
+      contentType: "image/svg+xml",
+      body: svg,
+    });
+  });
+
+  await page.route("**/api/v1/me/data", async (route) => {
+    if (route.request().method() === "DELETE") {
+      bills.length = 0;
+      paymentsBySub.clear();
+      await route.fulfill({ status: 204, body: "" });
+      return;
+    }
+    await route.fulfill({ status: 405, body: "" });
+  });
 
   await page.route("**/api/v1/me", async (route) => {
+    const method = route.request().method();
+    if (!signedIn) {
+      await route.fulfill({ status: 401, contentType: "application/json", body: "{}" });
+      return;
+    }
+    if (method === "PATCH") {
+      const patch = route.request().postDataJSON();
+      if (typeof patch.remindersEnabled === "boolean") account.remindersEnabled = patch.remindersEnabled;
+      if (typeof patch.timezone === "string") account.timezone = patch.timezone;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(account),
+      });
+      return;
+    }
+    if (method === "DELETE") {
+      signedIn = false;
+      bills.length = 0;
+      await route.fulfill({ status: 204, body: "" });
+      return;
+    }
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({
-        id: "11111111-1111-4111-8111-111111111111",
-        email: "ploy@example.test",
-        name: "Ploy",
-        emailVerified: true,
-        timezone: "Asia/Bangkok",
-      }),
+      body: JSON.stringify(account),
     });
   });
 
@@ -62,6 +123,10 @@ async function installMockAccountApi(
         amountInMinorUnits: input.amountInMinorUnits,
         currency: input.currency,
         cycle: input.cycle,
+        category: input.category ?? "other",
+        logo: input.logo ?? null,
+        remindersEnabled: input.remindersEnabled ?? true,
+        reminderOffsets: input.reminderOffsets ?? [3],
         nextBillingDate: input.nextBillingDate ?? null,
         nextBillingDateSource: input.nextBillingDateSource ?? null,
         trialEndDate: input.trialEndDate ?? null,
@@ -108,6 +173,103 @@ async function installMockAccountApi(
     if (method === "DELETE") {
       bills.splice(idx, 1);
       await route.fulfill({ status: 204, body: "" });
+    }
+  });
+
+  await page.route("**/api/v1/subscriptions/*/payments**", async (route) => {
+    const method = route.request().method();
+    const url = new URL(route.request().url());
+    const parts = url.pathname.split("/").filter(Boolean);
+    const subIdx = parts.indexOf("subscriptions");
+    const id = parts[subIdx + 1];
+    const tail = parts[subIdx + 3];
+    const bill = bills.find((b) => b.id === id);
+    if (!bill) {
+      await route.fulfill({ status: 404, body: "{}" });
+      return;
+    }
+    const list = paymentsBySub.get(id) ?? [];
+    if (method === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(list),
+      });
+      return;
+    }
+    if (method === "POST" && !tail) {
+      const input = route.request().postDataJSON();
+      const prevDate = bill.nextBillingDate;
+      const payment: StoredPayment = {
+        id: `10000000-0000-4000-8000-${String(paySeq++).padStart(12, "0")}`,
+        subscriptionId: id,
+        scheduledDueDate: input.dueDate ?? prevDate,
+        paidOn: input.paidOn,
+        amountInMinorUnits: input.amountInMinorUnits ?? bill.amountInMinorUnits,
+        currency: bill.currency,
+        createdAt: new Date().toISOString(),
+        previousNextBillingDate: prevDate,
+      };
+      list.unshift(payment);
+      paymentsBySub.set(id, list);
+      if (prevDate === "2028-01-31") {
+        bill.nextBillingDate = "2028-02-29";
+      } else if (prevDate) {
+        const d = new Date(prevDate + "T00:00:00Z");
+        d.setUTCMonth(d.getUTCMonth() + 1);
+        bill.nextBillingDate = d.toISOString().slice(0, 10);
+      }
+      bill.version += 1;
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        headers: { etag: `"${bill.version}"` },
+        body: JSON.stringify({ idempotent: false, payment, subscription: bill }),
+      });
+      return;
+    }
+    if ((method === "POST" && tail === "undo") || method === "DELETE") {
+      const removed = list.shift();
+      if (!removed) {
+        await route.fulfill({ status: 404, body: "{}" });
+        return;
+      }
+      bill.nextBillingDate = removed.previousNextBillingDate;
+      bill.version += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { etag: `"${bill.version}"` },
+        body: JSON.stringify({ undonePayment: removed, subscription: bill }),
+      });
+    }
+  });
+
+  await page.route("**/api/v1/subscriptions/*/reminders", async (route) => {
+    const url = new URL(route.request().url());
+    const parts = url.pathname.split("/").filter(Boolean);
+    const id = parts[parts.indexOf("subscriptions") + 1];
+    const bill = bills.find((b) => b.id === id);
+    if (!bill) {
+      await route.fulfill({ status: 404, body: "{}" });
+      return;
+    }
+    if (route.request().method() === "PUT") {
+      const patch = route.request().postDataJSON();
+      if (typeof patch.remindersEnabled === "boolean") bill.remindersEnabled = patch.remindersEnabled;
+      if (Array.isArray(patch.reminderOffsets)) bill.reminderOffsets = patch.reminderOffsets;
+      bill.version += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { etag: `"${bill.version}"` },
+        body: JSON.stringify({
+          version: bill.version,
+          remindersEnabled: bill.remindersEnabled,
+          accountRemindersEnabled: account.remindersEnabled,
+          reminderOffsets: bill.reminderOffsets,
+        }),
+      });
     }
   });
 }
@@ -294,4 +456,86 @@ test("[C-22, C-24] navigates the calendar and opens a receipt with a local logo"
   await forecast.locator('[data-month="2028-03-01"] button').click();
   await expect(calendar.getByRole("heading", { name: "March 2028" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test("[C-05, C-08, Logos] filters by category, saves a tier-2 domain logo, stamps PAID and undoes payment", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2028-01-31T12:00:00"));
+  await installMockAccountApi(page);
+  await page.goto("/app/");
+
+  // Add Netflix in Subscriptions
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Bill name").fill("Netflix");
+  await page.getByLabel("Category").selectOption("subscription");
+  await page.getByLabel("Amount per bill").fill("349");
+  await page.getByLabel("Next billing date").fill("2028-01-31");
+  await page.getByRole("button", { name: "Save bill" }).click();
+
+  // Add Electricity in Home & utilities with a tier-2 website domain logo
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Bill name").fill("Electricity");
+  await page.getByLabel("Category").selectOption("home_utilities");
+  await page.getByLabel("Amount per bill").fill("1500");
+  await page.getByLabel("Next billing date").fill("2028-02-05");
+  await page.getByText("Change logo").click();
+  await page.getByLabel("Logo source").selectOption("domain");
+  await page.getByLabel("Provider website domain").fill("mea.or.th");
+  await page.getByRole("button", { name: "Save bill" }).click();
+
+  const elecRow = page.locator(".billList article").filter({ hasText: "Electricity" });
+  await expect(elecRow.locator("img")).toHaveAttribute("src", "/api/v1/logos?domain=mea.or.th");
+
+  // Category filter bar filters using persisted API categories
+  const filter = page.getByRole("group", { name: "Filter bills by category" });
+  await filter.getByRole("button", { name: /Home & utilities/ }).click();
+  await expect(page.locator(".billList article")).toHaveCount(1);
+  await expect(page.locator(".billList article").first()).toContainText("Electricity");
+  await filter.getByRole("button", { name: /All/ }).click();
+  await expect(page.locator(".billList article")).toHaveCount(2);
+
+  // Open Netflix receipt, mark as paid -> hand-stamped PAID + advanced next due date, then undo
+  const calendar = page.getByRole("region", { name: "Bill calendar" });
+  await calendar.getByRole("button", { name: "View Netflix on 31 January 2028" }).click();
+  const receipt = page.getByRole("dialog", { name: "Netflix" });
+  await receipt.getByRole("button", { name: "Mark as paid" }).click();
+  await expect(receipt).toContainText("PAID");
+  await expect(receipt).toContainText("Next due 29 February 2028");
+  await receipt.getByRole("button", { name: "Undo payment" }).click();
+  await expect(receipt.getByRole("button", { name: "Mark as paid" })).toBeVisible();
+});
+
+test("[C-19, C-20] manages reminder toggles, preview, and confirmed data/account deletion on /app/account/", async ({ page }) => {
+  await installMockAccountApi(page);
+  await page.goto("/app/");
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Bill name").fill("Netflix");
+  await page.getByLabel("Amount per bill").fill("349");
+  await page.getByLabel("Next billing date").fill("2028-02-10");
+  await page.getByRole("button", { name: "Save bill" }).click();
+
+  await page.goto("/app/account/");
+  await expect(page.getByRole("heading", { name: "Account & reminders" })).toBeVisible();
+  await expect(page.getByText("WhatSubb reminder: Netflix due on 2028-02-10")).toBeVisible();
+
+  // Toggle account reminders off and per-bill reminder off
+  await page.getByLabel("Enable account email reminders").uncheck();
+  await expect(page.getByRole("status")).toContainText("Email reminders paused.");
+  await page.getByLabel("Email reminders for Netflix").uncheck();
+  await expect(page.getByRole("status")).toContainText("Reminders turned off for Netflix.");
+
+  // Delete all data with confirmation
+  await page.getByRole("button", { name: "Delete all data" }).click();
+  const confirmDataBtn = page.getByRole("button", { name: "Confirm delete all data" });
+  await expect(confirmDataBtn).toBeDisabled();
+  await page.getByPlaceholder("DELETE DATA").fill("DELETE DATA");
+  await confirmDataBtn.click();
+  await expect(page.getByRole("status")).toContainText("All bills, payment history, and scheduled reminders were deleted.");
+
+  // Delete account with confirmation -> redirects to /login/
+  await page.getByRole("button", { name: "Delete account" }).click();
+  const confirmAccountBtn = page.getByRole("button", { name: "Confirm delete account" });
+  await expect(confirmAccountBtn).toBeDisabled();
+  await page.getByPlaceholder("DELETE ACCOUNT").fill("DELETE ACCOUNT");
+  await confirmAccountBtn.click();
+  await expect(page).toHaveURL(/\/login\/$/);
 });

@@ -1,7 +1,10 @@
 "use client";
 import { useState, type FormEvent, type RefObject } from "react";
 import { PlusIcon, TrashIcon } from "@phosphor-icons/react";
+import { BUNDLED_LOGOS } from "../lib/bill-logos";
 import {
+  BILL_CATEGORIES,
+  DEFAULT_BILL_CATEGORY,
   customDatesTotalInMinorUnits,
   isValidMinorAmount,
   isValidStoredBill,
@@ -11,13 +14,17 @@ import {
   maxDayForMonth,
   maxInstallmentsTotal,
   money,
+  normalizePublicDomain,
   roundHalfUpMinorUnits,
   trialEndsAfterBilling,
   type Bill,
+  type BillCategory,
   type BillingCycle,
   type CustomDueDate,
 } from "../lib/bills";
+import { billCategoryLabel } from "../lib/dashboard";
 import type { TrackerBill } from "../lib/tracker-api";
+import { BillLogo } from "./bill-dashboard";
 
 const CYCLE_OPTIONS: { value: BillingCycle; label: string }[] = [
   { value: "monthly", label: "Monthly" },
@@ -30,6 +37,12 @@ const CYCLE_OPTIONS: { value: BillingCycle; label: string }[] = [
   { value: "custom_dates", label: "Custom dates" },
   { value: "one_time", label: "One-time" },
 ];
+
+const REMINDER_OFFSET_OPTIONS = [
+  { value: 1, label: "1 day before" },
+  { value: 3, label: "3 days before" },
+  { value: 7, label: "7 days before" },
+] as const;
 
 const MONTHS = [
   "Jan",
@@ -92,6 +105,13 @@ function initialCustomDrafts(editing: TrackerBill | null): CustomDateDraft[] {
   ];
 }
 
+function initialLogoMode(logo?: string | null): string {
+  if (!logo) return "auto";
+  if (logo.startsWith("domain:")) return "domain";
+  if (logo.startsWith("si:")) return logo;
+  return "auto";
+}
+
 export function BillForm({
   editing,
   busy,
@@ -112,6 +132,9 @@ export function BillForm({
   onSubmit: (item: Bill) => Promise<void>;
 }) {
   const [name, setName] = useState(editing?.name ?? "");
+  const [category, setCategory] = useState<BillCategory>(
+    editing?.category ?? DEFAULT_BILL_CATEGORY,
+  );
   const [currency, setCurrency] = useState<Bill["currency"]>(
     editing?.currency ?? "THB",
   );
@@ -139,6 +162,34 @@ export function BillForm({
     initialCustomDrafts(editing),
   );
   const [nextRowId, setNextRowId] = useState(2);
+
+  // C-20 reminders
+  const [remindersEnabled, setRemindersEnabled] = useState(
+    editing?.remindersEnabled ?? true,
+  );
+  const [reminderDays, setReminderDays] = useState<number>(
+    editing?.reminderOffsets?.[0] ?? 3,
+  );
+
+  // Tier-1 / Tier-2 logo picker
+  const [logoMode, setLogoMode] = useState<string>(() =>
+    initialLogoMode(editing?.logo),
+  );
+  const [logoDomain, setLogoDomain] = useState<string>(
+    editing?.logo?.startsWith("domain:") ? editing.logo.slice(7) : "",
+  );
+
+  const normalizedDomain = logoDomain.trim()
+    ? normalizePublicDomain(logoDomain.trim(), { allowTestTld: true })
+    : null;
+  const previewLogo: string | null =
+    logoMode === "auto"
+      ? null
+      : logoMode === "domain"
+        ? normalizedDomain
+          ? `domain:${normalizedDomain}`
+          : null
+        : logoMode;
 
   function handleCycleChange(nextCycle: BillingCycle) {
     setCycle(nextCycle);
@@ -205,6 +256,18 @@ export function BillForm({
     if (!trimmedName || trimmedName.length > 120) {
       onError("Enter a bill name up to 120 characters.");
       return;
+    }
+
+    let resolvedLogo: string | null = null;
+    if (logoMode === "domain") {
+      const cleanHost = normalizePublicDomain(logoDomain.trim(), { allowTestTld: true });
+      if (!cleanHost) {
+        onError("Enter a valid public website domain (for example, mea.or.th).");
+        return;
+      }
+      resolvedLogo = `domain:${cleanHost}`;
+    } else if (logoMode.startsWith("si:")) {
+      resolvedLogo = logoMode;
     }
 
     const effectiveNextBillingDate = cycle === "custom_dates" ? "" : nextBillingDate;
@@ -323,6 +386,10 @@ export function BillForm({
       amountInMinorUnits,
       currency,
       cycle,
+      category,
+      logo: resolvedLogo,
+      remindersEnabled,
+      reminderOffsets: [reminderDays],
       nextBillingDate: effectiveNextBillingDate,
       ...(effectiveTrialEndDate ? { trialEndDate: effectiveTrialEndDate } : {}),
       ...extra,
@@ -352,6 +419,20 @@ export function BillForm({
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
+      </label>
+      <label>
+        Category
+        <select
+          name="category"
+          value={category}
+          onChange={(event) => setCategory(event.target.value as BillCategory)}
+        >
+          {BILL_CATEGORIES.map((slug) => (
+            <option key={slug} value={slug}>
+              {billCategoryLabel(slug)}
+            </option>
+          ))}
+        </select>
       </label>
       <label>
         Billing cycle
@@ -593,6 +674,73 @@ export function BillForm({
           </small>
         </label>
       )}
+
+      <div className="desk-form-reminders">
+        <label className="desk-check-row">
+          <input
+            type="checkbox"
+            checked={remindersEnabled}
+            onChange={(event) => setRemindersEnabled(event.target.checked)}
+          />
+          <span>Email reminder before due date</span>
+        </label>
+        {remindersEnabled && (
+          <label className="desk-offset-select">
+            Send reminder
+            <select
+              name="reminderDays"
+              value={reminderDays}
+              onChange={(event) => setReminderDays(Number(event.target.value))}
+            >
+              {REMINDER_OFFSET_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+
+      <details className="desk-logo-picker" open={Boolean(editing?.logo)}>
+        <summary>
+          <BillLogo name={name || "Bill"} logo={previewLogo} />
+          <span>Change logo</span>
+        </summary>
+        <div className="desk-logo-controls">
+          <label>
+            Logo source
+            <select
+              name="logoMode"
+              value={logoMode}
+              onChange={(event) => setLogoMode(event.target.value)}
+            >
+              <option value="auto">Automatic (match name or initials)</option>
+              {BUNDLED_LOGOS.map((brand) => (
+                <option key={brand.slug} value={`si:${brand.slug}`}>
+                  {brand.label}
+                </option>
+              ))}
+              <option value="domain">Website domain (fetched via WhatSubb)</option>
+            </select>
+          </label>
+          {logoMode === "domain" && (
+            <label>
+              Provider website domain
+              <input
+                name="logoDomain"
+                type="text"
+                placeholder="mea.or.th"
+                value={logoDomain}
+                onChange={(event) => setLogoDomain(event.target.value)}
+              />
+              <small className="formHint">
+                Fetched privately through WhatSubb and cached. Falls back to initials if unavailable.
+              </small>
+            </label>
+          )}
+        </div>
+      </details>
 
       {error && (
         <p role="alert" className="message formError">

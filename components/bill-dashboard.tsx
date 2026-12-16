@@ -1,8 +1,22 @@
 "use client";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { CaretLeftIcon, CaretRightIcon, PencilSimpleIcon, XIcon } from "@phosphor-icons/react";
-import { billMonogram, brandLogo } from "../lib/bill-logos";
-import { money, monthlyTotalMinorUnitsByCurrency, type Bill } from "../lib/bills";
+import {
+  ArrowCounterClockwiseIcon,
+  CaretLeftIcon,
+  CaretRightIcon,
+  CheckIcon,
+  PencilSimpleIcon,
+  XIcon,
+} from "@phosphor-icons/react";
+import { billMonogram, resolveBillLogo } from "../lib/bill-logos";
+import {
+  getNextDueDate,
+  isBillClosed,
+  isValidMinorAmount,
+  money,
+  monthlyTotalMinorUnitsByCurrency,
+  type Bill,
+} from "../lib/bills";
 import { isEstimatedBill, shiftCalendarDays, shiftCalendarMonths } from "../lib/cycles";
 import {
   agendaEntries,
@@ -18,6 +32,7 @@ import {
   stampAngle,
   type BillOccurrence,
 } from "../lib/dashboard";
+import { api, type PaymentRecord, type TrackerBill } from "../lib/tracker-api";
 
 const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const currencies = ["THB", "USD"] as const;
@@ -49,8 +64,8 @@ function slipMoney(amount: number, currency: Bill["currency"]): string {
   return `${symbol}${major.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
-export function BillLogo({ name }: { name: string }) {
-  const source = brandLogo(name);
+export function BillLogo({ name, logo }: { name: string; logo?: string | null }) {
+  const source = resolveBillLogo(name, logo);
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const isImage = Boolean(source && source !== failedSource);
   return (
@@ -69,24 +84,65 @@ function entryTone(entry: BillOccurrence, today: string) {
   return "charge";
 }
 
-type ReceiptSelection = { entry: BillOccurrence; trigger: HTMLButtonElement };
-type OpenReceipt = (entry: BillOccurrence, trigger: HTMLButtonElement) => void;
+export type MarkPaidInput = {
+  paidOn: string;
+  dueDate?: string;
+  amountInMinorUnits?: number;
+};
+
+export type MarkPaidOutcome = {
+  payment: PaymentRecord;
+  subscription: TrackerBill;
+};
+
+type ReceiptSelection = { entry: BillOccurrence<TrackerBill>; trigger: HTMLButtonElement };
+type OpenReceipt = (entry: BillOccurrence<TrackerBill>, trigger: HTMLButtonElement) => void;
+
+function parseAmountInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
+  const [whole, frac = ""] = trimmed.split(".");
+  const minor = Number(whole) * 100 + Number(frac.padEnd(2, "0"));
+  return isValidMinorAmount(minor) ? minor : null;
+}
 
 function BillReceipt({
-  selection, today, onClose, onEditBill, paidOn,
+  selection,
+  currentBill,
+  today,
+  busy,
+  onClose,
+  onEditBill,
+  onMarkPaid,
+  onUndoPayment,
 }: {
   selection: ReceiptSelection;
+  currentBill: TrackerBill;
   today: string;
+  busy?: boolean;
   onClose: () => void;
-  onEditBill?: (bill: Bill, trigger: HTMLButtonElement) => void;
-  paidOn?: string;
+  onEditBill?: (bill: TrackerBill, trigger: HTMLButtonElement) => void;
+  onMarkPaid?: (bill: TrackerBill, input: MarkPaidInput) => Promise<MarkPaidOutcome | null>;
+  onUndoPayment?: (bill: TrackerBill, paymentId?: string) => Promise<TrackerBill | null>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const skipFocusReturn = useRef(false);
   const { entry, trigger } = selection;
-  const currency = entry.bill.currency;
+  const bill = currentBill;
+  const currency = bill.currency;
   const tone = entryTone(entry, today);
+
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [stamped, setStamped] = useState<MarkPaidOutcome | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [localError, setLocalError] = useState("");
+  const [actualAmount, setActualAmount] = useState(() => {
+    const initial = entry.amountInMinorUnits ?? bill.amountInMinorUnits;
+    const whole = Math.floor(initial / 100);
+    const frac = initial % 100;
+    return frac === 0 ? String(whole) : `${whole}.${String(frac).padStart(2, "0")}`;
+  });
 
   useEffect(() => {
     const modal = dialog.current;
@@ -109,6 +165,83 @@ function BillReceipt({
       return () => motion.cancel();
     }
   }, [trigger]);
+
+  useEffect(() => {
+    let active = true;
+    api(`/subscriptions/${bill.id}/payments`)
+      .then((res) => res.json())
+      .then((rows) => {
+        if (active && Array.isArray(rows)) setPayments(rows as PaymentRecord[]);
+      })
+      .catch(() => {
+        // Payment history may not be mocked in older E2E fixtures.
+      });
+    return () => {
+      active = false;
+    };
+  }, [bill.id]);
+
+  const currentScheduledDue = getNextDueDate(bill, today);
+  const recordedForOccurrence =
+    stamped?.payment ??
+    payments.find((p) => p.scheduledDueDate && p.scheduledDueDate === entry.date) ??
+    null;
+  const canPayOccurrence =
+    Boolean(onMarkPaid) &&
+    !recordedForOccurrence &&
+    !isBillClosed(bill) &&
+    entry.amountInMinorUnits !== null &&
+    (!currentScheduledDue || currentScheduledDue === entry.date);
+  const nextDueAfterPayment = stamped
+    ? getNextDueDate(stamped.subscription, today)
+    : null;
+  const closedAfterPayment = stamped ? isBillClosed(stamped.subscription) : false;
+
+  async function handleMarkPaid() {
+    if (!onMarkPaid || paying) return;
+    setLocalError("");
+    let amountOverride: number | undefined;
+    if (isEstimatedBill(bill)) {
+      const parsed = parseAmountInput(actualAmount);
+      if (parsed === null) {
+        setLocalError("Enter a valid paid amount.");
+        return;
+      }
+      amountOverride = parsed;
+    }
+    setPaying(true);
+    try {
+      const outcome = await onMarkPaid(bill, {
+        paidOn: today,
+        dueDate: entry.date,
+        ...(amountOverride !== undefined ? { amountInMinorUnits: amountOverride } : {}),
+      });
+      if (outcome) {
+        setStamped(outcome);
+        setPayments((prev) => [
+          outcome.payment,
+          ...prev.filter((p) => p.id !== outcome.payment.id),
+        ]);
+      }
+    } finally {
+      setPaying(false);
+    }
+  }
+
+  async function handleUndo(paymentId: string) {
+    if (!onUndoPayment || paying) return;
+    setLocalError("");
+    setPaying(true);
+    try {
+      const restored = await onUndoPayment(bill, paymentId);
+      if (restored) {
+        setStamped(null);
+        setPayments((prev) => prev.filter((p) => p.id !== paymentId));
+      }
+    } finally {
+      setPaying(false);
+    }
+  }
 
   return (
     <dialog
@@ -140,9 +273,9 @@ function BillReceipt({
         </div>
 
         <div className="desk-receipt-head">
-          <BillLogo name={entry.bill.name} />
+          <BillLogo name={bill.name} logo={bill.logo} />
           <div>
-            <h2 id="receipt-name">{entry.bill.name}</h2>
+            <h2 id="receipt-name">{bill.name}</h2>
             <p className="desk-receipt-lead">{humanReceiptLead(entry, today, billMoney)}</p>
           </div>
         </div>
@@ -154,51 +287,139 @@ function BillReceipt({
           </div>
           <div>
             <dt>Status</dt>
-            <dd data-tone={tone}>{humanEntryTiming(entry, today)}</dd>
+            <dd data-tone={recordedForOccurrence ? "paid" : tone}>
+              {recordedForOccurrence
+                ? `Paid ${dayMonth.format(utc(recordedForOccurrence.paidOn))}`
+                : humanEntryTiming(entry, today)}
+            </dd>
           </div>
           <div>
             <dt>Category</dt>
-            <dd>{billCategory(entry.bill)}</dd>
+            <dd>{billCategory(bill)}</dd>
           </div>
           {entry.amountInMinorUnits !== null && (
             <div className="desk-receipt-total">
-              <dt>{isEstimatedBill(entry.bill) ? "Estimated total" : "Amount due"}</dt>
-              <dd>{billMoney(entry.amountInMinorUnits, currency)} <span>{currency}</span></dd>
+              <dt>{isEstimatedBill(bill) ? "Estimated total" : "Amount due"}</dt>
+              <dd>
+                {billMoney(
+                  recordedForOccurrence?.amountInMinorUnits ?? entry.amountInMinorUnits,
+                  currency,
+                )}{" "}
+                <span>{currency}</span>
+              </dd>
             </div>
           )}
         </dl>
 
-        {/* TODO(C-08): Supply paidOn only from the recorded payment for this occurrence. */}
-        {paidOn ? (
-          <p
-            className="desk-stamp desk-paid-stamp"
-            style={{ "--stamp-angle": `${stampAngle(entry.bill.id + ":" + paidOn)}deg` } as CSSProperties}
-          >
-            PAID · <time dateTime={paidOn}>{dayMonth.format(utc(paidOn))}</time>
-          </p>
+        {recordedForOccurrence ? (
+          <div className="desk-stamp-block">
+            <p
+              className="desk-stamp desk-paid-stamp"
+              style={{
+                "--stamp-angle": `${stampAngle(bill.id + ":" + recordedForOccurrence.id)}deg`,
+              } as CSSProperties}
+            >
+              PAID · <time dateTime={recordedForOccurrence.paidOn}>{dayMonth.format(utc(recordedForOccurrence.paidOn))}</time>
+            </p>
+            {stamped && (
+              <p className="desk-stamp-next">
+                {closedAfterPayment
+                  ? "All payments complete — bill is now closed."
+                  : nextDueAfterPayment
+                    ? `Next due ${billDate(nextDueAfterPayment)}`
+                    : "Payment recorded."}
+              </p>
+            )}
+          </div>
         ) : tone === "late" ? (
           <p
             className="desk-stamp desk-overdue-stamp"
-            style={{ "--stamp-angle": `${stampAngle(entry.bill.id + ":" + entry.date)}deg` } as CSSProperties}
+            style={{ "--stamp-angle": `${stampAngle(bill.id + ":" + entry.date)}deg` } as CSSProperties}
           >
             OVERDUE
           </p>
         ) : null}
 
-        {onEditBill && (
-          <div className="desk-receipt-actions">
+        {canPayOccurrence && isEstimatedBill(bill) && (
+          <label className="desk-receipt-actual">
+            <span>Actual amount paid ({currency})</span>
+            <input
+              type="number"
+              min=".01"
+              step=".01"
+              value={actualAmount}
+              onChange={(event) => setActualAmount(event.target.value)}
+            />
+          </label>
+        )}
+
+        {localError && <p role="alert" className="desk-receipt-error">{localError}</p>}
+
+        <div className="desk-receipt-actions">
+          {canPayOccurrence && (
+            <button
+              type="button"
+              className="desk-receipt-pay"
+              disabled={busy || paying}
+              onClick={() => void handleMarkPaid()}
+            >
+              <CheckIcon size={15} weight="bold" aria-hidden="true" />
+              Mark as paid
+            </button>
+          )}
+          {recordedForOccurrence && onUndoPayment && payments[0]?.id === recordedForOccurrence.id && (
+            <button
+              type="button"
+              className="desk-receipt-edit"
+              disabled={busy || paying}
+              onClick={() => void handleUndo(recordedForOccurrence.id)}
+            >
+              <ArrowCounterClockwiseIcon size={15} aria-hidden="true" />
+              Undo payment
+            </button>
+          )}
+          {onEditBill && (
             <button
               type="button"
               className="desk-receipt-edit"
               onClick={() => {
                 skipFocusReturn.current = true;
                 dialog.current?.close();
-                onEditBill(entry.bill, trigger);
+                onEditBill(bill, trigger);
               }}
             >
               <PencilSimpleIcon size={15} aria-hidden="true" />
               Edit bill
             </button>
+          )}
+        </div>
+
+        {payments.length > 0 && (
+          <div className="desk-receipt-history">
+            <h3>Payment history</h3>
+            <ul>
+              {payments.slice(0, 4).map((payment, index) => (
+                <li key={payment.id}>
+                  <span>
+                    <time dateTime={payment.paidOn}>{dayMonth.format(utc(payment.paidOn))}</time>
+                    {payment.scheduledDueDate && (
+                      <small>for {dayMonth.format(utc(payment.scheduledDueDate))}</small>
+                    )}
+                  </span>
+                  <strong>{billMoney(payment.amountInMinorUnits, payment.currency)}</strong>
+                  {index === 0 && onUndoPayment && (!recordedForOccurrence || recordedForOccurrence.id !== payment.id) && (
+                    <button
+                      type="button"
+                      className="desk-history-undo"
+                      disabled={busy || paying}
+                      onClick={() => void handleUndo(payment.id)}
+                    >
+                      Undo
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </div>
@@ -211,7 +432,7 @@ function Calendar({
 }: {
   month: string;
   today: string;
-  entries: BillOccurrence[];
+  entries: BillOccurrence<TrackerBill>[];
   direction: "next" | "previous" | undefined;
   onNavigate: (month: string) => void;
   onReceipt: OpenReceipt;
@@ -220,7 +441,7 @@ function Calendar({
   const next = shiftCalendarMonths(month, 1);
   const monthDays = utc(shiftCalendarDays(next, -1)).getUTCDate();
   const cellCount = Math.ceil((offset + monthDays) / 7) * 7;
-  const dayEntries = new Map<string, BillOccurrence[]>();
+  const dayEntries = new Map<string, BillOccurrence<TrackerBill>[]>();
   for (const entry of entries) {
     const items = dayEntries.get(entry.date) ?? [];
     items.push(entry);
@@ -297,7 +518,7 @@ function Calendar({
                       aria-haspopup="dialog"
                       onClick={(event) => onReceipt(entry, event.currentTarget)}
                     >
-                      <BillLogo name={entry.bill.name} />
+                      <BillLogo name={entry.bill.name} logo={entry.bill.logo} />
                       <span className="desk-chip-name">{entry.bill.name}</span>
                     </button>
                   ))}
@@ -317,7 +538,7 @@ function Calendar({
 }
 
 function Agenda({ entries, today, onReceipt }: {
-  entries: BillOccurrence[];
+  entries: BillOccurrence<TrackerBill>[];
   today: string;
   onReceipt: OpenReceipt;
 }) {
@@ -344,7 +565,7 @@ function Agenda({ entries, today, onReceipt }: {
                     aria-haspopup="dialog"
                     onClick={(event) => onReceipt(entry, event.currentTarget)}
                   >
-                    <BillLogo name={entry.bill.name} />
+                    <BillLogo name={entry.bill.name} logo={entry.bill.logo} />
                     <span className="desk-agenda-name">
                       <strong>{entry.bill.name}</strong>
                       <small data-tone={tone}>{humanEntryTiming(entry, today)}</small>
@@ -531,11 +752,17 @@ function Forecast({ bills, today, onMonth }: {
 export function BillDashboard({
   bills,
   today,
+  busy,
   onEditBill,
+  onMarkPaid,
+  onUndoPayment,
 }: {
-  bills: readonly Bill[];
+  bills: readonly TrackerBill[];
   today: string;
-  onEditBill?: (bill: Bill, trigger: HTMLButtonElement) => void;
+  busy?: boolean;
+  onEditBill?: (bill: TrackerBill, trigger: HTMLButtonElement) => void;
+  onMarkPaid?: (bill: TrackerBill, input: MarkPaidInput) => Promise<MarkPaidOutcome | null>;
+  onUndoPayment?: (bill: TrackerBill, paymentId?: string) => Promise<TrackerBill | null>;
 }) {
   const [month, setMonth] = useState(monthStart(today));
   const [direction, setDirection] = useState<"next" | "previous">();
@@ -551,6 +778,9 @@ export function BillDashboard({
   }
 
   const onReceipt: OpenReceipt = (entry, trigger) => setReceipt({ entry, trigger });
+  const activeReceiptBill = receipt
+    ? bills.find((item) => item.id === receipt.entry.bill.id) ?? receipt.entry.bill
+    : null;
 
   return (
     <>
@@ -577,12 +807,16 @@ export function BillDashboard({
           }}
         />
       </div>
-      {receipt && (
+      {receipt && activeReceiptBill && (
         <BillReceipt
           selection={receipt}
+          currentBill={activeReceiptBill}
           today={today}
+          busy={busy}
           onClose={() => setReceipt(null)}
           onEditBill={onEditBill}
+          onMarkPaid={onMarkPaid}
+          onUndoPayment={onUndoPayment}
         />
       )}
     </>

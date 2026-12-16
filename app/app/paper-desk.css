@@ -1525,7 +1525,28 @@
 .desk-receipt-actions {
   margin-top: 16px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: 8px;
+}
+
+.desk-receipt-pay {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 14px;
+  border: 1px solid var(--desk-ink);
+  border-radius: 2px;
+  background: var(--desk-ink);
+  color: var(--desk-paper);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.desk-receipt-pay:hover:not(:disabled) {
+  background: var(--desk-stamp);
+  border-color: var(--desk-stamp);
 }
 
 .desk-receipt-edit {
@@ -1542,9 +1563,591 @@
   font-weight: 600;
 }
 
-.desk-receipt-edit:hover {
+.desk-receipt-edit:hover:not(:disabled) {
   border-color: var(--desk-ink);
   background: var(--desk-bg);
+}
+
+.desk-receipt-ledger dd[data-tone="paid"] {
+  color: var(--desk-stamp-ink);
+  font-weight: 600;
+}
+
+.desk-stamp-block {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.desk-stamp-block .desk-stamp {
+  margin-top: 0;
+}
+
+.desk-stamp-next {
+  font-family: var(--desk-font-mono);
+  font-size: 11.5px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-receipt-actual {
+  margin-top: 14px;
+  display: grid;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--desk-ink-muted);
+}
+
+.desk-receipt-actual input {
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--desk-rule-strong);
+  border-radius: 2px;
+  background: var(--desk-bg);
+  color: var(--desk-ink);
+  font-family: var(--desk-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-receipt-error {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--desk-stamp-ink);
+}
+
+.desk-receipt-history {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--desk-rule-strong);
+}
+
+.desk-receipt-history h3 {
+  font-family: var(--desk-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--desk-ink-muted);
+  margin-bottom: 8px;
+}
+
+.desk-receipt-history ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.desk-receipt-history li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--desk-font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-receipt-history li small {
+  margin-left: 6px;
+  font-size: 10.5px;
+  color: var(--desk-ink-faint);
+}
+
+.desk-history-undo {
+  padding: 2px 7px;
+  border: 1px solid var(--desk-rule-strong);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--desk-ink);
+  font-family: var(--desk-font-mono);
+  font-size: 11px;
+}
+
+.desk-history-undo:hover:not(:disabled) {
+  border-color: var(--desk-ink);
+}
+
+/* Hand-stamped PAID toast banner + Undo */
+.desk-paid-banner {
+  margin: 0 0 22px;
+  padding: 12px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--desk-rule-strong);
+  border-left: 3px solid var(--desk-stamp);
+  background: var(--desk-paper);
+}
+
+.desk-paid-banner p {
+  font-size: 14px;
+  margin-right: auto;
+}
+
+.desk-stamp-mini {
+  margin-top: 0;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  outline-offset: -3px;
+}
+
+.desk-undo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid var(--desk-ink);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--desk-ink);
+  font-family: var(--desk-font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.desk-undo-btn:hover:not(:disabled) {
+  background: var(--desk-ink);
+  color: var(--desk-paper);
+}
+
+/* Category filter bar (hairline underline tabs, zero pills) */
+.desk-category-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--desk-rule);
+}
+
+.desk-category-filter button {
+  min-height: 38px;
+  padding: 6px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--desk-ink-muted);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.desk-category-filter button span {
+  font-family: var(--desk-font-mono);
+  font-size: 11px;
+  color: var(--desk-ink-faint);
+  margin-left: 4px;
+}
+
+.desk-category-filter button:hover {
+  color: var(--desk-ink);
+}
+
+.desk-category-filter button[aria-pressed="true"] {
+  color: var(--desk-ink);
+  font-weight: 600;
+  border-bottom-color: var(--desk-stamp);
+}
+
+.desk-category-filter button[aria-pressed="true"] span {
+  color: var(--desk-stamp);
+}
+
+/* Compact row Pay button */
+.desk-pay-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--desk-rule-strong);
+  border-radius: 2px;
+  background: var(--desk-paper);
+  color: var(--desk-ink);
+  font-family: var(--desk-font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.desk-pay-btn:hover:not(:disabled) {
+  border-color: var(--desk-stamp);
+  color: var(--desk-stamp);
+}
+
+/* BillForm reminders & Change logo picker */
+.desk-form-reminders {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 12px 0;
+  border-top: 1px solid var(--desk-rule);
+}
+
+.paper-desk .desk-form .desk-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+}
+
+.paper-desk .desk-form .desk-check-row input {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  margin: 0;
+  accent-color: var(--desk-stamp);
+}
+
+.desk-offset-select {
+  min-width: 170px;
+}
+
+.desk-logo-picker {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--desk-rule);
+  padding-top: 10px;
+}
+
+.desk-logo-picker summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 600;
+  list-style: none;
+}
+
+.desk-logo-picker summary::-webkit-details-marker {
+  display: none;
+}
+
+.desk-logo-controls {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+/* Account & Reminders page (/app/account/) */
+.desk-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-family: var(--desk-font-mono);
+  font-size: 12px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-back-link:hover {
+  color: var(--desk-ink);
+}
+
+.desk-account-section {
+  padding: 28px 0;
+  border-bottom: 1px solid var(--desk-rule-strong);
+}
+
+.desk-account-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(290px, 0.95fr);
+  gap: clamp(24px, 4vw, 48px);
+  align-items: start;
+}
+
+.desk-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--desk-rule);
+}
+
+.desk-setting-row strong {
+  display: block;
+  font-size: 15px;
+}
+
+.desk-setting-row small {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--desk-rule-strong);
+  border-radius: 2px;
+  background: var(--desk-paper);
+  font-family: var(--desk-font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.desk-toggle input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--desk-stamp);
+}
+
+.desk-inline-select {
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--desk-rule-strong);
+  border-radius: 2px;
+  background: var(--desk-paper);
+  color: var(--desk-ink);
+  font-family: var(--desk-font-mono);
+  font-size: 12.5px;
+}
+
+.desk-bill-reminders {
+  margin-top: 22px;
+}
+
+.desk-bill-reminders h3 {
+  font-family: var(--desk-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--desk-ink-muted);
+  margin-bottom: 8px;
+}
+
+.desk-bill-reminders ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--desk-rule);
+}
+
+.desk-bill-reminders li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--desk-rule);
+}
+
+.desk-bill-reminder-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.desk-bill-reminder-info strong {
+  display: block;
+  font-size: 14px;
+}
+
+.desk-bill-reminder-info small {
+  display: block;
+  font-family: var(--desk-font-mono);
+  font-size: 11px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-email-preview {
+  position: relative;
+  margin-block: var(--desk-tooth);
+  padding: 18px 20px;
+  background: var(--desk-paper);
+  border-inline: 1px solid var(--desk-rule);
+  filter: drop-shadow(0 6px 14px rgba(22, 23, 26, 0.07));
+}
+
+.desk-email-preview::before,
+.desk-email-preview::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  height: var(--desk-tooth);
+  pointer-events: none;
+}
+
+.desk-email-preview::before {
+  bottom: 100%;
+  background:
+    linear-gradient(45deg, var(--desk-paper) 25%, transparent 25%) -5px 0 / 10px 10px,
+    linear-gradient(315deg, var(--desk-paper) 25%, transparent 25%) -5px 0 / 10px 10px;
+}
+
+.desk-email-preview::after {
+  top: 100%;
+  background:
+    linear-gradient(135deg, var(--desk-paper) 25%, transparent 25%) -5px 0 / 10px 10px,
+    linear-gradient(225deg, var(--desk-paper) 25%, transparent 25%) -5px 0 / 10px 10px;
+}
+
+.desk-email-preview .desk-roll-meta span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.paper-desk .desk-email-headers {
+  margin-top: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed var(--desk-rule-strong);
+  display: grid;
+  gap: 6px;
+}
+
+.desk-email-headers > div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 8px;
+  font-family: var(--desk-font-mono);
+  font-size: 11.5px;
+}
+
+.desk-email-headers dt {
+  color: var(--desk-ink-faint);
+  text-transform: uppercase;
+}
+
+.desk-email-headers dd {
+  overflow-wrap: anywhere;
+}
+
+.desk-email-body {
+  margin-top: 14px;
+  display: grid;
+  gap: 6px;
+  font-size: 13.5px;
+}
+
+.desk-email-body span {
+  font-family: var(--desk-font-mono);
+  font-weight: 600;
+}
+
+.desk-email-cta {
+  margin-top: 6px;
+  font-family: var(--desk-font-mono);
+  font-size: 12px;
+  color: var(--desk-stamp-ink);
+}
+
+/* Danger zone (C-19) */
+.desk-danger-zone {
+  border-bottom: 0;
+}
+
+.desk-danger-rows {
+  margin-top: 20px;
+  border-top: 2px solid var(--desk-stamp);
+}
+
+.desk-danger-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding: 20px 0;
+  border-bottom: 1px solid var(--desk-rule);
+}
+
+.desk-danger-item > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.desk-danger-item h3 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.desk-danger-item p {
+  margin-top: 4px;
+  font-size: 13.5px;
+  color: var(--desk-ink-muted);
+  max-width: 58ch;
+}
+
+.desk-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 7px 14px;
+  border: 1px solid var(--desk-stamp);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--desk-stamp-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.desk-danger-btn:hover:not(:disabled) {
+  background: var(--desk-stamp-soft);
+}
+
+.desk-danger-solid {
+  background: var(--desk-stamp);
+  color: var(--desk-paper);
+}
+
+.desk-danger-solid:hover:not(:disabled) {
+  background: var(--desk-stamp-ink);
+}
+
+.desk-confirm-box {
+  flex: 1 1 280px;
+  max-width: 380px;
+  padding: 14px;
+  border: 1px solid var(--desk-stamp);
+  background: var(--desk-paper);
+  display: grid;
+  gap: 10px;
+}
+
+.desk-confirm-box label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.desk-confirm-box input {
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--desk-rule-strong);
+  border-radius: 2px;
+  background: var(--desk-bg);
+  color: var(--desk-ink);
+  font-family: var(--desk-font-mono);
+}
+
+.desk-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .desk-footer {
@@ -1556,7 +2159,8 @@
 /* Responsive */
 @media (max-width: 960px) {
   .desk-overview,
-  .desk-insights {
+  .desk-insights,
+  .desk-account-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1680,7 +2284,12 @@
   }
 
   .desk-slip-track {
-    height: 78px;
+    height: 82px;
+  }
+
+  .desk-slip-paper {
+    min-height: 28px;
+    padding: 4px 2px 6px;
   }
 
   .paper-desk .billList article.desk-bill {
@@ -1702,6 +2311,14 @@
   .desk-bill-date {
     grid-column: 1;
     grid-row: 2;
+  }
+
+  .desk-logo-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .desk-setting-row {
+    flex-wrap: wrap;
   }
 
   .desk-bill-actions {

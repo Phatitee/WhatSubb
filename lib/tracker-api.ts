@@ -23,11 +23,22 @@ export interface AccountProfile {
   remindersEnabled?: boolean;
 }
 
+export interface PaymentRecord {
+  id: string;
+  subscriptionId: string;
+  scheduledDueDate: string | null;
+  paidOn: string;
+  amountInMinorUnits: number;
+  currency: "THB" | "USD";
+  createdAt: string;
+}
+
 export async function api(
   path: string,
   method = "GET",
   body?: object,
   version?: number,
+  extraHeaders?: Record<string, string>,
 ) {
   const response = await fetch("/api/v1" + path, {
     method,
@@ -36,6 +47,7 @@ export async function api(
     headers: {
       ...(body && { "Content-Type": "application/json" }),
       ...(version !== undefined && { "If-Match": '"' + version + '"' }),
+      ...extraHeaders,
     },
     body: body && JSON.stringify(body),
   });

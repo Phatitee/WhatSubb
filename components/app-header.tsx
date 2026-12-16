@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type MouseEventHandler, type Ref } from "react";
 import {
   CaretDownIcon,
+  GearSixIcon,
   PlusIcon,
   SignOutIcon,
   UserCircleIcon,
@@ -13,6 +14,7 @@ export function AppHeader({
   account,
   onLogout,
   busy,
+  activeNav = "overview",
   onAdd,
   addButton,
   addDisabled,
@@ -20,6 +22,7 @@ export function AppHeader({
   account: AccountProfile;
   onLogout: () => void;
   busy?: boolean;
+  activeNav?: "overview" | "account";
   onAdd?: MouseEventHandler<HTMLButtonElement>;
   addButton?: Ref<HTMLButtonElement>;
   addDisabled?: boolean;
@@ -57,8 +60,9 @@ export function AppHeader({
       <div className="desk-wrap desk-header-inner">
         <Brand href="/app/" label="WhatSubb home" />
         <nav className="desk-nav" aria-label="Dashboard">
-          <a href="#main" aria-current="page">Overview</a>
-          <a href="#bill-list">Your bills</a>
+          <a href="/app/" aria-current={activeNav === "overview" ? "page" : undefined}>Overview</a>
+          <a href="/app/#bill-list">Your bills</a>
+          <a href="/app/account/" aria-current={activeNav === "account" ? "page" : undefined}>Account</a>
         </nav>
         <div className="desk-header-actions">
           <div className="accountMenu" ref={menuRef}>
@@ -84,6 +88,15 @@ export function AppHeader({
                   <strong>{account.name}</strong>
                   <span>{account.email}</span>
                 </div>
+                <a
+                  href="/app/account/"
+                  role="menuitem"
+                  className="accountMenuItem"
+                  onClick={() => setOpen(false)}
+                >
+                  <GearSixIcon size={17} aria-hidden="true" />
+                  Account &amp; reminders
+                </a>
                 <button
                   type="button"
                   role="menuitem"

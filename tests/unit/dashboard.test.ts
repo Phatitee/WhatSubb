@@ -106,30 +106,31 @@ describe("dashboard schedule", () => {
 });
 
 describe("monthly category averages", () => {
-  it("groups exact averages by currency and category and excludes one-time charges", () => {
+  it("groups exact averages by currency and persisted API category and excludes one-time charges", () => {
     const totals = categoryAverages([
-      bill({ cycle: "annual", amountInMinorUnits: 120000 }),
-      bill({ name: "Internet", cycle: "every_n_months", cycleInterval: 3, amountInMinorUnits: 90000 }),
+      bill({ category: "subscription", cycle: "annual", amountInMinorUnits: 120000 }),
+      bill({ name: "Internet", category: "home_utilities", cycle: "every_n_months", cycleInterval: 3, amountInMinorUnits: 90000 }),
       bill({ name: "Something else", currency: "USD", amountInMinorUnits: 1000 }),
-      bill({ name: "Netflix", cycle: "one_time", currency: "USD", amountInMinorUnits: 500 }),
+      bill({ name: "Netflix", category: "subscription", cycle: "one_time", currency: "USD", amountInMinorUnits: 500 }),
     ]);
     expect(totals.get("THB")).toEqual(new Map([["Subscriptions", 10000], ["Home & utilities", 30000]]));
-    expect(totals.get("USD")).toEqual(new Map([["Uncategorized", 1000]]));
+    expect(totals.get("USD")).toEqual(new Map([["Other", 1000]]));
   });
 
   it("includes undated bills and rounds a group after summing", () => {
     const bills = [
-      bill({ nextBillingDate: "", cycle: "annual", amountInMinorUnits: 120005 }),
-      bill({ nextBillingDate: "", cycle: "annual", amountInMinorUnits: 5 }),
+      bill({ category: "subscription", nextBillingDate: "", cycle: "annual", amountInMinorUnits: 120005 }),
+      bill({ category: "subscription", nextBillingDate: "", cycle: "annual", amountInMinorUnits: 5 }),
     ];
     expect(categoryAverages(bills).get("THB")?.get("Subscriptions")).toBe(10001);
     expect(forecastMonths(bills, "2028-01-31").every(({ totals }) => !totals.size)).toBe(true);
   });
 
-  it("prefers an explicit API category when present and falls back to name matching", () => {
-    expect(billCategory({ name: "Netflix", category: "Entertainment" })).toBe("Entertainment");
-    expect(billCategory({ name: "Netflix", category: null })).toBe("Subscriptions");
-    expect(billCategory({ name: "Mystery Box" })).toBe("Uncategorized");
+  it("maps API category slugs directly without guessing from bill names", () => {
+    expect(billCategory({ category: "subscription" })).toBe("Subscriptions");
+    expect(billCategory({ category: "vehicle" })).toBe("Vehicles");
+    expect(billCategory({ category: "insurance_health" })).toBe("Insurance & health");
+    expect(billCategory({})).toBe("Other");
   });
 });
 

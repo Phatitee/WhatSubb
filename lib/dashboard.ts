@@ -1,4 +1,4 @@
-import type { Bill } from "./bills";
+import { DEFAULT_BILL_CATEGORY, type Bill, type BillCategory } from "./bills";
 import {
   addFractions,
   daysUntil,
@@ -121,15 +121,26 @@ export function forecastMonths(bills: readonly Bill[], today: string) {
   return months;
 }
 
-// TODO(C-05): Prefer the saved category when the subscriptions API exposes it.
-export function billCategory(bill: Pick<Bill, "name"> & { category?: string | null }): string {
-  const explicit = bill.category?.trim();
-  if (explicit) return explicit;
-  const name = bill.name.trim().toLowerCase();
-  if (/^(netflix|spotify|youtube|notion|headspace|disney[+]|apple music)($|\s)/i.test(name)) return "Subscriptions";
-  if (/^(electricity|internet|water bill|mea|pea)($|\s)/i.test(name)) return "Home & utilities";
-  if (/^(car insurance|vehicle insurance)($|\s)/i.test(name)) return "Vehicles";
-  return "Uncategorized";
+export const CATEGORY_LABELS: Record<BillCategory, string> = {
+  subscription: "Subscriptions",
+  vehicle: "Vehicles",
+  home_utilities: "Home & utilities",
+  insurance_health: "Insurance & health",
+  education: "Education",
+  installment: "Installments",
+  other: "Other",
+};
+
+export function billCategorySlug(bill: Pick<Bill, "category">): BillCategory {
+  return bill.category ?? DEFAULT_BILL_CATEGORY;
+}
+
+export function billCategoryLabel(category: BillCategory): string {
+  return CATEGORY_LABELS[category];
+}
+
+export function billCategory(bill: Pick<Bill, "category">): string {
+  return billCategoryLabel(billCategorySlug(bill));
 }
 
 export function categoryAverages(bills: readonly Bill[]) {

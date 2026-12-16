@@ -36,6 +36,7 @@ export function AccountTracker() {
           name: me.name || me.email.split("@")[0],
           emailVerified: Boolean(me.emailVerified),
           timezone: me.timezone || "Asia/Bangkok",
+          remindersEnabled: me.remindersEnabled ?? true,
         });
         setMode("ready");
       }

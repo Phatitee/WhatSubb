@@ -1,18 +1,48 @@
 "use client";
-import { useEffect, useMemo, useState, useRef } from "react";
-import { api, ApiError, accountBill, type AccountProfile, type TrackerBill } from "../lib/tracker-api";
-import { PencilSimpleIcon, TrashIcon } from "@phosphor-icons/react";
+import { useEffect, useMemo, useState, useRef, type CSSProperties } from "react";
 import {
+  api,
+  ApiError,
+  accountBill,
+  type AccountProfile,
+  type ApiSubscriptionRow,
+  type PaymentRecord,
+  type TrackerBill,
+} from "../lib/tracker-api";
+import {
+  ArrowCounterClockwiseIcon,
+  CheckIcon,
+  PencilSimpleIcon,
+  TrashIcon,
+} from "@phosphor-icons/react";
+import {
+  DEFAULT_BILL_CATEGORY,
   type Bill,
+  type BillCategory,
   getNextDueDate,
   isBillClosed,
   isEstimatedBill,
   isInTrial,
   monthlyAverageMinorUnits,
 } from "../lib/bills";
-import { agendaEntries, billCategory, humanDueHeadline } from "../lib/dashboard";
+import {
+  agendaEntries,
+  billCategory,
+  billCategoryLabel,
+  billCategorySlug,
+  humanDueHeadline,
+  stampAngle,
+} from "../lib/dashboard";
 import { AppHeader } from "./app-header";
-import { BillDashboard, BillLogo, billDate, billMoney, deskStampDate } from "./bill-dashboard";
+import {
+  BillDashboard,
+  BillLogo,
+  billDate,
+  billMoney,
+  deskStampDate,
+  type MarkPaidInput,
+  type MarkPaidOutcome,
+} from "./bill-dashboard";
 import { BillForm } from "./bill-form";
 
 function localToday() {
@@ -47,6 +77,14 @@ function cycleLabel(bill: Bill): string {
   }
 }
 
+type LastPaymentNotice = {
+  billId: string;
+  billName: string;
+  payment: PaymentRecord;
+  nextDueDate: string | null;
+  closed: boolean;
+};
+
 export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessage }: {
   account: AccountProfile;
   onExpired: () => void;
@@ -60,9 +98,11 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
   const [bills, setBills] = useState<TrackerBill[]>([]);
   const [ready, setReady] = useState(false);
   const [notice, setNotice] = useState("");
+  const [paidBanner, setPaidBanner] = useState<LastPaymentNotice | null>(null);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<TrackerBill | null>(null);
   const [formOpen, setFormOpen] = useState(false);
+  const [categoryFilter, setCategoryFilter] = useState<"all" | BillCategory>("all");
   const [today, setToday] = useState("");
   const nameInput = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -119,6 +159,28 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
     return humanDueHeadline(agendaEntries(bills, today), today, billMoney);
   }, [bills, ready, today]);
 
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<BillCategory, number>();
+    for (const bill of bills) {
+      const slug = billCategorySlug(bill);
+      counts.set(slug, (counts.get(slug) ?? 0) + 1);
+    }
+    return counts;
+  }, [bills]);
+
+  const activeCategoryFilter =
+    categoryFilter === "all" || categoryCounts.has(categoryFilter)
+      ? categoryFilter
+      : "all";
+
+  const filteredBills = useMemo(
+    () =>
+      activeCategoryFilter === "all"
+        ? bills
+        : bills.filter((bill) => billCategorySlug(bill) === activeCategoryFilter),
+    [bills, activeCategoryFilter],
+  );
+
   function openForm(bill: TrackerBill | null, trigger: HTMLButtonElement) {
     formTrigger.current = trigger;
     setEditing(bill);
@@ -133,6 +195,10 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
       amountInMinorUnits: item.amountInMinorUnits,
       currency: item.currency,
       cycle: item.cycle,
+      category: item.category ?? DEFAULT_BILL_CATEGORY,
+      logo: item.logo ?? null,
+      remindersEnabled: item.remindersEnabled ?? true,
+      reminderOffsets: item.reminderOffsets ?? [3],
       nextBillingDate: item.nextBillingDate || null,
       nextBillingDateSource: item.nextBillingDate
         ? editing?.nextBillingDate === item.nextBillingDate
@@ -162,6 +228,7 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
           : [...items, saved],
       );
       setFormOpen(false);
+      setPaidBanner(null);
       setNotice(editing ? "Changes saved." : saved.name + " added.");
     });
   }
@@ -188,12 +255,79 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
     }
   }
 
+  async function markPaid(
+    bill: TrackerBill,
+    input: MarkPaidInput,
+  ): Promise<MarkPaidOutcome | null> {
+    let outcome: MarkPaidOutcome | null = null;
+    await mutate(async () => {
+      const idempotencyKey = `pay:${bill.id}:${input.dueDate ?? input.paidOn}:${bill.version ?? 1}`;
+      const response = await api(
+        `/subscriptions/${bill.id}/payments`,
+        "POST",
+        {
+          paidOn: input.paidOn,
+          ...(input.dueDate ? { dueDate: input.dueDate } : {}),
+          ...(input.amountInMinorUnits !== undefined
+            ? { amountInMinorUnits: input.amountInMinorUnits }
+            : {}),
+        },
+        bill.version,
+        { "Idempotency-Key": idempotencyKey },
+      );
+      const data = (await response.json()) as {
+        payment: PaymentRecord;
+        subscription: ApiSubscriptionRow;
+      };
+      const updated = accountBill(data.subscription);
+      setBills((items) =>
+        items.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      const nextDue = getNextDueDate(updated, today);
+      setPaidBanner({
+        billId: updated.id,
+        billName: updated.name,
+        payment: data.payment,
+        nextDueDate: nextDue,
+        closed: isBillClosed(updated),
+      });
+      outcome = { payment: data.payment, subscription: updated };
+    });
+    return outcome;
+  }
+
+  async function undoPayment(
+    bill: TrackerBill,
+    paymentId?: string,
+  ): Promise<TrackerBill | null> {
+    let restored: TrackerBill | null = null;
+    await mutate(async () => {
+      const path = paymentId
+        ? `/subscriptions/${bill.id}/payments/${paymentId}`
+        : `/subscriptions/${bill.id}/payments/undo`;
+      const method = paymentId ? "DELETE" : "POST";
+      const response = await api(path, method, undefined, bill.version);
+      const data = (await response.json()) as {
+        subscription: ApiSubscriptionRow;
+      };
+      const updated = accountBill(data.subscription);
+      setBills((items) =>
+        items.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      setPaidBanner(null);
+      setNotice(`Undid payment for ${updated.name}.`);
+      restored = updated;
+    });
+    return restored;
+  }
+
   async function remove(b: TrackerBill) {
     if (!window.confirm("Delete " + b.name + "?")) return;
     await mutate(async () => {
       await api("/subscriptions/" + b.id, "DELETE", undefined, b.version);
       setBills((items) => items.filter((item) => item.id !== b.id));
       if (editing?.id === b.id) setFormOpen(false);
+      if (paidBanner?.billId === b.id) setPaidBanner(null);
       setNotice("Bill deleted.");
     });
   }
@@ -204,6 +338,7 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
         account={account}
         onLogout={onLogout}
         busy={logoutBusy}
+        activeNav="overview"
         addButton={addButton}
         addDisabled={!ready || busy || stale}
         onAdd={(event) => openForm(null, event.currentTarget)}
@@ -222,6 +357,40 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
         </div>
         {accountMessage && <p role="alert" className="message desk-alert">{accountMessage}</p>}
         <p role="status" className={notice ? "message desk-notice" : "sr"}>{notice}</p>
+        {paidBanner && (
+          <div role="status" className="desk-paid-banner">
+            <span
+              className="desk-stamp desk-stamp-mini"
+              style={{
+                "--stamp-angle": `${stampAngle(paidBanner.payment.id)}deg`,
+              } as CSSProperties}
+            >
+              PAID
+            </span>
+            <p>
+              <strong>{paidBanner.billName}</strong>{" "}
+              ({billMoney(paidBanner.payment.amountInMinorUnits, paidBanner.payment.currency)})
+              {" · "}
+              {paidBanner.closed
+                ? "Bill closed"
+                : paidBanner.nextDueDate
+                  ? `Next due ${billDate(paidBanner.nextDueDate)}`
+                  : "Payment recorded"}
+            </p>
+            <button
+              type="button"
+              className="desk-undo-btn"
+              disabled={busy || stale}
+              onClick={() => {
+                const target = bills.find((item) => item.id === paidBanner.billId);
+                if (target) void undoPayment(target, paidBanner.payment.id);
+              }}
+            >
+              <ArrowCounterClockwiseIcon size={14} aria-hidden="true" />
+              Undo
+            </button>
+          </div>
+        )}
         {formOpen && (
           <BillForm
             key={editing?.id ?? "new"}
@@ -256,10 +425,10 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
           <BillDashboard
             bills={bills}
             today={today}
-            onEditBill={(bill, trigger) => {
-              const found = bills.find((item) => item.id === bill.id);
-              if (found) openForm(found, trigger);
-            }}
+            busy={busy || stale}
+            onEditBill={(bill, trigger) => openForm(bill, trigger)}
+            onMarkPaid={markPaid}
+            onUndoPayment={undoPayment}
           />
         ) : (
           !error && <p role="status" className="desk-loading">Loading your bills…</p>
@@ -269,18 +438,40 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
             <header className="desk-bills-head">
               <div>
                 <h2 id="desk-bill-list-title">Your bills</h2>
-                {/* TODO(C-05): Add category filter tabs once persisted categories exist in the API. */}
               </div>
               {bills.length > 0 && (
                 <span className="desk-bills-count">
-                  {bills.length} {bills.length === 1 ? "bill" : "bills"}
+                  {filteredBills.length === bills.length
+                    ? `${bills.length} ${bills.length === 1 ? "bill" : "bills"}`
+                    : `${filteredBills.length} of ${bills.length} bills`}
                 </span>
               )}
             </header>
+            {categoryCounts.size > 1 && (
+              <div className="desk-category-filter" role="group" aria-label="Filter bills by category">
+                <button
+                  type="button"
+                  aria-pressed={activeCategoryFilter === "all"}
+                  onClick={() => setCategoryFilter("all")}
+                >
+                  All <span>{bills.length}</span>
+                </button>
+                {[...categoryCounts.entries()].map(([slug, count]) => (
+                  <button
+                    key={slug}
+                    type="button"
+                    aria-pressed={activeCategoryFilter === slug}
+                    onClick={() => setCategoryFilter(slug)}
+                  >
+                    {billCategoryLabel(slug)} <span>{count}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {bills.length === 0 && (
               <p className="desk-bills-empty">Add your first bill to see what you’ll owe each month.</p>
             )}
-            {bills.map((bill) => {
+            {filteredBills.map((bill) => {
               const closed = isBillClosed(bill);
               const estimated = isEstimatedBill(bill);
               const trial = !closed && isInTrial(bill, today) ? bill.trialEndDate : undefined;
@@ -290,7 +481,7 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
               return (
                 <article key={bill.id} className="desk-bill" data-closed={closed || undefined}>
                   <div className="desk-bill-info">
-                    <BillLogo name={bill.name} />
+                    <BillLogo name={bill.name} logo={bill.logo} />
                     <div className="desk-bill-title">
                       <strong>{bill.name}</strong>
                       <small>{billCategory(bill)} · {cycleLabel(bill)}</small>
@@ -320,6 +511,23 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
                         <small>{billMoney(average, bill.currency)} / mo</small>}
                   </div>
                   <div className="desk-bill-actions">
+                    {!closed && today && (
+                      <button
+                        type="button"
+                        disabled={busy || stale}
+                        className="desk-pay-btn"
+                        aria-label={`Mark ${bill.name} paid`}
+                        onClick={() =>
+                          void markPaid(bill, {
+                            paidOn: today,
+                            ...(due ? { dueDate: due } : {}),
+                          })
+                        }
+                      >
+                        <CheckIcon size={14} weight="bold" aria-hidden="true" />
+                        <span>Paid</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busy || stale}
