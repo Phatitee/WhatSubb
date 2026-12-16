@@ -9,7 +9,7 @@ WhatSubb is a web app only (Next.js). There is no separate mobile app; "mobile" 
 
 ## Source of truth
 
-- Scope: the WhatSubb Feature List (Google Doc). Every task names a code: C-xx (core) or O-xx (optional).
+- Use the [WhatSubb Roadmap](../../../outputs/whatsubb-roadmap.md) for delivery order and the WhatSubb Feature List (Google Doc) for requirements. Feature and bug tasks name a C-xx or O-xx code.
 - Work item: one GitHub Issue per code or sub-slice, titled `[C-03] <short name>`.
 - Money and date formulas: load `whatsubb-money-rules`.
 - If a request has no code, stop and ask for it to be added to the Feature List first.

@@ -1,3 +1,5 @@
+> [WhatSubb Roadmap](../whatsubb-roadmap.md) ใช้แทนแผนฉบับนี้แล้ว เอกสารนี้เก็บไว้อ้างอิงย้อนหลัง
+
 # WhatSubb · Task Breakdown Phase 1–3
 
 **สถานะ ณ 28 พฤศจิกายน 2026** · งานสำหรับพัฒนา ตรวจรับ และส่งต่องานจาก branch `develop`

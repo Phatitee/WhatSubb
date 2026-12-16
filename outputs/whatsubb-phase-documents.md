@@ -1,48 +1,13 @@
-# WhatSubb · แผนผลิตภัณฑ์และสถาปัตยกรรม Phase 1–4
+# WhatSubb · สารบัญเอกสาร
 
-**ปรับปรุง 15 ธันวาคม 2026** · ทุกเอกสารด้านล่างยึดตาม [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit) ถ้าขัดกัน ให้ถือตาม Feature List
+- [WhatSubb Roadmap](whatsubb-roadmap.md) — แผนส่งมอบปัจจุบันและสถานะฟีเจอร์
+- [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit) — ข้อกำหนดรายฟีเจอร์และภาคผนวก
+- [แผนทดสอบและบันทึกผลส่งมอบ](whatsubb-quality-testing-plan.md)
+- [แผนเดิมและ Task Breakdown](archive/whatsubb-task-breakdown-phase-1-3.md)
 
-ใช้ข้อกำหนดเพื่อทบทวนประสบการณ์ผู้ใช้และเกณฑ์ตรวจรับ ใช้ Architecture เพื่อวางสัญญาข้อมูล การส่งมอบ การแก้ปัญหา และการเปิดใช้แต่ละช่วง ข้อเสนอในเอกสารยังต้องผ่านการยืนยันตามสถานะของ Phase
-
-เริ่มรันโครงการจาก [README](../README.md) และเริ่มงานพัฒนาหรือส่งต่อให้ agent จาก [AGENTS.md](../AGENTS.md)
-
-ติดตามชุดทดสอบ ผลรันล่าสุด และงานที่พร้อมเริ่มเมื่อกลับมาทำต่อใน [แผนทดสอบและส่งมอบ Phase 1–4](./whatsubb-quality-testing-plan.md)
-
-[Task Breakdown Phase 1–3](./whatsubb-task-breakdown-phase-1-3.md) ระบุลำดับงานและเกณฑ์ตรวจรับ WhatSubb เป็นเว็บอย่างเดียว งานแอปมือถือแยกตัดออกแล้ว ขอบเขตฟีเจอร์ล่าสุดอยู่ใน [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit)
-
-[สไลด์นำเสนอ WhatSubb ใน Spaces](page://page_76a3b8864ea48191b6d6e9d48d04915e) สรุป BRD ทั้งสี่ Phase พร้อมโน้ตพูด (แผน Mobile App ในสไลด์ยกเลิกแล้ว) เปิดด้วยบัญชีที่เข้าถึงสไลด์ได้
-
-| Phase | ข้อกำหนด | สถาปัตยกรรม | สถานะและหลักฐานก่อนขยาย |
-|---|---|---|---|
-| **1 · Tracker และค่าใช้จ่ายรถ** (C-01 ถึง C-15) | [BRD](./subscription-hub-phase-1-brd.md) | [Architecture](./whatsubb-phase-1-architecture.md) | มีเว็บและ Tracker แบบ local รอบรายเดือนและรายปี รอบจ่ายแบบอื่น หมวด ยืนยันจ่าย และค่าใช้จ่ายรถยังไม่ทำ |
-| **2 · บัญชีและอีเมลเตือน** (C-16 ถึง C-21) | [Specification](./whatsubb-phase-2-spec.md) | [Architecture](./whatsubb-phase-2-architecture.md) | มี migrations และเทสต์ PostgreSQL ของบัญชีและรายการ ยังไม่มี API ต้องขยาย schema ให้รองรับรอบจ่ายทุกแบบและรถ |
-| **3 · Dashboard** (C-22 ถึง C-27) | [BRD](./whatsubb-phase-3-brd.md) | [Architecture](./whatsubb-phase-3-architecture.md) | ร่าง ภาพรวม 30 วัน ยอดเฉลี่ย ปฏิทิน 12 เดือน ภาพรวมตามรถ วิธีชำระ และ CSV การทบทวนและจำลองผลเป็นฟีเจอร์เสริม O-07 |
-| **4 · เอกสารและ LLM OCR** (C-28 ถึง C-32) | [ข้อกำหนด](./whatsubb-phase-4-notes.md) | [Architecture](./whatsubb-phase-4-architecture.md) | ร่าง แนบไฟล์ ส่งต่อใบเสร็จทางอีเมล อ่านด้วย LLM OCR และตรวจก่อนบันทึก ไม่เชื่อม Gmail และไม่เทียบราคา |
-
-## การเปลี่ยนแปลงข้าม Phase
-
-| จาก → ไป | สัญญาที่ต้องมี |
-|---|---|
-| **1 → 2** | Tracker ย้ายไป `/app/` ที่ต้องเข้าสู่ระบบ (`/tracker/` ส่งต่อไป `/app/`) ไม่ย้ายข้อมูล localStorage เดิมเพราะ C-18 ยกเลิก และทดสอบบัญชีทั้งสองฝั่งของการแยกข้อมูล |
-| **2 → 3** | รายการ รถ ประวัติการจ่าย หมวด และวิธีชำระอ่านได้ผ่าน API ตามบัญชี สูตรใช้ `lib/` ชุดเดียวกับ Phase 1 |
-| **2 → 4** | เอกสารและข้อเสนอจาก OCR ใช้บัญชี สิทธิ์ คิวงาน และการลบของ Phase 2 ผลที่ยืนยันแล้วเขียนรายการและประวัติการจ่ายผ่านโมดูล Tracker เท่านั้น |
-
-## ข้อตกลงร่วมสำหรับการส่งมอบ
-
-- คำนวณเงินด้วยจำนวนเต็มในหน่วยย่อย แยก THB และ USD ใช้สูตรจากภาคผนวกของ Feature List และสกิล `whatsubb-money-rules` ใช้วันปฏิทินสำหรับวันครบกำหนด และใช้ instant UTC กับ timezone ของบัญชีสำหรับเวลาทำงานตามกำหนด
-- ตั้งแต่ Phase 2 ให้ API อ่านและเขียนข้อมูลตามบัญชี พร้อมทดสอบสิทธิ์ข้ามบัญชี งานที่ทำซ้ำได้มีตัวระบุและผลลัพธ์ที่ใช้กู้ได้
-- ใช้ข้อมูลที่ผู้ใช้ยืนยันใน Tracker และประวัติจ่ายจริง ใช้หลักฐานและสถานะต่างหากสำหรับการคาดการณ์ การจำลอง และผลจาก AI
-- แต่ละช่วงบันทึกผลทดสอบ นโยบายข้อมูล แผน deploy/rollback จุดเฝ้าดู และเจ้าของงานก่อนเปิด pilot Tech Lead ดูแลการส่งต่อสัญญาข้อมูล Product ยืนยันขอบเขตและเกณฑ์ผ่าน QA ตรวจหลักฐาน ผู้ดูแลระบบตรวจการกู้คืนและการแจ้งเตือน
-- ตอนส่งต่องานใช้ requirement IDs ในเอกสารกับ checklist ใน Git โดยเก็บผลทดสอบตาม Phase
-
-## การตัดสินใจที่มีผลต่อลำดับงาน
-
-| เรื่อง | ข้อเสนอสำหรับเริ่มงาน | สิ่งที่ทำให้ต้องทบทวน |
+| เอกสารย้อนหลัง | ข้อกำหนด | สถาปัตยกรรม |
 |---|---|---|
-| โครงบริการ | เริ่มจาก modular monolith และแยก API/worker ด้วย process เดียวกันในเชิง codebase | คิวและ API แย่งทรัพยากรหลังปรับ concurrency หรือมีเหตุผลด้านสิทธิ์และการ deploy ที่พิสูจน์ได้ |
-| ตัวเลือกบัญชีและอีเมล | เลือกบริการยืนยันบัญชีและผู้ให้บริการอีเมลจากความสามารถในการ test webhook, delivery lookup, idempotency และระยะเก็บข้อมูล | ผู้ให้บริการยืนยันการรับงานหลัง timeout หรือให้หลักฐานลบข้อมูลตามที่แจ้งไม่ได้ |
-| เป้าหมายปฏิบัติการ | วัด request latency, เวลาอ่านเอกสาร และความคลาดเคลื่อนของเวลาส่งเตือนใน staging ก่อนกำหนดค่า Pilot | ภาระจากข้อมูลหลายบัญชี การ retry และความช้าของ provider ทำให้เส้นทางหลักผิดเกณฑ์ที่ตกลง |
-| โมเดล LLM OCR | วัดความแม่นยำและต้นทุนกับชุดเอกสารทดสอบ (C-32) ก่อนเลือกผู้ให้บริการ | เปลี่ยนโมเดล prompt หรือผู้ประมวลผล ให้รันชุดทดสอบซ้ำและทบทวนสัญญาข้อมูล |
-| เฟรมเวิร์ก API | ยังรอยืนยัน: NestJS หรือ Next.js Route Handlers | - |
-
-ก่อนเริ่มแต่ละช่วง ให้บันทึกผู้รับผิดชอบจริงและวันที่ review ในแผนส่งมอบ ตั้งเกณฑ์ผ่านจากค่าฐานที่วัดในกลุ่มเป้าหมาย และบันทึกข้อบกพร่องที่ต้องปิดก่อนเปิดให้กลุ่มถัดไป
+| Phase 1 | [BRD](archive/subscription-hub-phase-1-brd.md) | [Architecture](archive/whatsubb-phase-1-architecture.md) |
+| Phase 2 | [Specification](archive/whatsubb-phase-2-spec.md) | [Architecture](archive/whatsubb-phase-2-architecture.md) |
+| Phase 3 | [BRD](archive/whatsubb-phase-3-brd.md) | [Architecture](archive/whatsubb-phase-3-architecture.md) |
+| Phase 4 | [Requirements and policy notes](archive/whatsubb-phase-4-notes.md) | [Architecture](archive/whatsubb-phase-4-architecture.md) |
