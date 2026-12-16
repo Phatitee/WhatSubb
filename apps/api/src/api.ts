@@ -5,14 +5,27 @@ import { Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import type { Request, Response, NextFunction } from "express";
 import { Identity, IdentityController } from "./identity";
+import { LogoService, LogosController } from "./logos";
+import { PaymentsController } from "./payments";
+import { RemindersController } from "./reminders-controller";
 import { TrackerController } from "./tracker";
 import { API_OPTIONS, type ApiOptions } from "./shared";
 
 export async function createApi(options: ApiOptions, serveWeb = false) {
   const origin = new URL(options.origin).origin;
   @Module({
-    controllers: [IdentityController, TrackerController],
-    providers: [Identity, { provide: API_OPTIONS, useValue: options }],
+    controllers: [
+      IdentityController,
+      TrackerController,
+      PaymentsController,
+      RemindersController,
+      LogosController,
+    ],
+    providers: [
+      Identity,
+      LogoService,
+      { provide: API_OPTIONS, useValue: options },
+    ],
   })
   class ApiModule {}
   const app = await NestFactory.create<NestExpressApplication>(ApiModule, {

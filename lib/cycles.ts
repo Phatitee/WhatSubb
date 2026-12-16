@@ -104,6 +104,74 @@ export function monthsBetween(start: string, end: string): number {
   return (endYear - startYear) * 12 + endMonth - startMonth;
 }
 
+export function addDaysIso(isoDate: string, days: number): string {
+  const [year, month, day] = parseIsoDate(isoDate);
+  const shifted = new Date(Date.UTC(year, month - 1, day + days));
+  return formatIsoDate(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth() + 1,
+    shifted.getUTCDate(),
+  );
+}
+
+export function addMonthsClamped(isoDate: string, months: number): string {
+  const [year, month, day] = parseIsoDate(isoDate);
+  const zeroBasedMonth = year * 12 + (month - 1) + months;
+  const targetYear = Math.floor(zeroBasedMonth / 12);
+  const targetMonth = ((zeroBasedMonth % 12) + 12) % 12 + 1;
+  const clampedDay = Math.min(day, daysInMonth(targetYear, targetMonth));
+  return formatIsoDate(targetYear, targetMonth, clampedDay);
+}
+
+export function advanceDueDate(
+  bill: Pick<
+    CycleBill,
+    "cycle" | "cycleInterval" | "installmentsTotal" | "installmentsPaid" | "customDates"
+  >,
+  scheduledDueDate: string,
+): string | null {
+  if (!isValidIsoDate(scheduledDueDate)) return null;
+  switch (bill.cycle) {
+    case "monthly":
+    case "variable":
+      return addMonthsClamped(scheduledDueDate, 1);
+    case "annual":
+      return addMonthsClamped(scheduledDueDate, 12);
+    case "weekly":
+      return addDaysIso(scheduledDueDate, 7);
+    case "every_n_months":
+      return addMonthsClamped(scheduledDueDate, bill.cycleInterval ?? 1);
+    case "every_n_years":
+      return addMonthsClamped(scheduledDueDate, 12 * (bill.cycleInterval ?? 1));
+    case "installments": {
+      const nextPaid = (bill.installmentsPaid ?? 0) + 1;
+      if (bill.installmentsTotal !== undefined && nextPaid >= bill.installmentsTotal) {
+        return null;
+      }
+      return addMonthsClamped(scheduledDueDate, 1);
+    }
+    case "custom_dates":
+      return (
+        nextCustomOccurrence(bill.customDates ?? [], addDaysIso(scheduledDueDate, 1))
+          ?.date ?? null
+      );
+    case "one_time":
+      return null;
+  }
+}
+
+export function formatMinorUnits(
+  amountInMinorUnits: number,
+  currency: "THB" | "USD",
+): string {
+  const negative = amountInMinorUnits < 0;
+  const abs = Math.abs(Math.trunc(amountInMinorUnits));
+  const major = Math.floor(abs / 100);
+  const minor = String(abs % 100).padStart(2, "0");
+  const grouped = major.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${negative ? "-" : ""}${grouped}.${minor} ${currency}`;
+}
+
 export function resolveCustomDateInYear(year: number, month: number, day: number): string {
   const clampedDay = Math.min(day, daysInMonth(year, month));
   return formatIsoDate(year, month, clampedDay);
