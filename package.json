@@ -14,6 +14,8 @@
     "db:migrate": "node-pg-migrate up --migrations-dir apps/api/db/migrations",
     "test:integration": "vitest run --config vitest.integration.config.mts",
     "api:start": "tsx apps/api/src/main.ts",
+    "reminders:run": "tsx apps/api/src/reminder-worker.ts --once",
+    "reminders:worker": "tsx apps/api/src/reminder-worker.ts",
     "test:account": "vitest run --config vitest.account.config.mts"
   },
   "dependencies": {

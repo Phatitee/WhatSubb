@@ -1,4 +1,9 @@
-import { isValidStoredBill, type Bill, type CustomDueDate } from "./bills";
+import {
+  isValidStoredBill,
+  type Bill,
+  type BillCategory,
+  type CustomDueDate,
+} from "./bills";
 
 export class ApiError extends Error {
   constructor(
@@ -15,6 +20,7 @@ export interface AccountProfile {
   name: string;
   emailVerified: boolean;
   timezone: string;
+  remindersEnabled?: boolean;
 }
 
 export async function api(
@@ -52,6 +58,10 @@ export type ApiSubscriptionRow = {
   amountInMinorUnits: number;
   currency: Bill["currency"];
   cycle: Bill["cycle"];
+  category?: BillCategory;
+  logo?: string | null;
+  remindersEnabled?: boolean;
+  reminderOffsets?: number[];
   nextBillingDate?: string | null;
   nextBillingDateSource?: string | null;
   trialEndDate?: string | null;
@@ -76,6 +86,14 @@ export function accountBill(row: ApiSubscriptionRow): TrackerBill {
     currency: row.currency,
     cycle: row.cycle,
     nextBillingDate: row.nextBillingDate ?? "",
+    ...(row.category !== undefined ? { category: row.category } : {}),
+    ...(row.logo !== undefined ? { logo: row.logo } : {}),
+    ...(row.remindersEnabled !== undefined
+      ? { remindersEnabled: row.remindersEnabled }
+      : {}),
+    ...(row.reminderOffsets !== undefined
+      ? { reminderOffsets: row.reminderOffsets }
+      : {}),
     ...(row.trialEndDate ? { trialEndDate: row.trialEndDate } : {}),
     ...(row.cycleInterval != null ? { cycleInterval: row.cycleInterval } : {}),
     ...(row.installmentsTotal != null

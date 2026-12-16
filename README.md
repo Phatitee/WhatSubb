@@ -15,13 +15,29 @@ npm run dev
 
 ## รัน API บัญชีและ Tracker
 
-ใช้ PostgreSQL และ SMTP (ในเครื่องใช้ SMTP sandbox เช่น Mailpit) ตั้ง `DATABASE_URL`, `SMTP_URL` (หรือ `BREVO_API_KEY` ซึ่ง API จะเลือกใช้ก่อน), `MAIL_FROM` และ `WEB_ORIGIN` ให้ตรงกับ origin ของเว็บ และหากต้องการเปิดเข้าสู่ระบบด้วย Google ให้ตั้ง `GOOGLE_CLIENT_ID` และ `GOOGLE_CLIENT_SECRET` (Redirect URI ใช้ `<WEB_ORIGIN>/api/v1/auth/google/callback`) จากนั้นรัน `npm run db:migrate` และ `npm run api:start` โดยปริยาย API ฟังที่ `127.0.0.1:3001/api/v1` เปลี่ยนได้ด้วย `API_HOST` และ `API_PORT` เมื่อวางหลัง reverse proxy ให้ส่ง `/api/v1/` จาก origin เดียวกันผ่าน HTTPS หากต้องจำกัดคำขอตาม IP ของผู้ใช้ ให้ตั้ง `TRUSTED_PROXY` เป็น IP/CIDR ของ proxy ที่เขียน forwarded headers ใหม่
+ใช้ PostgreSQL และอีเมล ตั้ง `DATABASE_URL`, `MAIL_FROM`, `WEB_ORIGIN` และเลือกวิธีส่งอีเมลอย่างใดอย่างหนึ่ง:
+- โหมดเครื่องท้องถิ่น / dry-run (ไม่ส่งอีเมลจริง): ตั้ง `MAIL_OUTBOX_DIR=/path/to/outbox` เพื่อเขียนอีเมลเป็นไฟล์ `.json` และ `outbox.jsonl`
+- Production (Brevo HTTP API): ตั้ง `BREVO_API_KEY`
+- SMTP sandbox (เช่น Mailpit): ตั้ง `SMTP_URL`
 
-สำหรับทดลองในเครื่อง ให้รัน `npm run build` แล้วใช้ `SERVE_WEB=1 WEB_ORIGIN=http://127.0.0.1:3001 npm run api:start` หลังตั้งค่า PostgreSQL และ SMTP ข้างต้น เปิด `http://127.0.0.1:3001/` เพื่อดูหน้าแรก หรือ `http://127.0.0.1:3001/login/` เพื่อสมัครสมาชิก ยืนยันรหัส 6 หลักจากอีเมล และเข้าสู่ระบบไปที่ `/app/`
+หากต้องการเปิดเข้าสู่ระบบด้วย Google ให้ตั้ง `GOOGLE_CLIENT_ID` และ `GOOGLE_CLIENT_SECRET` (Redirect URI ใช้ `<WEB_ORIGIN>/api/v1/auth/google/callback`) จากนั้นรัน `npm run db:migrate` และ `npm run api:start` โดยปริยาย API ฟังที่ `127.0.0.1:3001/api/v1` เปลี่ยนได้ด้วย `API_HOST` และ `API_PORT` เมื่อวางหลัง reverse proxy ให้ส่ง `/api/v1/` จาก origin เดียวกันผ่าน HTTPS หากต้องจำกัดคำขอตาม IP ของผู้ใช้ ให้ตั้ง `TRUSTED_PROXY` เป็น IP/CIDR ของ proxy ที่เขียน forwarded headers ใหม่
 
-API ยืนยันตัวตนประกอบด้วย `POST /auth/signup`, `POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/login`, `POST /auth/forgot-password`, `POST /auth/verify-reset-code`, `POST /auth/reset-password`, `GET /auth/google`, `GET /auth/google/callback` และ `POST /auth/logout` ทุกคำขอที่เปลี่ยนข้อมูลต้องมี header `Origin` ตรงกับ `WEB_ORIGIN` รหัส 6 หลักมีอายุ 10 นาที รหัสผ่านเข้ารหัสด้วย scrypt การเข้าสู่ระบบผิดพลาดถูกจำกัดที่ 5 ครั้งต่ออีเมลใน 15 นาที เมื่อเข้าสู่ระบบสำเร็จ API ส่ง session cookie `__Host-whatsubb` อายุ 30 วัน ใช้กับ `GET/PATCH /me` และ `/subscriptions`
+สำหรับทดลองในเครื่อง ให้รัน `npm run build` แล้วใช้ `SERVE_WEB=1 WEB_ORIGIN=http://127.0.0.1:3001 MAIL_FROM=noreply@whatsubb.local MAIL_OUTBOX_DIR=/tmp/whatsubb-outbox npm run api:start` หลังตั้งค่า PostgreSQL ข้างต้น เปิด `http://127.0.0.1:3001/` เพื่อดูหน้าแรก หรือ `http://127.0.0.1:3001/login/` เพื่อสมัครสมาชิก อ่านรหัส 6 หลักจากไฟล์ใน `MAIL_OUTBOX_DIR` แล้วเข้าสู่ระบบไปที่ `/app/`
 
-ใช้ `GET/POST /subscriptions` และ `GET/PATCH/DELETE /subscriptions/:id` เช่นสร้างด้วย `{"name":"Music","amountInMinorUnits":13900,"currency":"THB","cycle":"monthly"}` การแก้และลบต้องส่งค่า `ETag` ล่าสุดใน `If-Match` หากขาด header ได้ 428 หากรุ่นเก่าได้ 412 ให้อ่านรายการใหม่ รายการที่ไม่มีในบัญชีตอบ 404
+### เส้นทาง API (`/api/v1`)
+
+- **Auth & Account (C-16, C-19)**: `POST /auth/signup`, `POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/login`, `POST /auth/forgot-password`, `POST /auth/verify-reset-code`, `POST /auth/reset-password`, `GET /auth/google`, `GET /auth/google/callback`, `POST /auth/logout`, `GET /me`, `PATCH /me` (`timezone`, `remindersEnabled`), `DELETE /me/data` (ลบข้อมูลรายการทั้งหมดโดยคงบัญชี), `DELETE /me` (ลบบัญชี ปิดทุก session หยุดงานเตือน และปล่อยอีเมลให้สมัครใหม่ได้) ทุกคำขอที่เปลี่ยนข้อมูลต้องมี header `Origin` ตรงกับ `WEB_ORIGIN`
+- **Subscriptions & Categories (C-01–C-05)**: `GET /subscriptions` (รองรับกรอง `?category=<slug>` จาก `subscription`, `vehicle`, `home_utilities`, `insurance_health`, `education`, `installment`, `other` ค่าเริ่มต้น `other`), `POST /subscriptions`, `GET /subscriptions/:id`, `PATCH /subscriptions/:id`, `DELETE /subscriptions/:id` (แก้และลบต้องส่ง `If-Match` จาก `ETag` ล่าสุด ขาดได้ 428 รุ่นเก่าได้ 412 ไม่พบในบัญชีได้ 404) รองรับฟิลด์ `logo` (`si:<slug>`, `domain:<host>` หรือ `null`) และ `remindersEnabled` / `reminderOffsets`
+- **Confirm Paid & History (C-08)**: `GET /subscriptions/:id/payments`, `POST /subscriptions/:id/payments` (บันทึก `{ paidOn, amountInMinorUnits?, dueDate? }` แบบ idempotent ต่อรอบและเลื่อนวันครบกำหนดจากรอบเดิมพร้อม end-of-month clamp เช่น `2028-01-31` → `2028-02-29`), `POST /subscriptions/:id/payments/undo`, `DELETE /subscriptions/:id/payments/:paymentId` (ยกเลิกการจ่ายล่าสุดและคืนสถานะเดิม)
+- **Reminders (C-20, C-21-ready)**: `GET /subscriptions/:id/reminders`, `PUT /subscriptions/:id/reminders` (`{ enabled?, offsets? }` ค่าเริ่มต้น `[3]` วันก่อนครบกำหนด เวลา 09:00 น. ตามเขตเวลาของบัญชี)
+- **Logo Proxy**: `GET /logos?domain=<host>` (เฉพาะผู้ใช้ที่เข้าสู่ระบบ จำกัดอัตราคำขอ ดึงผ่าน HTTPS เท่านั้น บล็อก private/loopback/link-local IP ตอนเชื่อมต่อและทุก redirect สูงสุด 3 ครั้ง timeout 3 วินาที ขนาดไม่เกิน 200 KB เฉพาะรูปภาพและล้าง SVG แคชใน PostgreSQL พร้อม cache headers)
+
+### การรันงานส่งอีเมลเตือน (C-20)
+
+- รันครั้งเดียว (เหมาะกับ **Render Cron Job** เช่นทุก 15 นาที `*/15 * * * *`): `npm run reminders:run`
+- รันแบบ worker ต่อเนื่อง (เหมาะกับ **Render Background Worker** ตั้งรอบด้วย `REMINDER_POLL_MS` ค่าเริ่มต้น `60000`): `npm run reminders:worker`
+- หรือเปิด scheduler ในโปรเซส API (เหมาะกับ dev/free tier): ตั้ง `REMINDER_SCHEDULER_ENABLED=1` ตอนรัน `npm run api:start`
+- บน Render ใช้ environment variables ชุดเดียวกับ `whatsubb-api` (`DATABASE_URL`, `WEB_ORIGIN`, `MAIL_FROM`, `BREVO_API_KEY`) สำหรับทดสอบในเครื่องให้ตั้ง `MAIL_OUTBOX_DIR` เพื่อไม่ส่งอีเมลจริง
 
 ## Deploy production (branch `main`)
 

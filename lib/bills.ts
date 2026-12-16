@@ -25,8 +25,12 @@ import {
 
 export {
   BILLING_CYCLES,
+  addDaysIso,
+  addMonthsClamped,
+  advanceDueDate,
   customDatesTotalInMinorUnits,
   daysUntil,
+  formatMinorUnits,
   getNextDueAmountInMinorUnits,
   getNextDueDate,
   isBillClosed,
@@ -44,6 +48,77 @@ export {
   type CustomDueDate,
 } from "./cycles";
 
+export const BILL_CATEGORIES = [
+  "subscription",
+  "vehicle",
+  "home_utilities",
+  "insurance_health",
+  "education",
+  "installment",
+  "other",
+] as const;
+
+export type BillCategory = (typeof BILL_CATEGORIES)[number];
+
+export const DEFAULT_BILL_CATEGORY: BillCategory = "other";
+
+export function isBillCategory(value: unknown): value is BillCategory {
+  return (
+    typeof value === "string" &&
+    (BILL_CATEGORIES as readonly string[]).includes(value)
+  );
+}
+
+const RESERVED_TLDS = new Set([
+  "localhost",
+  "local",
+  "internal",
+  "localdomain",
+  "home",
+  "lan",
+  "arpa",
+  "invalid",
+  "example",
+]);
+
+const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const SIMPLE_ICON_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+export function normalizePublicDomain(
+  raw: unknown,
+  options: { allowTestTld?: boolean } = {},
+): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().toLowerCase().replace(/\.$/, "");
+  if (!trimmed || trimmed.length > 253) return null;
+  if (/[\s/:@#?\\[\]\x00-\x1f\x7f]/.test(trimmed)) return null;
+  const labels = trimmed.split(".");
+  if (labels.length < 2) return null;
+  if (!labels.every((label) => DNS_LABEL_RE.test(label))) return null;
+  const tld = labels[labels.length - 1];
+  // Reject IPv4 literals (all-numeric TLD) and reserved local-use TLDs
+  if (/^\d+$/.test(tld)) return null;
+  if (RESERVED_TLDS.has(tld)) return null;
+  if (!options.allowTestTld && tld === "test") return null;
+  return trimmed;
+}
+
+export function isValidLogoRef(
+  value: unknown,
+  options: { allowTestTld?: boolean } = {},
+): value is string {
+  if (typeof value !== "string" || value.length > 260) return false;
+  if (value.startsWith("si:")) {
+    return SIMPLE_ICON_SLUG_RE.test(value.slice(3));
+  }
+  if (value.startsWith("domain:")) {
+    const rawDomain = value.slice(7);
+    const normalized = normalizePublicDomain(rawDomain, options);
+    return normalized !== null && normalized === rawDomain;
+  }
+  return false;
+}
+
 export const examples = [
   { slug: "netflix", name: "Netflix", plan: "Standard", amount: 349 },
   { slug: "spotify", name: "Spotify", plan: "Premium Individual", amount: 139 },
@@ -56,6 +131,10 @@ export type Bill = {
   amountInMinorUnits: number;
   currency: "THB" | "USD";
   cycle: BillingCycle;
+  category?: BillCategory;
+  logo?: string | null;
+  remindersEnabled?: boolean;
+  reminderOffsets?: number[];
   nextBillingDate: string;
   trialEndDate?: string;
   cycleInterval?: number;
@@ -147,6 +226,14 @@ export function isValidStoredBill(
     if (typeof trialEndDate !== "string" || !isValidBillingDate(trialEndDate)) {
       return false;
     }
+  }
+
+  if (bill.category !== undefined && !isBillCategory(bill.category)) {
+    return false;
+  }
+
+  if (bill.logo !== undefined && bill.logo !== null && !isValidLogoRef(bill.logo, { allowTestTld: true })) {
+    return false;
   }
 
   const hasInterval = bill.cycleInterval !== undefined;
