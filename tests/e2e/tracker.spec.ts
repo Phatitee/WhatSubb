@@ -117,27 +117,27 @@ test("[BR-01, BR-02, BR-05] add, edit, and delete a manual subscription", async 
 }) => {
   await installMockAccountApi(page);
   await page.goto("/app/");
-  const summary = page.getByRole("region", { name: "เฉลี่ยต่อเดือน" });
+  const summary = page.getByRole("region", { name: "Monthly average" });
 
-  await page.getByRole("button", { name: "เพิ่มบริการ" }).click();
-  await page.getByLabel("ชื่อบริการ").fill("Cloud storage");
-  await page.getByLabel("ยอดต่อรอบ").fill("1200");
-  await page.getByLabel("รอบบิล").selectOption("annual");
-  await page.getByRole("button", { name: "บันทึกบริการ" }).click();
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Bill name").fill("Cloud storage");
+  await page.getByLabel("Amount per bill").fill("1200");
+  await page.getByLabel("Billing cycle").selectOption("annual");
+  await page.getByRole("button", { name: "Save bill" }).click();
   await expect(summary).toContainText("฿100.00");
 
   await page.reload();
-  await page.getByRole("button", { name: "แก้ไข Cloud storage" }).click();
-  await page.getByLabel("ยอดต่อรอบ").fill("2400");
-  await page.getByRole("button", { name: "บันทึกบริการ" }).click();
+  await page.getByRole("button", { name: "Edit Cloud storage" }).click();
+  await page.getByLabel("Amount per bill").fill("2400");
+  await page.getByRole("button", { name: "Save bill" }).click();
   await expect(summary).toContainText("฿200.00");
 
   page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "ลบ Cloud storage" }).click();
+  await page.getByRole("button", { name: "Delete Cloud storage" }).click();
   await expect(summary).toContainText("฿0.00");
   await page.reload();
   await expect(
-    page.getByRole("button", { name: "แก้ไข Cloud storage" }),
+    page.getByRole("button", { name: "Edit Cloud storage" }),
   ).toHaveCount(0);
 });
 
@@ -148,19 +148,19 @@ test("[BR-05] keeps form input after a failed save so the user can retry", async
   await page.goto("/app/");
   const saveError = page
     .getByRole("alert")
-    .filter({ hasText: "บันทึกไม่สำเร็จ" });
-  const summary = page.getByRole("region", { name: "เฉลี่ยต่อเดือน" });
-  await page.getByRole("button", { name: "เพิ่มบริการ" }).click();
-  await page.getByLabel("ชื่อบริการ").fill("Music");
-  await page.getByLabel("ยอดต่อรอบ").fill("139");
-  await page.getByRole("button", { name: "บันทึกบริการ" }).click();
+    .filter({ hasText: "Couldn’t save" });
+  const summary = page.getByRole("region", { name: "Monthly average" });
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Bill name").fill("Music");
+  await page.getByLabel("Amount per bill").fill("139");
+  await page.getByRole("button", { name: "Save bill" }).click();
 
   await expect(saveError).toBeVisible();
-  await expect(page.getByLabel("ชื่อบริการ")).toHaveValue("Music");
-  await expect(page.getByLabel("ยอดต่อรอบ")).toHaveValue("139");
+  await expect(page.getByLabel("Bill name")).toHaveValue("Music");
+  await expect(page.getByLabel("Amount per bill")).toHaveValue("139");
   await expect(summary).toContainText("฿0.00");
 
-  await page.getByRole("button", { name: "บันทึกบริการ" }).click();
+  await page.getByRole("button", { name: "Save bill" }).click();
   await expect(saveError).toHaveCount(0);
   await expect(summary).toContainText("฿139.00");
 });
@@ -168,96 +168,130 @@ test("[BR-05] keeps form input after a failed save so the user can retry", async
 test("[C-03] adds and displays all billing cycle types with accurate monthly averages", async ({ page }) => {
   await installMockAccountApi(page);
   await page.goto("/app/");
-  const summary = page.getByRole("region", { name: "เฉลี่ยต่อเดือน" });
-  const upcoming = page.locator(".upcoming");
+  const summary = page.getByRole("region", { name: "Monthly average" });
 
   // Weekly 100 THB -> 433.33 THB/month
-  await page.getByRole("button", { name: "เพิ่มบริการ" }).click();
-  await page.getByLabel("ชื่อบริการ").fill("ค่าเรียนพิเศษ");
-  await page.getByLabel("รอบบิล").selectOption("weekly");
-  await page.getByLabel("ยอดต่อรอบ").fill("100");
-  await page.getByRole("button", { name: "บันทึกบริการ" }).click();
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Bill name").fill("ค่าเรียนพิเศษ");
+  await page.getByLabel("Billing cycle").selectOption("weekly");
+  await page.getByLabel("Amount per bill").fill("100");
+  await page.getByRole("button", { name: "Save bill" }).click();
   await expect(summary).toContainText("฿433.33");
 
   // Every 3 months 900 THB -> +300.00 = 733.33 THB/month
-  await page.getByRole("button", { name: "เพิ่มบริการ" }).click();
-  await page.getByLabel("ชื่อบริการ").fill("ไส้กรองน้ำ");
-  await page.getByLabel("รอบบิล").selectOption("every_n_months");
-  await page.getByLabel("ยอดต่อรอบ").fill("900");
-  await page.getByLabel("ทุกกี่เดือน (N)").fill("3");
-  await page.getByRole("button", { name: "บันทึกบริการ" }).click();
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Bill name").fill("ไส้กรองน้ำ");
+  await page.getByLabel("Billing cycle").selectOption("every_n_months");
+  await page.getByLabel("Amount per bill").fill("900");
+  await page.getByLabel("Every how many months (N)").fill("3");
+  await page.getByRole("button", { name: "Save bill" }).click();
   await expect(summary).toContainText("฿733.33");
 
-  // Variable with 3 recent amounts (1200, 1500, 1800) -> +1500.00 = 2,233.33 THB/month + "ประมาณการ"
-  await page.getByRole("button", { name: "เพิ่มบริการ" }).click();
-  await page.getByLabel("ชื่อบริการ").fill("ค่าไฟ");
-  await page.getByLabel("รอบบิล").selectOption("variable");
-  await page.getByLabel("รอบล่าสุดที่ 1").fill("1200");
-  await page.getByLabel("รอบล่าสุดที่ 2").fill("1500");
-  await page.getByLabel("รอบล่าสุดที่ 3").fill("1800");
-  await page.getByRole("button", { name: "บันทึกบริการ" }).click();
+  // Variable with 3 recent amounts (1200, 1500, 1800) -> +1500.00 = 2,233.33 THB/month + "Estimate"
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Bill name").fill("ค่าไฟ");
+  await page.getByLabel("Billing cycle").selectOption("variable");
+  await page.getByLabel("Recent bill 1").fill("1200");
+  await page.getByLabel("Recent bill 2").fill("1500");
+  await page.getByLabel("Recent bill 3").fill("1800");
+  await page.getByRole("button", { name: "Save bill" }).click();
   await expect(summary).toContainText("฿2,233.33");
-  await expect(page.locator(".billList article").filter({ hasText: "ค่าไฟ" })).toContainText("ประมาณการ");
+  await expect(page.locator(".billList article").filter({ hasText: "ค่าไฟ" })).toContainText("Estimate");
 
   // Custom dates (May 15 = 15,000, Nov 15 = 15,000 -> +2,500.00 = 4,733.33 THB/month)
-  await page.getByRole("button", { name: "เพิ่มบริการ" }).click();
-  await page.getByLabel("ชื่อบริการ").fill("ค่าเทอม");
-  await page.getByLabel("รอบบิล").selectOption("custom_dates");
-  await page.getByLabel("ยอด (รายการ 1)").fill("15000");
-  await page.getByLabel("ยอด (รายการ 2)").fill("15000");
-  await page.getByRole("button", { name: "บันทึกบริการ" }).click();
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Bill name").fill("ค่าเทอม");
+  await page.getByLabel("Billing cycle").selectOption("custom_dates");
+  await page.getByLabel("Amount (entry 1)").fill("15000");
+  await page.getByLabel("Amount (entry 2)").fill("15000");
+  await page.getByRole("button", { name: "Save bill" }).click();
   await expect(summary).toContainText("฿4,733.33");
-  await expect(upcoming).toContainText("ค่าเทอม");
+  await expect(page.locator(".billList article").filter({ hasText: "ค่าเทอม" })).toContainText("2 dates per year");
 
   // Installments (closed: 10/10 -> excluded from average)
-  await page.getByRole("button", { name: "เพิ่มบริการ" }).click();
-  await page.getByLabel("ชื่อบริการ").fill("ผ่อนประกันรถ");
-  await page.getByLabel("รอบบิล").selectOption("installments");
-  await page.getByLabel("ยอดต่อรอบ").fill("1800");
-  await page.getByLabel("จำนวนงวดทั้งหมด").fill("10");
-  await page.getByLabel("จ่ายแล้วกี่งวด").fill("10");
-  await page.getByRole("button", { name: "บันทึกบริการ" }).click();
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Bill name").fill("ผ่อนประกันรถ");
+  await page.getByLabel("Billing cycle").selectOption("installments");
+  await page.getByLabel("Amount per bill").fill("1800");
+  await page.getByLabel("Total installments").fill("10");
+  await page.getByLabel("Installments paid").fill("10");
+  await page.getByRole("button", { name: "Save bill" }).click();
   await expect(summary).toContainText("฿4,733.33");
-  await expect(page.locator(".billList article").filter({ hasText: "ผ่อนประกันรถ" })).toContainText("ปิดรายการ");
+  await expect(page.locator(".billList article").filter({ hasText: "ผ่อนประกันรถ" })).toContainText("Closed");
 
-  // One-time 5,000 THB due in the future -> excluded from average, shown in upcoming
-  await page.getByRole("button", { name: "เพิ่มบริการ" }).click();
-  await page.getByLabel("ชื่อบริการ").fill("ซ่อมรถ");
-  await page.getByLabel("รอบบิล").selectOption("one_time");
-  await page.getByLabel("ยอดต่อรอบ").fill("5000");
-  await page.getByLabel("วันเรียกเก็บครั้งถัดไป").fill("2099-12-20");
-  await page.getByRole("button", { name: "บันทึกบริการ" }).click();
+  // One-time 5,000 THB due in the future -> excluded from average, shown in bill list
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Bill name").fill("ซ่อมรถ");
+  await page.getByLabel("Billing cycle").selectOption("one_time");
+  await page.getByLabel("Amount per bill").fill("5000");
+  await page.getByLabel("Next billing date").fill("2099-12-20");
+  await page.getByRole("button", { name: "Save bill" }).click();
   await expect(summary).toContainText("฿4,733.33");
-  await expect(upcoming).toContainText("ซ่อมรถ");
+  await expect(page.locator(".billList article").filter({ hasText: "ซ่อมรถ" })).toContainText("20 December 2099");
 
   // Reload and confirm all items persist cleanly
   await page.reload();
   await expect(summary).toContainText("฿4,733.33");
-  await expect(page.getByRole("button", { name: "แก้ไข ค่าเทอม" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit ค่าเทอม" })).toBeVisible();
 });
 
-test("[C-04] stores trial end date separately from first charge date and shows trial in upcoming at 320px", async ({ page }) => {
+test("[C-04] stores trial end date separately from first charge date and shows trial in agenda at 320px", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2028-02-01T12:00:00"));
   await page.setViewportSize({ width: 320, height: 640 });
   await installMockAccountApi(page);
   await page.goto("/app/");
 
-  await page.getByRole("button", { name: "เพิ่มบริการ" }).click();
-  await page.getByLabel("ชื่อบริการ").fill("Streaming Trial");
-  await page.getByLabel("ยอดต่อรอบ").fill("349");
-  await page.getByLabel("วันสิ้นสุดทดลองใช้").fill("2099-12-25");
-  await page.getByLabel("วันเรียกเก็บครั้งถัดไป").fill("2099-12-20");
-  await page.getByRole("button", { name: "บันทึกบริการ" }).click();
-  await expect(page.getByRole("main").getByRole("alert")).toContainText("วันสิ้นสุดทดลองใช้ต้องไม่หลังวันเริ่มเก็บเงินจริง");
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Bill name").fill("Streaming Trial");
+  await page.getByLabel("Amount per bill").fill("349");
+  await page.getByLabel("Trial end date").fill("2028-02-15");
+  await page.getByLabel("Next billing date").fill("2028-02-10");
+  await page.getByRole("button", { name: "Save bill" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Trial end date cannot be after the next billing date.");
 
-  await page.getByLabel("วันสิ้นสุดทดลองใช้").fill("2099-12-18");
-  await page.getByLabel("วันเรียกเก็บครั้งถัดไป").fill("2099-12-20");
-  await page.getByRole("button", { name: "บันทึกบริการ" }).click();
+  await page.getByLabel("Trial end date").fill("2028-02-08");
+  await page.getByLabel("Next billing date").fill("2028-02-10");
+  await page.getByRole("button", { name: "Save bill" }).click();
 
-  const upcoming = page.locator(".upcoming");
-  await expect(upcoming).toContainText("Streaming Trial");
-  await expect(upcoming).toContainText("ช่วงทดลองใช้");
-  await expect(upcoming).toContainText("เริ่มเก็บจริง");
-  await expect(page.locator(".billList article").filter({ hasText: "Streaming Trial" })).toContainText("ช่วงทดลองใช้");
+  const agenda = page.getByRole("region", { name: "Next 30 days" });
+  await expect(agenda).toContainText("Streaming Trial");
+  await expect(agenda).toContainText("Trial ends");
+  await expect(page.locator(".billList article").filter({ hasText: "Streaming Trial" })).toContainText("Trial ends 8 February 2028");
+  await expect(page.locator(".billList article").filter({ hasText: "Streaming Trial" })).toContainText("First charge 10 February 2028");
 
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test("[C-22, C-24] navigates the calendar and opens a receipt with a local logo", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2028-01-31T12:00:00"));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await installMockAccountApi(page);
+  await page.goto("/app/");
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Bill name").fill("Netflix");
+  await page.getByLabel("Amount per bill").fill("249");
+  await page.getByLabel("Next billing date").fill("2028-01-31");
+  await page.getByRole("button", { name: "Save bill" }).click();
+
+  const calendar = page.getByRole("region", { name: "Bill calendar" });
+  const january = calendar.getByRole("button", { name: "View Netflix on 31 January 2028" });
+  await expect(january.locator("img")).toHaveAttribute("src", "/brands/netflix.svg");
+  await january.focus();
+  await page.keyboard.press("Enter");
+  const receipt = page.getByRole("dialog", { name: "Netflix" });
+  await expect(receipt).toBeVisible();
+  await expect(receipt).toContainText("฿249.00");
+  expect(await receipt.evaluate((element) => element.getAnimations({ subtree: true }).length)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(january).toBeFocused();
+
+  await calendar.getByRole("button", { name: "Next month" }).click();
+  await expect(calendar.getByRole("heading", { name: "February 2028" })).toBeVisible();
+  await expect(calendar.getByRole("button", { name: "View Netflix on 29 February 2028" })).toBeVisible();
+  const forecast = page.getByRole("region", { name: "12-month forecast" });
+  await expect(forecast.locator("[data-month]")).toHaveCount(12);
+  await forecast.locator('[data-month="2028-03-01"] button').click();
+  await expect(calendar.getByRole("heading", { name: "March 2028" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });

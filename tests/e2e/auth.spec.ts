@@ -112,7 +112,7 @@ test("Row 20: sign out from the account menu returns to /login/", async ({
   const accountTrigger = page.getByRole("button", { name: "Ploy" });
   await expect(accountTrigger).toBeVisible();
   await accountTrigger.click();
-  await page.getByRole("menuitem", { name: "ออกจากระบบ" }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login\/$/);
 });
 

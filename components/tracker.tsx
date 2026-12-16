@@ -1,40 +1,19 @@
 "use client";
-import { useEffect, useState, useRef } from "react";
-import {
-  api,
-  ApiError,
-  accountBill,
-  type TrackerBill,
-} from "../lib/tracker-api";
-import {
-  CalendarBlankIcon,
-  PencilSimpleIcon,
-  ReceiptIcon,
-  PlusIcon,
-  TrashIcon,
-} from "@phosphor-icons/react";
+import { useEffect, useMemo, useState, useRef } from "react";
+import { api, ApiError, accountBill, type AccountProfile, type TrackerBill } from "../lib/tracker-api";
+import { PencilSimpleIcon, TrashIcon } from "@phosphor-icons/react";
 import {
   type Bill,
-  daysUntil,
   getNextDueDate,
-  getUpcomingEntries,
   isBillClosed,
   isEstimatedBill,
   isInTrial,
-  money,
   monthlyAverageMinorUnits,
-  monthlyTotalMinorUnitsByCurrency,
 } from "../lib/bills";
+import { agendaEntries, billCategory, humanDueHeadline } from "../lib/dashboard";
+import { AppHeader } from "./app-header";
+import { BillDashboard, BillLogo, billDate, billMoney, deskStampDate } from "./bill-dashboard";
 import { BillForm } from "./bill-form";
-
-const dateFormat = new Intl.DateTimeFormat("th-TH", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC",
-});
-const asDate = (value: string) =>
-  dateFormat.format(new Date(value + "T00:00:00Z"));
 
 function localToday() {
   const now = new Date();
@@ -48,33 +27,33 @@ function localToday() {
 function cycleLabel(bill: Bill): string {
   switch (bill.cycle) {
     case "monthly":
-      return "ต่อเดือน";
+      return "Monthly";
     case "annual":
-      return "ต่อปี";
+      return "Yearly";
     case "weekly":
-      return "ต่อสัปดาห์";
+      return "Weekly";
     case "every_n_months":
-      return `ทุก ${bill.cycleInterval} เดือน`;
+      return `Every ${bill.cycleInterval} months`;
     case "every_n_years":
-      return `ทุก ${bill.cycleInterval} ปี`;
+      return `Every ${bill.cycleInterval} years`;
     case "installments":
-      return `ต่องวด (${bill.installmentsPaid ?? 0}/${bill.installmentsTotal} งวด)`;
+      return `${bill.installmentsPaid ?? 0}/${bill.installmentsTotal} installments paid`;
     case "variable":
-      return "ต่อเดือน · ประมาณการ";
+      return "Monthly estimate";
     case "custom_dates":
-      return `ต่อปี (${bill.customDates?.length ?? 0} วัน)`;
+      return `${bill.customDates?.length ?? 0} dates per year`;
     case "one_time":
-      return "จ่ายครั้งเดียว";
+      return "One-time";
   }
 }
 
-function trialCountdown(today: string, trialEndDate: string): string {
-  const days = daysUntil(today, trialEndDate);
-  if (days <= 0) return "หมดทดลองวันนี้";
-  return `อีก ${days} วันหมดทดลอง`;
-}
-
-export function Tracker({ onExpired }: { onExpired: () => void }) {
+export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessage }: {
+  account: AccountProfile;
+  onExpired: () => void;
+  onLogout: () => void;
+  logoutBusy: boolean;
+  accountMessage: string;
+}) {
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const [stale, setStale] = useState(false);
@@ -102,8 +81,18 @@ export function Tracker({ onExpired }: { onExpired: () => void }) {
   }, [formOpen, editing]);
 
   useEffect(() => {
+    const syncDate = () => setToday(localToday());
+    syncDate();
+    const timer = window.setInterval(syncDate, 60_000);
+    document.addEventListener("visibilitychange", syncDate);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", syncDate);
+    };
+  }, []);
+
+  useEffect(() => {
     let active = true;
-    setToday(localToday());
     setReady(false);
     setError("");
     setBills([]);
@@ -117,12 +106,18 @@ export function Tracker({ onExpired }: { onExpired: () => void }) {
       .catch((e) => {
         if (!active) return;
         if (e instanceof ApiError && e.status === 401) onExpired();
-        else setError("โหลดรายการบัญชีไม่สำเร็จ กรุณาลองอีกครั้ง");
+        else setError("Couldn’t load your bills. Try again.");
       });
     return () => {
       active = false;
     };
   }, [onExpired, reload]);
+
+  const headline = useMemo(() => {
+    if (!ready || !today) return "";
+    if (bills.length === 0) return "Your desk is clear — add your first bill to start tracking.";
+    return humanDueHeadline(agendaEntries(bills, today), today, billMoney);
+  }, [bills, ready, today]);
 
   function openForm(bill: TrackerBill | null, trigger: HTMLButtonElement) {
     formTrigger.current = trigger;
@@ -167,7 +162,7 @@ export function Tracker({ onExpired }: { onExpired: () => void }) {
           : [...items, saved],
       );
       setFormOpen(false);
-      setNotice(editing ? "บันทึกการแก้ไขแล้ว" : "เพิ่ม " + saved.name + " แล้ว");
+      setNotice(editing ? "Changes saved." : saved.name + " added.");
     });
   }
 
@@ -184,9 +179,9 @@ export function Tracker({ onExpired }: { onExpired: () => void }) {
       }
       if (e instanceof ApiError && (e.status === 412 || e.status === 404)) {
         setStale(true);
-        setError("รายการเปลี่ยนจากอีกเครื่อง กรุณาโหลดรายการล่าสุดก่อนแก้ต่อ");
+        setError("This bill changed on another device. Load the latest bills before editing.");
       } else {
-        setError("บันทึกไม่สำเร็จ กรุณาตรวจรายการและการเชื่อมต่อแล้วลองอีกครั้ง");
+        setError("Couldn’t save. Check your connection and try again.");
       }
     } finally {
       setBusy(false);
@@ -194,123 +189,39 @@ export function Tracker({ onExpired }: { onExpired: () => void }) {
   }
 
   async function remove(b: TrackerBill) {
-    if (!window.confirm("ลบ " + b.name + " ออกจากรายการ?")) return;
+    if (!window.confirm("Delete " + b.name + "?")) return;
     await mutate(async () => {
       await api("/subscriptions/" + b.id, "DELETE", undefined, b.version);
       setBills((items) => items.filter((item) => item.id !== b.id));
       if (editing?.id === b.id) setFormOpen(false);
-      setNotice("ลบรายการแล้ว");
+      setNotice("Bill deleted.");
     });
   }
 
-  const totals = monthlyTotalMinorUnitsByCurrency(bills);
-  const upcoming = getUpcomingEntries(bills, today);
-  const closedCount = bills.filter(isBillClosed).length;
   return (
     <>
-      <div className="workspace">
-        <section className="summary" aria-labelledby="monthly-total">
-          <h2 id="monthly-total" className="summaryTitle">
-            <ReceiptIcon size={24} />
-            เฉลี่ยต่อเดือน
-          </h2>
-          <div className="summaryNumbers" aria-live="polite">
-            {totals.size ? (
-              Array.from(totals, ([currency, minorUnits]) => (
-                <strong key={currency}>
-                  {money(minorUnits / 100, currency)} <small>{currency}</small>
-                </strong>
-              ))
-            ) : (
-              <strong>{ready ? "฿0.00" : "…"}</strong>
-            )}
+      <AppHeader
+        account={account}
+        onLogout={onLogout}
+        busy={logoutBusy}
+        addButton={addButton}
+        addDisabled={!ready || busy || stale}
+        onAdd={(event) => openForm(null, event.currentTarget)}
+      />
+      <main id="main" className="desk-wrap desk-main" tabIndex={-1}>
+        <div className="desk-intro">
+          <div className="desk-intro-copy">
+            <h1 id="desk-title">Bill calendar</h1>
+            {headline && <p className="desk-headline">{headline}</p>}
           </div>
-          <p>
-            {bills.length} บริการ
-            {closedCount > 0 ? ` · ปิดรายการ ${closedCount}` : ""}
-          </p>
-        </section>
-        <section className="controls upcoming">
-          <h2>
-            <CalendarBlankIcon size={24} /> บิลถัดไป
-          </h2>
-          {upcoming.length ? (
-            <ul>
-              {upcoming.map((entry) => {
-                const b = entry.bill;
-                return (
-                  <li key={b.id}>
-                    <span>
-                      <span className="billTitleRow">
-                        <b>{b.name}</b>
-                        {entry.inTrial && (
-                          <em className="badge badgeTrial">ช่วงทดลองใช้</em>
-                        )}
-                        {entry.isEstimate && (
-                          <em className="badge badgeEstimate">ประมาณการ</em>
-                        )}
-                        {b.cycle === "one_time" && (
-                          <em className="badge">ครั้งเดียว</em>
-                        )}
-                      </span>
-                      {entry.inTrial && entry.trialEndDate ? (
-                        <small>
-                          {trialCountdown(today, entry.trialEndDate)} · หมดทดลอง{" "}
-                          {asDate(entry.trialEndDate)}
-                          {entry.dueDate
-                            ? ` · เริ่มเก็บจริง ${asDate(entry.dueDate)}`
-                            : ""}
-                        </small>
-                      ) : (
-                        entry.dueDate && (
-                          <small>
-                            {asDate(entry.dueDate)}
-                            {b.cycle === "installments"
-                              ? ` · งวดที่ ${(b.installmentsPaid ?? 0) + 1}/${b.installmentsTotal}`
-                              : ""}
-                          </small>
-                        )
-                      )}
-                    </span>
-                    <span className="upcomingCost">
-                      <b>
-                        {money(entry.amountInMinorUnits / 100, b.currency)}{" "}
-                        {b.currency}
-                      </b>
-                      {entry.inTrial && (
-                        <small>
-                          {entry.dueDate ? "เริ่มเก็บจริง" : "หลังหมดทดลอง"}
-                        </small>
-                      )}
-                      {!entry.inTrial && entry.isEstimate && (
-                        <small>ประมาณการ</small>
-                      )}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p>เมื่อเพิ่มวันเรียกเก็บหรือวันหมดทดลองใช้ จะเห็นรายการที่ใกล้ถึงกำหนดที่นี่</p>
+          {today && (
+            <time className="desk-today-stamp" dateTime={today}>
+              {deskStampDate(today)}
+            </time>
           )}
-        </section>
-      </div>
-      <p role="status" className={notice ? "message" : "sr"}>
-        {notice}
-      </p>
-      <section className="billList">
-        <div className="listHeading">
-          <h2>บริการของคุณ</h2>
-          <button
-            className="primary"
-            disabled={!ready || busy || stale}
-            ref={addButton}
-            onClick={(event) => openForm(null, event.currentTarget)}
-          >
-            <PlusIcon />
-            เพิ่มบริการ
-          </button>
         </div>
+        {accountMessage && <p role="alert" className="message desk-alert">{accountMessage}</p>}
+        <p role="status" className={notice ? "message desk-notice" : "sr"}>{notice}</p>
         {formOpen && (
           <BillForm
             key={editing?.id ?? "new"}
@@ -327,14 +238,10 @@ export function Tracker({ onExpired }: { onExpired: () => void }) {
             onSubmit={submitBill}
           />
         )}
-        {error && !formOpen && (
-          <p role="alert" className="message">
-            {error}
-          </p>
-        )}
+        {error && !formOpen && <p role="alert" className="message desk-alert">{error}</p>}
         {(stale || (!ready && error)) && (
           <button
-            className="secondary"
+            className="secondary desk-reload"
             onClick={() => {
               setFormOpen(false);
               setEditing(null);
@@ -342,99 +249,105 @@ export function Tracker({ onExpired }: { onExpired: () => void }) {
               setReload((n) => n + 1);
             }}
           >
-            {stale ? "โหลดรายการล่าสุด" : "ลองโหลดอีกครั้ง"}
+            {stale ? "Load latest bills" : "Try again"}
           </button>
         )}
-        {!bills.length ? (
-          <p className="empty">
-            {ready
-              ? "เพิ่มบริการแรกเพื่อเริ่มรวมยอดที่จ่ายแต่ละเดือน"
-              : error
-                ? "ยังไม่สามารถเปิดรายการได้"
-                : "กำลังเปิดรายการที่บันทึกไว้"}
-          </p>
+        {ready && today ? (
+          <BillDashboard
+            bills={bills}
+            today={today}
+            onEditBill={(bill, trigger) => {
+              const found = bills.find((item) => item.id === bill.id);
+              if (found) openForm(found, trigger);
+            }}
+          />
         ) : (
-          bills.map((b) => {
-            const closed = isBillClosed(b);
-            const inTrial = !closed && isInTrial(b, today);
-            const estimated = isEstimatedBill(b);
-            const dueDate = today ? getNextDueDate(b, today) : b.nextBillingDate || null;
-            const avgMinor = monthlyAverageMinorUnits(b);
-            const displayAmount =
-              b.cycle === "variable" ? avgMinor : b.amountInMinorUnits;
-            return (
-              <article key={b.id} className={closed ? "billClosed" : undefined}>
-                <div>
-                  <span className="billTitleRow">
-                    <b>{b.name}</b>
-                    {inTrial && <em className="badge badgeTrial">ช่วงทดลองใช้</em>}
-                    {estimated && <em className="badge badgeEstimate">ประมาณการ</em>}
-                    {closed && <em className="badge badgeClosed">ปิดรายการ</em>}
-                  </span>
-                  {inTrial && b.trialEndDate ? (
-                    <small>
-                      หมดทดลอง {asDate(b.trialEndDate)}
-                      {b.nextBillingDate
-                        ? ` · เริ่มเก็บเงินจริง ${asDate(b.nextBillingDate)}`
-                        : ""}
-                    </small>
-                  ) : closed ? (
-                    <small>
-                      ผ่อนครบ {b.installmentsTotal}/{b.installmentsTotal} งวดแล้ว
-                    </small>
-                  ) : (
-                    dueDate && (
-                      <small>
-                        {dueDate < today ? "เลยกำหนด " : "วันบิล "}
-                        {asDate(dueDate)}
-                      </small>
-                    )
-                  )}
-                </div>
-                <div className="billCost">
-                  <b>
-                    {money(displayAmount / 100, b.currency)} {b.currency}
-                  </b>
-                  <small>{cycleLabel(b)}</small>
-                  {b.cycle === "one_time" ? (
-                    <small className="billAverage">ไม่นับในยอดเฉลี่ย</small>
-                  ) : closed ? (
-                    <small className="billAverage">ไม่นับในยอดเฉลี่ย</small>
-                  ) : b.cycle === "variable" ? (
-                    b.variableRecentAmounts?.length ? (
-                      <small className="billAverage">
-                        เฉลี่ยจาก {Math.min(3, b.variableRecentAmounts.length)} รอบล่าสุด
-                      </small>
-                    ) : null
-                  ) : b.cycle !== "monthly" && b.cycle !== "installments" ? (
-                    <small className="billAverage">
-                      เฉลี่ย {money(avgMinor / 100, b.currency)}/เดือน
-                    </small>
-                  ) : null}
-                </div>
-                <div className="billActions">
-                  <button
-                    disabled={busy || stale}
-                    className="iconButton"
-                    aria-label={"แก้ไข " + b.name}
-                    onClick={(event) => openForm(b, event.currentTarget)}
-                  >
-                    <PencilSimpleIcon />
-                  </button>
-                  <button
-                    disabled={busy || stale}
-                    className="iconButton"
-                    aria-label={"ลบ " + b.name}
-                    onClick={() => void remove(b)}
-                  >
-                    <TrashIcon />
-                  </button>
-                </div>
-              </article>
-            );
-          })
+          !error && <p role="status" className="desk-loading">Loading your bills…</p>
         )}
-      </section>
+        {ready && (
+          <section id="bill-list" className="billList desk-bills" aria-labelledby="desk-bill-list-title">
+            <header className="desk-bills-head">
+              <div>
+                <h2 id="desk-bill-list-title">Your bills</h2>
+                {/* TODO(C-05): Add category filter tabs once persisted categories exist in the API. */}
+              </div>
+              {bills.length > 0 && (
+                <span className="desk-bills-count">
+                  {bills.length} {bills.length === 1 ? "bill" : "bills"}
+                </span>
+              )}
+            </header>
+            {bills.length === 0 && (
+              <p className="desk-bills-empty">Add your first bill to see what you’ll owe each month.</p>
+            )}
+            {bills.map((bill) => {
+              const closed = isBillClosed(bill);
+              const estimated = isEstimatedBill(bill);
+              const trial = !closed && isInTrial(bill, today) ? bill.trialEndDate : undefined;
+              const due = getNextDueDate(bill, today);
+              const average = monthlyAverageMinorUnits(bill);
+              const amount = estimated ? average : bill.amountInMinorUnits;
+              return (
+                <article key={bill.id} className="desk-bill" data-closed={closed || undefined}>
+                  <div className="desk-bill-info">
+                    <BillLogo name={bill.name} />
+                    <div className="desk-bill-title">
+                      <strong>{bill.name}</strong>
+                      <small>{billCategory(bill)} · {cycleLabel(bill)}</small>
+                    </div>
+                  </div>
+                  <div className="desk-bill-date">
+                    {trial ? (
+                      <>
+                        <strong data-tone="trial">Trial ends {billDate(trial)}</strong>
+                        {due && <small>First charge {billDate(due)}</small>}
+                      </>
+                    ) : closed ? (
+                      <span className="desk-bill-muted">Closed</span>
+                    ) : due ? (
+                      <time dateTime={due} data-overdue={due < today || undefined}>
+                        {due < today && "Overdue · "}{billDate(due)}
+                      </time>
+                    ) : (
+                      <span className="desk-bill-muted">No due date</span>
+                    )}
+                  </div>
+                  <div className="desk-bill-amount">
+                    <strong>{billMoney(amount, bill.currency)} <small>{bill.currency}</small></strong>
+                    {estimated
+                      ? <small>Estimate</small>
+                      : !closed && bill.cycle !== "monthly" && bill.cycle !== "one_time" &&
+                        <small>{billMoney(average, bill.currency)} / mo</small>}
+                  </div>
+                  <div className="desk-bill-actions">
+                    <button
+                      type="button"
+                      disabled={busy || stale}
+                      className="desk-icon"
+                      aria-label={"Edit " + bill.name}
+                      onClick={(event) => openForm(bill, event.currentTarget)}
+                    >
+                      <PencilSimpleIcon size={17} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || stale}
+                      className="desk-icon"
+                      aria-label={"Delete " + bill.name}
+                      onClick={() => void remove(bill)}
+                    >
+                      <TrashIcon size={17} />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        )}
+      </main>
+      <footer className="desk-wrap desk-footer">
+        <small>Product logos identify services and belong to their respective owners.</small>
+      </footer>
     </>
   );
 }

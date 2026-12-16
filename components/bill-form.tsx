@@ -20,30 +20,30 @@ import {
 import type { TrackerBill } from "../lib/tracker-api";
 
 const CYCLE_OPTIONS: { value: BillingCycle; label: string }[] = [
-  { value: "monthly", label: "รายเดือน" },
-  { value: "annual", label: "รายปี" },
-  { value: "weekly", label: "รายสัปดาห์" },
-  { value: "every_n_months", label: "ทุก N เดือน" },
-  { value: "every_n_years", label: "ทุก N ปี" },
-  { value: "installments", label: "ผ่อน N งวด" },
-  { value: "variable", label: "ยอดผันแปร (ประมาณการ)" },
-  { value: "custom_dates", label: "กำหนดวันเอง" },
-  { value: "one_time", label: "จ่ายครั้งเดียว" },
+  { value: "monthly", label: "Monthly" },
+  { value: "annual", label: "Yearly" },
+  { value: "weekly", label: "Weekly" },
+  { value: "every_n_months", label: "Every N months" },
+  { value: "every_n_years", label: "Every N years" },
+  { value: "installments", label: "Installments (N payments)" },
+  { value: "variable", label: "Variable (estimate)" },
+  { value: "custom_dates", label: "Custom dates" },
+  { value: "one_time", label: "One-time" },
 ];
 
-const THAI_MONTHS = [
-  "ม.ค.",
-  "ก.พ.",
-  "มี.ค.",
-  "เม.ย.",
-  "พ.ค.",
-  "มิ.ย.",
-  "ก.ค.",
-  "ส.ค.",
-  "ก.ย.",
-  "ต.ค.",
-  "พ.ย.",
-  "ธ.ค.",
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
 ];
 
 type CustomDateDraft = {
@@ -203,7 +203,7 @@ export function BillForm({
     event.preventDefault();
     const trimmedName = name.trim();
     if (!trimmedName || trimmedName.length > 120) {
-      onError("กรุณากรอกชื่อบริการให้ถูกต้อง");
+      onError("Enter a bill name up to 120 characters.");
       return;
     }
 
@@ -221,7 +221,7 @@ export function BillForm({
         nextBillingDate: effectiveNextBillingDate,
       })
     ) {
-      onError("วันสิ้นสุดทดลองใช้ต้องไม่หลังวันเริ่มเก็บเงินจริง");
+      onError("Trial end date cannot be after the next billing date.");
       return;
     }
 
@@ -239,7 +239,7 @@ export function BillForm({
           day > maxDayForMonth(row.month) ||
           minor === null
         ) {
-          onError("กรุณาตรวจวันและยอดของกำหนดวันจ่ายเองให้ครบถ้วน");
+          onError("Check every custom payment date and amount.");
           return;
         }
         parsedDates.push({
@@ -250,7 +250,7 @@ export function BillForm({
       }
       const total = customDatesTotalInMinorUnits(parsedDates);
       if (!isValidMinorAmount(total)) {
-        onError("ยอดรวมกำหนดวันเองต้องไม่เกินวงเงินที่กำหนด");
+        onError("Total custom dates amount exceeds the allowed limit.");
         return;
       }
       amountInMinorUnits = total;
@@ -261,14 +261,14 @@ export function BillForm({
         if (!raw.trim()) continue;
         const minor = parseAmountToMinorUnits(raw);
         if (minor === null) {
-          onError("กรุณาตรวจยอดรอบล่าสุดให้ถูกต้อง");
+          onError("Check the recent bill amounts.");
           return;
         }
         filledRecent.push(minor);
       }
       const enteredAmount = amount.trim() ? parseAmountToMinorUnits(amount) : null;
       if (amount.trim() && enteredAmount === null) {
-        onError("กรุณาตรวจชื่อบริการ ยอดเงิน และวันที่ก่อนบันทึก");
+        onError("Check the bill name, amount, and dates before saving.");
         return;
       }
       if (filledRecent.length > 0) {
@@ -290,7 +290,7 @@ export function BillForm({
           interval < 2 ||
           interval > maxCycleInterval
         ) {
-          onError(`กรุณากรอกจำนวนรอบระหว่าง 2 ถึง ${maxCycleInterval}`);
+          onError(`Enter a cycle interval between 2 and ${maxCycleInterval}.`);
           return;
         }
         extra = { cycleInterval: interval };
@@ -305,7 +305,7 @@ export function BillForm({
           paid < 0 ||
           paid > total
         ) {
-          onError("กรุณาตรวจจำนวนงวดทั้งหมดและงวดที่จ่ายแล้วให้ถูกต้อง");
+          onError("Check total installments and paid installments.");
           return;
         }
         extra = { installmentsTotal: total, installmentsPaid: paid };
@@ -313,7 +313,7 @@ export function BillForm({
     }
 
     if (amountInMinorUnits === null) {
-      onError("กรุณาตรวจชื่อบริการ ยอดเงิน และวันที่ก่อนบันทึก");
+      onError("Check the bill name, amount, and dates before saving.");
       return;
     }
 
@@ -329,7 +329,7 @@ export function BillForm({
     };
 
     if (!isValidStoredBill(item)) {
-      onError("กรุณาตรวจชื่อบริการ ยอดเงิน และวันที่ก่อนบันทึก");
+      onError("Check the bill name, amount, and dates before saving.");
       return;
     }
 
@@ -337,10 +337,13 @@ export function BillForm({
   }
 
   return (
-    <form className="manual" onSubmit={handleSubmit}>
-      <h3>{editing ? "แก้ไขบริการ" : "เพิ่มบริการ"}</h3>
+    <form className="manual desk-form" onSubmit={handleSubmit}>
+      <div className="desk-form-head">
+        <h3>{editing ? "Edit bill" : "Add bill"}</h3>
+        <p>Amounts are stored in exact minor units and never mixed across currencies.</p>
+      </div>
       <label>
-        ชื่อบริการ
+        Bill name
         <input
           name="name"
           ref={nameInput}
@@ -351,7 +354,7 @@ export function BillForm({
         />
       </label>
       <label>
-        รอบบิล
+        Billing cycle
         <select
           name="cycle"
           value={cycle}
@@ -367,12 +370,12 @@ export function BillForm({
       {cycle !== "custom_dates" && (
         <label>
           {cycle === "installments"
-            ? "ยอดต่อรอบ (ต่องวด)"
+            ? "Amount per bill (per installment)"
             : cycle === "variable"
-              ? "ยอดต่อรอบ (ประมาณการ)"
+              ? "Amount per bill (estimate)"
               : cycle === "one_time"
-                ? "ยอดต่อรอบ (จ่ายครั้งเดียว)"
-                : "ยอดต่อรอบ"}
+                ? "Amount per bill (one-time)"
+                : "Amount per bill"}
           <input
             name="amount"
             type="number"
@@ -386,7 +389,7 @@ export function BillForm({
         </label>
       )}
       <label>
-        สกุลเงิน
+        Currency
         <select
           name="currency"
           value={currency}
@@ -399,7 +402,7 @@ export function BillForm({
 
       {(cycle === "every_n_months" || cycle === "every_n_years") && (
         <label>
-          {cycle === "every_n_months" ? "ทุกกี่เดือน (N)" : "ทุกกี่ปี (N)"}
+          {cycle === "every_n_months" ? "Every how many months (N)" : "Every how many years (N)"}
           <input
             name="cycleInterval"
             type="number"
@@ -416,7 +419,7 @@ export function BillForm({
       {cycle === "installments" && (
         <>
           <label>
-            จำนวนงวดทั้งหมด
+            Total installments
             <input
               name="installmentsTotal"
               type="number"
@@ -429,7 +432,7 @@ export function BillForm({
             />
           </label>
           <label>
-            จ่ายแล้วกี่งวด
+            Installments paid
             <input
               name="installmentsPaid"
               type="number"
@@ -446,11 +449,11 @@ export function BillForm({
 
       {cycle === "variable" && (
         <fieldset className="formSection">
-          <legend>ยอด 3 รอบล่าสุด (ไม่บังคับ · ระบบจะเฉลี่ยเป็นประมาณการ)</legend>
+          <legend>Last 3 bills (optional · averaged as your estimate)</legend>
           <div className="variableGrid">
             {([0, 1, 2] as const).map((idx) => (
               <label key={idx}>
-                รอบล่าสุดที่ {idx + 1}
+                Recent bill {idx + 1}
                 <input
                   name={`variableRecent${idx + 1}`}
                   type="number"
@@ -465,8 +468,9 @@ export function BillForm({
           </div>
           {variablePreviewAvg !== null && (
             <small className="formHint">
-              ประมาณการจาก {parsedRecentPreview.length} รอบล่าสุด:{" "}
-              {money(variablePreviewAvg / 100, currency)}/เดือน
+              Estimate from {parsedRecentPreview.length} recent{" "}
+              {parsedRecentPreview.length === 1 ? "bill" : "bills"}:{" "}
+              {money(variablePreviewAvg / 100, currency)}/mo
             </small>
           )}
         </fieldset>
@@ -474,19 +478,19 @@ export function BillForm({
 
       {cycle === "custom_dates" && (
         <fieldset className="formSection">
-          <legend>กำหนดวันจ่ายและยอดต่อปี</legend>
+          <legend>Custom yearly dates & amounts</legend>
           <div className="customDatesList">
             {customRows.map((row, idx) => (
               <div key={row.id} className="customDateRow">
                 <label>
-                  เดือน (รายการ {idx + 1})
+                  Month (entry {idx + 1})
                   <select
                     value={row.month}
                     onChange={(event) =>
                       updateCustomRow(row.id, { month: Number(event.target.value) })
                     }
                   >
-                    {THAI_MONTHS.map((label, monthIndex) => (
+                    {MONTHS.map((label, monthIndex) => (
                       <option key={label} value={monthIndex + 1}>
                         {label}
                       </option>
@@ -494,7 +498,7 @@ export function BillForm({
                   </select>
                 </label>
                 <label>
-                  วันที่ (รายการ {idx + 1})
+                  Day (entry {idx + 1})
                   <input
                     type="number"
                     min={1}
@@ -508,7 +512,7 @@ export function BillForm({
                   />
                 </label>
                 <label>
-                  ยอด (รายการ {idx + 1})
+                  Amount (entry {idx + 1})
                   <input
                     type="number"
                     min=".01"
@@ -525,7 +529,7 @@ export function BillForm({
                   <button
                     type="button"
                     className="iconButton"
-                    aria-label={`ลบวันจ่ายรายการ ${idx + 1}`}
+                    aria-label={`Remove custom date ${idx + 1}`}
                     onClick={() => removeCustomRow(row.id)}
                   >
                     <TrashIcon />
@@ -542,16 +546,16 @@ export function BillForm({
               onClick={addCustomRow}
             >
               <PlusIcon />
-              เพิ่มวันจ่าย
+              Add date
             </button>
             {customPreviewSum > 0 && (
               <small className="formHint">
-                รวมทั้งปี {money(customPreviewSum / 100, currency)} · เฉลี่ย{" "}
+                Yearly total {money(customPreviewSum / 100, currency)} · average{" "}
                 {money(
                   roundHalfUpMinorUnits(BigInt(customPreviewSum), BigInt(12)) / 100,
                   currency,
                 )}
-                /เดือน
+                /mo
               </small>
             )}
           </div>
@@ -560,7 +564,7 @@ export function BillForm({
 
       {cycle !== "custom_dates" && (
         <label>
-          วันเรียกเก็บครั้งถัดไป (ไม่บังคับ)
+          Next billing date (optional)
           <input
             name="nextBillingDate"
             type="date"
@@ -569,7 +573,7 @@ export function BillForm({
           />
           {trialEndDate && (
             <small className="formHint">
-              กรอกวันเริ่มเก็บเงินจริงหลังหมดช่วงทดลองใช้
+              Enter the first real charge date after the trial ends.
             </small>
           )}
         </label>
@@ -577,7 +581,7 @@ export function BillForm({
 
       {cycle !== "one_time" && (
         <label>
-          วันสิ้นสุดทดลองใช้ (ไม่บังคับ)
+          Trial end date (optional)
           <input
             name="trialEndDate"
             type="date"
@@ -585,7 +589,7 @@ export function BillForm({
             onChange={(event) => setTrialEndDate(event.target.value)}
           />
           <small className="formHint">
-            เก็บแยกจากวันเริ่มเก็บเงินจริง เพื่อเตือนก่อนเริ่มตัดเงิน
+            Stored separately from the first charge date so you get warned first.
           </small>
         </label>
       )}
@@ -597,7 +601,7 @@ export function BillForm({
       )}
       <div className="actions">
         <button disabled={busy || stale} className="primary">
-          บันทึกบริการ
+          Save bill
         </button>
         <button
           type="button"
@@ -605,7 +609,7 @@ export function BillForm({
           className="secondary"
           onClick={onCancel}
         >
-          ยกเลิก
+          Cancel
         </button>
       </div>
     </form>

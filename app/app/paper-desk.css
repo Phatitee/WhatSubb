@@ -1,0 +1,1780 @@
+/* Paper Desk design tokens — swap colors, type, or rhythm in one block. */
+.paper-desk {
+  color-scheme: light;
+
+  /* Real-object palette: archival desk blotter, thermal-paper white, carbon printer ink, vermilion rubber stamp */
+  --desk-bg: #f1f0eb;
+  --desk-paper: #fcfcfa;
+  --desk-paper-alt: #e8e7e0;
+  --desk-ink: #16171a;
+  --desk-ink-muted: #555860;
+  --desk-ink-faint: #7c8089;
+  --desk-rule: #d5d3ca;
+  --desk-rule-strong: #9c998e;
+  --desk-stamp: #c8331f;
+  --desk-stamp-ink: #a82716;
+  --desk-stamp-soft: #fae9e6;
+  --desk-trial: #87570e;
+  --desk-trial-soft: #f6eedc;
+
+  /* Typography */
+  --desk-font-display: "Fraunces Variable", "Iowan Old Style", serif;
+  --desk-font-body: "IBM Plex Sans", "Noto Sans Thai Variable", system-ui, sans-serif;
+  --desk-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Rhythm & motion */
+  --desk-max: 1200px;
+  --desk-gutter: clamp(14px, 4vw, 48px);
+  --desk-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --desk-tooth: 10px;
+
+  /* Map shared globals tokens inside /app/ so BillForm and AccountMenu match Paper Desk even in OS dark mode */
+  --bg: var(--desk-bg);
+  --surface: var(--desk-paper);
+  --ink: var(--desk-ink);
+  --muted: var(--desk-ink-muted);
+  --accent: var(--desk-stamp);
+  --line: var(--desk-rule);
+  --soft: var(--desk-paper-alt);
+  --tint: var(--desk-stamp-soft);
+
+  min-height: 100svh;
+  background: var(--desk-bg);
+  color: var(--desk-ink);
+  font-family: var(--desk-font-body);
+  font-size: 15px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.paper-desk h1,
+.paper-desk h2,
+.paper-desk h3,
+.paper-desk p,
+.paper-desk dl,
+.paper-desk dd {
+  margin: 0;
+}
+
+.paper-desk a:focus-visible,
+.paper-desk button:focus-visible,
+.paper-desk input:focus-visible,
+.paper-desk select:focus-visible,
+.paper-desk [tabindex="-1"]:focus-visible {
+  outline: 2px solid var(--desk-stamp);
+  outline-offset: 2px;
+}
+
+.desk-wrap {
+  width: min(var(--desk-max), calc(100% - var(--desk-gutter) * 2));
+  margin-inline: auto;
+}
+
+/* Header */
+.desk-header {
+  border-bottom: 1px solid var(--desk-rule-strong);
+  background: var(--desk-bg);
+}
+
+.desk-header-inner {
+  min-height: 66px;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.paper-desk .brand {
+  font-family: var(--desk-font-display);
+  font-variation-settings: "opsz" 48, "SOFT" 40, "WONK" 1;
+  font-size: 24px;
+  font-weight: 620;
+  letter-spacing: -0.04em;
+  gap: 9px;
+  color: var(--desk-ink);
+}
+
+.paper-desk .brandMark {
+  width: 32px;
+  height: 32px;
+  border-radius: 3px;
+  background: var(--desk-ink);
+  color: var(--desk-paper);
+}
+
+.paper-desk .brandMark svg {
+  width: 19px;
+  height: 19px;
+}
+
+.desk-nav {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  gap: 22px;
+  margin-right: auto;
+}
+
+.desk-nav a {
+  display: inline-flex;
+  align-items: center;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--desk-ink-muted);
+  border-bottom: 2px solid transparent;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.desk-nav a:hover {
+  color: var(--desk-ink);
+}
+
+.desk-nav a[aria-current="page"] {
+  color: var(--desk-ink);
+  border-bottom-color: var(--desk-stamp);
+}
+
+.desk-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.paper-desk .accountTrigger {
+  min-height: 40px;
+  padding: 6px 11px;
+  border-radius: 2px;
+  border: 1px solid var(--desk-rule-strong);
+  background: transparent;
+  color: var(--desk-ink);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.paper-desk .accountTrigger:hover {
+  background: var(--desk-paper);
+  border-color: var(--desk-ink);
+}
+
+.paper-desk .accountDropdown {
+  border-radius: 2px;
+  border: 1px solid var(--desk-ink);
+  background: var(--desk-paper);
+  box-shadow: 0 10px 26px rgba(22, 23, 26, 0.14);
+}
+
+.paper-desk .accountMenuItem {
+  border-radius: 2px;
+  font-size: 13.5px;
+}
+
+.desk-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 7px 14px;
+  border: 1px solid var(--desk-ink);
+  border-radius: 2px;
+  background: var(--desk-ink);
+  color: var(--desk-paper);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.desk-add:hover:not(:disabled) {
+  background: var(--desk-stamp);
+  border-color: var(--desk-stamp);
+}
+
+/* Main & intro */
+.desk-main {
+  padding-block: clamp(26px, 4vw, 44px) 56px;
+}
+
+.desk-intro {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--desk-rule-strong);
+  margin-bottom: 28px;
+}
+
+.desk-intro-copy {
+  min-width: 0;
+}
+
+.desk-intro h1 {
+  font-family: var(--desk-font-display);
+  font-variation-settings: "opsz" 72, "SOFT" 45, "WONK" 1;
+  font-size: clamp(34px, 4.6vw, 54px);
+  font-weight: 560;
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+  color: var(--desk-ink);
+}
+
+.desk-headline {
+  margin-top: 9px;
+  font-size: clamp(15px, 1.5vw, 17px);
+  color: var(--desk-ink-muted);
+  max-width: 62ch;
+}
+
+.desk-today-stamp {
+  flex: none;
+  font-family: var(--desk-font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--desk-ink-muted);
+  padding: 6px 10px;
+  border: 1px solid var(--desk-rule-strong);
+  background: var(--desk-paper);
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-alert,
+.desk-notice {
+  margin: 0 0 18px;
+  border-radius: 2px;
+  border: 1px solid var(--desk-rule-strong);
+  background: var(--desk-paper);
+  padding: 12px 15px;
+  font-size: 14px;
+}
+
+.desk-alert {
+  border-left: 3px solid var(--desk-stamp);
+  color: var(--desk-stamp-ink);
+}
+
+.desk-reload {
+  margin-bottom: 20px;
+  border-radius: 2px;
+}
+
+.desk-loading {
+  font-family: var(--desk-font-mono);
+  font-size: 13px;
+  color: var(--desk-ink-muted);
+  padding: 20px 0;
+}
+
+/* Form overrides inside Paper Desk */
+.paper-desk .desk-form {
+  margin: 0 0 28px;
+  padding: clamp(18px, 3vw, 28px);
+  border: 1px solid var(--desk-ink);
+  border-radius: 2px;
+  background: var(--desk-paper);
+}
+
+.desk-form-head {
+  grid-column: 1 / -1;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed var(--desk-rule-strong);
+}
+
+.desk-form-head h3 {
+  font-family: var(--desk-font-display);
+  font-variation-settings: "opsz" 36, "SOFT" 40, "WONK" 1;
+  font-size: 24px;
+  font-weight: 580;
+}
+
+.desk-form-head p {
+  margin-top: 3px;
+  font-size: 13px;
+  color: var(--desk-ink-muted);
+}
+
+.paper-desk .desk-form label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.paper-desk .desk-form input,
+.paper-desk .desk-form select {
+  border-radius: 2px;
+  border: 1px solid var(--desk-rule-strong);
+  background: var(--desk-bg);
+  color: var(--desk-ink);
+  font-weight: 400;
+}
+
+.paper-desk .desk-form input[type="number"],
+.paper-desk .desk-form input[type="date"] {
+  font-family: var(--desk-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.paper-desk .desk-form .primary,
+.paper-desk .desk-form .secondary {
+  border-radius: 2px;
+  min-height: 44px;
+}
+
+.paper-desk .desk-form .primary {
+  background: var(--desk-ink);
+  color: var(--desk-paper);
+}
+
+.paper-desk .desk-form .primary:hover:not(:disabled) {
+  background: var(--desk-stamp);
+  transform: none;
+}
+
+.paper-desk .desk-form .secondary:hover:not(:disabled) {
+  transform: none;
+  border-color: var(--desk-ink);
+}
+
+/* Shared icon button & brand logo */
+.desk-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--desk-rule);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--desk-ink);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.desk-icon:hover:not(:disabled) {
+  border-color: var(--desk-ink);
+  background: var(--desk-paper);
+}
+
+.desk-logo {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 2px;
+  background: var(--desk-paper);
+  color: var(--desk-ink);
+  font-family: var(--desk-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.desk-logo[data-kind="monogram"] {
+  background: var(--desk-paper-alt);
+  border: 1px solid var(--desk-rule);
+  color: var(--desk-ink);
+}
+
+.desk-logo img {
+  display: block;
+  width: 17px;
+  height: 17px;
+  object-fit: contain;
+}
+
+/* Overview: flat hairline calendar + signature thermal-receipt roll */
+.desk-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.82fr) minmax(300px, 1fr);
+  gap: clamp(24px, 3.6vw, 44px);
+  align-items: start;
+}
+
+.desk-calendar {
+  min-width: 0;
+}
+
+.desk-calendar-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.desk-calendar-head h2 {
+  font-family: var(--desk-font-display);
+  font-variation-settings: "opsz" 48, "SOFT" 45, "WONK" 1;
+  font-size: clamp(24px, 2.8vw, 34px);
+  font-weight: 560;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+}
+
+.desk-calendar-sub {
+  margin-top: 3px;
+  font-family: var(--desk-font-mono);
+  font-size: 11.5px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-month-nav {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.desk-today {
+  min-height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--desk-rule);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--desk-ink);
+  font-family: var(--desk-font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.desk-today:hover {
+  border-color: var(--desk-ink);
+  background: var(--desk-paper);
+}
+
+.desk-calendar-window {
+  overflow: hidden;
+  border-top: 2px solid var(--desk-ink);
+  border-bottom: 1px solid var(--desk-rule-strong);
+}
+
+.desk-calendar-sheet[data-direction="next"] {
+  animation: desk-slide-next 240ms var(--desk-ease) both;
+}
+
+.desk-calendar-sheet[data-direction="previous"] {
+  animation: desk-slide-prev 240ms var(--desk-ease) both;
+}
+
+@keyframes desk-slide-next {
+  from {
+    opacity: 0.35;
+    transform: translateX(22px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes desk-slide-prev {
+  from {
+    opacity: 0.35;
+    transform: translateX(-22px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.desk-weekdays,
+.desk-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.desk-weekdays {
+  border-bottom: 1px solid var(--desk-rule-strong);
+  font-family: var(--desk-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--desk-ink-muted);
+}
+
+.desk-weekdays > span {
+  padding: 8px 7px;
+}
+
+.desk-days {
+  background: var(--desk-paper);
+}
+
+.desk-day {
+  min-width: 0;
+  min-height: 82px;
+  padding: 6px 5px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-right: 1px solid var(--desk-rule);
+  border-bottom: 1px solid var(--desk-rule);
+  background: var(--desk-paper);
+}
+
+.desk-day:nth-child(7n) {
+  border-right: 0;
+}
+
+.desk-day:nth-last-child(-n + 7) {
+  border-bottom: 0;
+}
+
+.desk-day:is(:nth-child(7n), :nth-child(7n - 1)) {
+  background: color-mix(in srgb, var(--desk-bg) 55%, var(--desk-paper));
+}
+
+.desk-day[data-outside] {
+  background: var(--desk-bg);
+  color: var(--desk-ink-faint);
+}
+
+.desk-day time {
+  align-self: flex-start;
+  font-family: var(--desk-font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 3px 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-day time[aria-current="date"] {
+  background: var(--desk-stamp);
+  color: var(--desk-paper);
+  font-weight: 700;
+  border-radius: 2px;
+}
+
+.desk-chip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 4px 3px 5px;
+  border: 0;
+  border-left: 2px solid var(--desk-ink);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--desk-bg) 68%, var(--desk-paper));
+  color: var(--desk-ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  text-align: left;
+  transition: background-color 130ms ease, transform 130ms var(--desk-ease);
+}
+
+.desk-chip:focus-visible {
+  outline-offset: -1px;
+}
+
+.desk-chip:hover {
+  background: var(--desk-paper-alt);
+  transform: translateY(-1px);
+}
+
+.desk-chip[data-tone="late"] {
+  border-left-color: var(--desk-stamp);
+  background: var(--desk-stamp-soft);
+  color: var(--desk-stamp-ink);
+}
+
+.desk-chip[data-tone="trial"] {
+  border-left-color: var(--desk-trial);
+  background: var(--desk-trial-soft);
+  color: var(--desk-trial);
+}
+
+.desk-chip[data-tone="today"] {
+  border-left-color: var(--desk-stamp);
+}
+
+.desk-chip .desk-logo {
+  width: 18px;
+  height: 18px;
+  font-size: 9px;
+}
+
+.desk-chip .desk-logo img {
+  width: 14px;
+  height: 14px;
+}
+
+.desk-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desk-calendar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 10px;
+  font-family: var(--desk-font-mono);
+  font-size: 11px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-calendar-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.desk-calendar-legend i {
+  width: 8px;
+  height: 2px;
+  display: inline-block;
+  background: var(--desk-ink);
+}
+
+.desk-calendar-legend i[data-tone="late"] {
+  background: var(--desk-stamp);
+}
+
+.desk-calendar-legend i[data-tone="trial"] {
+  background: var(--desk-trial);
+}
+
+/* Signature metaphor: Thermal-Receipt Roll (Next 30 days) */
+.desk-agenda {
+  position: relative;
+  min-width: 0;
+  margin-block: var(--desk-tooth);
+  padding: 20px 20px 18px;
+  background: var(--desk-paper);
+  border-inline: 1px solid var(--desk-rule);
+  filter: drop-shadow(0 6px 14px rgba(22, 23, 26, 0.08));
+}
+
+.desk-agenda::before,
+.desk-agenda::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  height: var(--desk-tooth);
+  pointer-events: none;
+}
+
+.desk-agenda::before {
+  bottom: 100%;
+  background:
+    linear-gradient(45deg, var(--desk-paper) 25%, transparent 25%) -5px 0 / 10px 10px,
+    linear-gradient(315deg, var(--desk-paper) 25%, transparent 25%) -5px 0 / 10px 10px;
+}
+
+.desk-agenda::after {
+  top: 100%;
+  background:
+    linear-gradient(135deg, var(--desk-paper) 25%, transparent 25%) -5px 0 / 10px 10px,
+    linear-gradient(225deg, var(--desk-paper) 25%, transparent 25%) -5px 0 / 10px 10px;
+}
+
+.desk-roll-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--desk-font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  color: var(--desk-ink-faint);
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--desk-rule-strong);
+}
+
+.desk-agenda-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 0 12px;
+  border-bottom: 1px dashed var(--desk-rule-strong);
+}
+
+.desk-agenda-head h2 {
+  font-family: var(--desk-font-display);
+  font-variation-settings: "opsz" 36, "SOFT" 40, "WONK" 1;
+  font-size: 24px;
+  font-weight: 580;
+  line-height: 1.05;
+  letter-spacing: -0.025em;
+}
+
+.desk-agenda-head p {
+  font-family: var(--desk-font-mono);
+  font-size: 11px;
+  color: var(--desk-ink-muted);
+  white-space: nowrap;
+}
+
+.desk-roll-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+}
+
+.desk-roll-list li + li {
+  border-top: 1px dotted var(--desk-rule);
+}
+
+.desk-roll-list button {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) minmax(8px, 0.35fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--desk-ink);
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.desk-roll-list button:hover {
+  background: color-mix(in srgb, var(--desk-bg) 70%, var(--desk-paper));
+}
+
+.desk-agenda-name {
+  min-width: 0;
+}
+
+.desk-agenda-name strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.desk-agenda-name small {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--desk-font-mono);
+  font-size: 11px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-agenda-name small[data-tone="late"] {
+  color: var(--desk-stamp);
+  font-weight: 600;
+}
+
+.desk-agenda-name small[data-tone="trial"] {
+  color: var(--desk-trial);
+  font-weight: 500;
+}
+
+.desk-agenda-name small[data-tone="today"] {
+  color: var(--desk-stamp-ink);
+  font-weight: 600;
+}
+
+.desk-roll-leader {
+  align-self: end;
+  margin-bottom: 11px;
+  border-bottom: 1px dotted var(--desk-rule-strong);
+}
+
+.desk-agenda-amount {
+  text-align: right;
+  white-space: nowrap;
+  font-family: var(--desk-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-agenda-amount strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.desk-agenda-amount .desk-trial-zero {
+  color: var(--desk-trial);
+  font-weight: 500;
+}
+
+.desk-agenda-amount time {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-roll-totals {
+  border-top: 1px dashed var(--desk-rule-strong);
+  padding: 12px 2px 4px;
+  display: grid;
+  gap: 5px;
+}
+
+.desk-roll-subtotal {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--desk-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-roll-subtotal span {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--desk-ink-muted);
+}
+
+.desk-roll-subtotal strong {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.desk-agenda-empty {
+  padding: 24px 2px;
+  font-family: var(--desk-font-mono);
+  font-size: 12.5px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-roll-foot {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--desk-rule);
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  font-family: var(--desk-font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: var(--desk-ink-faint);
+}
+
+.desk-roll-barcode {
+  display: block;
+  width: 112px;
+  height: 16px;
+  opacity: 0.55;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--desk-ink) 0 2px,
+    transparent 2px 4px,
+    var(--desk-ink) 4px 5px,
+    transparent 5px 8px,
+    var(--desk-ink) 8px 11px,
+    transparent 11px 14px
+  );
+}
+
+/* Insights band: Monthly average + 12-month hanging receipt rail (NO boxes-in-boxes) */
+.desk-insights {
+  display: grid;
+  grid-template-columns: minmax(270px, 0.85fr) minmax(0, 1.55fr);
+  gap: clamp(28px, 4vw, 52px);
+  margin-top: 44px;
+  padding-top: 30px;
+  border-top: 1px solid var(--desk-rule-strong);
+  align-items: start;
+}
+
+.desk-section-head h2 {
+  font-family: var(--desk-font-display);
+  font-variation-settings: "opsz" 48, "SOFT" 42, "WONK" 1;
+  font-size: clamp(23px, 2.4vw, 30px);
+  font-weight: 560;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+}
+
+.desk-section-head p {
+  margin-top: 5px;
+  font-size: 14px;
+  color: var(--desk-ink-muted);
+}
+
+/* Monthly average */
+.desk-average {
+  min-width: 0;
+}
+
+.desk-average-currency {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--desk-rule);
+}
+
+.desk-average-total {
+  font-family: var(--desk-font-mono);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.desk-average-total strong {
+  font-size: clamp(26px, 2.8vw, 34px);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.desk-average-total small {
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--desk-ink-muted);
+}
+
+.paper-desk .desk-category-list {
+  margin-top: 16px;
+  display: grid;
+  gap: 11px;
+}
+
+.desk-category-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 12px;
+  align-items: baseline;
+}
+
+.desk-category-row dt {
+  font-size: 13.5px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-category-row dd {
+  font-family: var(--desk-font-mono);
+  font-size: 13.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--desk-ink);
+}
+
+.desk-category-rule {
+  grid-column: 1 / -1;
+  height: 2px;
+  background: var(--desk-rule);
+}
+
+.desk-category-rule i {
+  display: block;
+  height: 100%;
+  width: var(--share, 0%);
+  background: var(--desk-ink);
+}
+
+/* 12-month forecast: hanging receipt lengths */
+.desk-forecast {
+  min-width: 0;
+}
+
+.desk-forecast-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.desk-currencies {
+  display: inline-flex;
+  border: 1px solid var(--desk-rule-strong);
+  border-radius: 2px;
+  background: var(--desk-paper);
+  flex: none;
+}
+
+.desk-currencies button {
+  min-height: 36px;
+  padding: 4px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--desk-ink-muted);
+  font-family: var(--desk-font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+.desk-currencies button + button {
+  border-left: 1px solid var(--desk-rule);
+}
+
+.desk-currencies button[aria-pressed="true"] {
+  background: var(--desk-ink);
+  color: var(--desk-paper);
+}
+
+.desk-forecast-months {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 6px;
+  border-top: 2px solid var(--desk-ink);
+}
+
+.desk-forecast-months li {
+  min-width: 0;
+}
+
+.desk-slip-btn {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--desk-ink);
+  text-align: center;
+}
+
+.desk-slip-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px;
+  padding: 7px 0 6px;
+  font-family: var(--desk-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--desk-ink-muted);
+}
+
+.desk-slip-head small {
+  font-size: 9px;
+  color: var(--desk-ink-faint);
+}
+
+.desk-slip-btn[data-peak] .desk-slip-head {
+  color: var(--desk-stamp);
+}
+
+.desk-slip-track {
+  display: flex;
+  align-items: flex-start;
+  height: 158px;
+  width: 100%;
+}
+
+.desk-slip-paper {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: var(--slip-length, 24%);
+  padding: 6px 2px 11px;
+  background: var(--desk-paper);
+  border-inline: 1px solid var(--desk-rule);
+  border-top: 1px solid var(--desk-rule-strong);
+  transition: transform 150ms var(--desk-ease), border-color 140ms ease;
+}
+
+.desk-slip-paper::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  top: 100%;
+  height: 6px;
+  background:
+    linear-gradient(135deg, var(--desk-paper) 25%, transparent 25%) -3px 0 / 6px 6px,
+    linear-gradient(225deg, var(--desk-paper) 25%, transparent 25%) -3px 0 / 6px 6px;
+}
+
+.desk-slip-btn:hover .desk-slip-paper,
+.desk-slip-btn:focus-visible .desk-slip-paper {
+  transform: translateY(3px);
+  border-inline-color: var(--desk-ink);
+}
+
+.desk-slip-btn[data-empty] .desk-slip-paper {
+  background: transparent;
+  border-inline-style: dashed;
+  border-top-style: dashed;
+}
+
+.desk-slip-btn[data-empty] .desk-slip-paper::after {
+  display: none;
+}
+
+.desk-slip-btn[data-high] .desk-slip-paper {
+  border-top: 2px solid var(--desk-stamp);
+  border-inline-color: color-mix(in srgb, var(--desk-stamp) 35%, var(--desk-rule));
+}
+
+.desk-slip-btn[data-peak] .desk-slip-paper {
+  background: var(--desk-stamp-soft);
+  border-top: 3px solid var(--desk-stamp);
+  border-inline-color: color-mix(in srgb, var(--desk-stamp) 50%, var(--desk-rule));
+}
+
+.desk-slip-btn[data-peak] .desk-slip-paper::after {
+  background:
+    linear-gradient(135deg, var(--desk-stamp-soft) 25%, transparent 25%) -3px 0 / 6px 6px,
+    linear-gradient(225deg, var(--desk-stamp-soft) 25%, transparent 25%) -3px 0 / 6px 6px;
+}
+
+.desk-peak-tag {
+  margin-bottom: auto;
+  display: inline-block;
+  padding: 1px 3px;
+  border: 1.5px solid var(--desk-stamp);
+  color: var(--desk-stamp);
+  font-family: var(--desk-font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  transform: rotate(var(--stamp-angle, -3deg));
+}
+
+.desk-slip-amount {
+  font-family: var(--desk-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  color: var(--desk-ink-muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desk-slip-btn[data-high] .desk-slip-amount,
+.desk-slip-btn[data-peak] .desk-slip-amount {
+  color: var(--desk-stamp-ink);
+  font-weight: 700;
+}
+
+.desk-forecast-key {
+  margin-top: 14px;
+  font-family: var(--desk-font-mono);
+  font-size: 11.5px;
+  color: var(--desk-ink-muted);
+}
+
+/* Full bill list: hairline ledger where amounts lead */
+.desk-bills {
+  margin-top: 46px;
+  padding-top: 28px;
+  border-top: 2px solid var(--desk-ink);
+}
+
+.desk-bills-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.desk-bills-head h2 {
+  font-family: var(--desk-font-display);
+  font-variation-settings: "opsz" 48, "SOFT" 42, "WONK" 1;
+  font-size: clamp(24px, 2.6vw, 32px);
+  font-weight: 560;
+  letter-spacing: -0.025em;
+}
+
+.desk-bills-count {
+  font-family: var(--desk-font-mono);
+  font-size: 12px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-bills-empty {
+  padding: 20px 0;
+  border-top: 1px solid var(--desk-rule);
+  color: var(--desk-ink-muted);
+}
+
+.paper-desk .billList article.desk-bill {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 2px;
+  border-top: 1px solid var(--desk-rule);
+}
+
+.paper-desk .billList article.desk-bill:last-child {
+  border-bottom: 1px solid var(--desk-rule);
+}
+
+.desk-bill[data-closed] {
+  opacity: 0.6;
+}
+
+.desk-bill-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.desk-bill-info .desk-logo {
+  width: 30px;
+  height: 30px;
+  font-size: 11px;
+}
+
+.desk-bill-info .desk-logo img {
+  width: 20px;
+  height: 20px;
+}
+
+.desk-bill-title {
+  min-width: 0;
+}
+
+.desk-bill-title strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.desk-bill-title small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-bill-date {
+  min-width: 0;
+  font-size: 13.5px;
+  color: var(--desk-ink);
+}
+
+.desk-bill-date time,
+.desk-bill-date strong {
+  display: block;
+  font-family: var(--desk-font-mono);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.desk-bill-date time[data-overdue] {
+  color: var(--desk-stamp);
+  font-weight: 600;
+}
+
+.desk-bill-date strong[data-tone="trial"] {
+  color: var(--desk-trial);
+}
+
+.desk-bill-date small,
+.desk-bill-muted {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-bill-amount {
+  text-align: right;
+  white-space: nowrap;
+  font-family: var(--desk-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-bill-amount strong {
+  display: block;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.desk-bill-amount strong small {
+  display: inline;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--desk-ink-muted);
+}
+
+.desk-bill-amount > small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-bill-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Torn thermal receipt modal + hand-stamped rubber seal */
+.desk-receipt {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  padding: 20px;
+  background: transparent;
+  color: var(--desk-ink);
+  overflow: auto;
+}
+
+.desk-receipt[open] {
+  display: grid;
+  place-items: center;
+}
+
+.desk-receipt::backdrop {
+  background: rgba(22, 23, 26, 0.42);
+}
+
+.desk-receipt-paper {
+  position: relative;
+  width: min(390px, 100%);
+  margin-block: var(--desk-tooth);
+  padding: 20px 22px 22px;
+  background: var(--desk-paper);
+  border-inline: 1px solid var(--desk-rule-strong);
+  filter: drop-shadow(0 18px 34px rgba(22, 23, 26, 0.24));
+}
+
+.desk-receipt-paper::before,
+.desk-receipt-paper::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  height: var(--desk-tooth);
+  pointer-events: none;
+}
+
+.desk-receipt-paper::before {
+  bottom: 100%;
+  background:
+    linear-gradient(45deg, var(--desk-paper) 25%, transparent 25%) -5px 0 / 10px 10px,
+    linear-gradient(315deg, var(--desk-paper) 25%, transparent 25%) -5px 0 / 10px 10px;
+}
+
+.desk-receipt-paper::after {
+  top: 100%;
+  background:
+    linear-gradient(135deg, var(--desk-paper) 25%, transparent 25%) -5px 0 / 10px 10px,
+    linear-gradient(225deg, var(--desk-paper) 25%, transparent 25%) -5px 0 / 10px 10px;
+}
+
+.desk-receipt-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px dashed var(--desk-rule-strong);
+  font-family: var(--desk-font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: var(--desk-ink-faint);
+}
+
+.desk-receipt-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 0 14px;
+}
+
+.desk-receipt-head .desk-logo {
+  width: 38px;
+  height: 38px;
+  font-size: 13px;
+}
+
+.desk-receipt-head .desk-logo img {
+  width: 24px;
+  height: 24px;
+}
+
+.desk-receipt-head h2 {
+  font-family: var(--desk-font-display);
+  font-variation-settings: "opsz" 48, "SOFT" 45, "WONK" 1;
+  font-size: 28px;
+  font-weight: 580;
+  line-height: 1.06;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+
+.desk-receipt-lead {
+  margin-top: 5px;
+  font-size: 13.5px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-receipt-ledger {
+  border-top: 1px dashed var(--desk-rule-strong);
+  border-bottom: 1px dashed var(--desk-rule-strong);
+  padding: 12px 0;
+  display: grid;
+  gap: 9px;
+}
+
+.desk-receipt-ledger > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.desk-receipt-ledger dt {
+  font-family: var(--desk-font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--desk-ink-muted);
+}
+
+.desk-receipt-ledger dd {
+  font-family: var(--desk-font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-receipt-ledger dd[data-tone="late"] {
+  color: var(--desk-stamp);
+  font-weight: 600;
+}
+
+.desk-receipt-ledger dd[data-tone="trial"] {
+  color: var(--desk-trial);
+  font-weight: 600;
+}
+
+.desk-receipt-total {
+  margin-top: 5px;
+  padding-top: 10px;
+  border-top: 1px dotted var(--desk-rule-strong);
+}
+
+.desk-receipt-total dd {
+  font-size: 21px;
+  font-weight: 700;
+}
+
+.desk-receipt-total dd span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--desk-ink-muted);
+}
+
+/* Hand-stamped rubber seal — rotated slightly with deterministic per-bill variance */
+.desk-stamp {
+  display: inline-block;
+  margin-top: 16px;
+  padding: 5px 12px;
+  border: 2px solid var(--desk-stamp);
+  outline: 1px solid var(--desk-stamp);
+  outline-offset: -5px;
+  color: var(--desk-stamp);
+  font-family: var(--desk-font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  opacity: 0.9;
+  transform: rotate(var(--stamp-angle, -3.5deg));
+  animation: desk-stamp-press 260ms var(--desk-ease) both;
+}
+
+@keyframes desk-stamp-press {
+  from {
+    opacity: 0;
+    transform: rotate(calc(var(--stamp-angle, -3.5deg) - 6deg)) scale(1.25);
+  }
+  to {
+    opacity: 0.9;
+    transform: rotate(var(--stamp-angle, -3.5deg)) scale(1);
+  }
+}
+
+.desk-receipt-actions {
+  margin-top: 16px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.desk-receipt-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 12px;
+  border: 1px solid var(--desk-rule-strong);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--desk-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.desk-receipt-edit:hover {
+  border-color: var(--desk-ink);
+  background: var(--desk-bg);
+}
+
+.desk-footer {
+  padding-block: 18px 34px;
+  color: var(--desk-ink-faint);
+  font-size: 12px;
+}
+
+/* Responsive */
+@media (max-width: 960px) {
+  .desk-overview,
+  .desk-insights {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .desk-forecast-months {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    row-gap: 14px;
+    border-top: 0;
+  }
+
+  .desk-forecast-months li {
+    border-top: 2px solid var(--desk-ink);
+  }
+
+  .desk-slip-track {
+    height: 112px;
+  }
+}
+
+@media (max-width: 680px) {
+  .desk-wrap {
+    width: calc(100% - 24px);
+  }
+
+  .desk-header-inner {
+    min-height: 58px;
+    gap: 10px;
+  }
+
+  .paper-desk .brand {
+    font-size: 20px;
+    gap: 7px;
+    margin-right: auto;
+  }
+
+  .paper-desk .brandMark {
+    width: 28px;
+    height: 28px;
+  }
+
+  .desk-nav {
+    display: none;
+  }
+
+  .desk-header-actions {
+    gap: 6px;
+  }
+
+  .paper-desk .accountTrigger {
+    max-width: 112px;
+    padding: 6px 8px;
+    font-size: 12.5px;
+    gap: 5px;
+  }
+
+  .desk-add {
+    padding: 6px 10px;
+    font-size: 12.5px;
+    gap: 4px;
+  }
+
+  .desk-intro {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    padding-bottom: 16px;
+    margin-bottom: 20px;
+  }
+
+  .desk-calendar-head {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .desk-weekdays > span {
+    text-align: center;
+    padding: 6px 0;
+    font-size: 9.5px;
+  }
+
+  .desk-day {
+    min-height: 56px;
+    padding: 4px 2px;
+    gap: 3px;
+  }
+
+  .desk-day time {
+    font-size: 10.5px;
+    padding: 2px 3px;
+  }
+
+  .desk-chip {
+    justify-content: center;
+    padding: 2px;
+  }
+
+  .desk-chip-name {
+    display: none;
+  }
+
+  .desk-agenda {
+    padding: 16px 14px 14px;
+  }
+
+  .desk-roll-list button {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+
+  .desk-roll-leader {
+    display: none;
+  }
+
+  .desk-forecast-head {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .desk-forecast-months {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px 5px;
+  }
+
+  .desk-slip-track {
+    height: 78px;
+  }
+
+  .paper-desk .billList article.desk-bill {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+    padding: 13px 0;
+  }
+
+  .desk-bill-info {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .desk-bill-amount {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .desk-bill-date {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .desk-bill-actions {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+  }
+}
+
+@media (max-width: 380px) {
+  .desk-header-inner {
+    gap: 6px;
+  }
+
+  .paper-desk .brand {
+    font-size: 17px;
+    gap: 5px;
+  }
+
+  .paper-desk .brandMark {
+    width: 24px;
+    height: 24px;
+  }
+
+  .paper-desk .brandMark svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .paper-desk .accountTrigger {
+    max-width: 96px;
+    padding: 5px 7px;
+    font-size: 12px;
+    gap: 4px;
+  }
+
+  .paper-desk .accountTrigger svg:first-child {
+    display: none;
+  }
+
+  .desk-add {
+    padding: 5px 8px;
+    font-size: 12px;
+  }
+
+  .desk-day {
+    min-height: 50px;
+    padding: 3px 1px;
+  }
+
+  .desk-chip .desk-logo {
+    width: 16px;
+    height: 16px;
+  }
+
+  .desk-chip .desk-logo img {
+    width: 12px;
+    height: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desk-calendar-sheet,
+  .desk-stamp,
+  .desk-slip-paper,
+  .desk-chip {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .desk-slip-btn:hover .desk-slip-paper,
+  .desk-slip-btn:focus-visible .desk-slip-paper,
+  .desk-chip:hover {
+    transform: none !important;
+  }
+}

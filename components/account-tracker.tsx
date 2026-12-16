@@ -1,7 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type AccountProfile } from "../lib/tracker-api";
-import { AppHeader } from "./app-header";
 import { Brand } from "./brand";
 import { Tracker } from "./tracker";
 
@@ -89,7 +88,7 @@ export function AccountTracker() {
       if (e instanceof ApiError && e.status === 401) {
         redirectToLogin();
       } else {
-        setMessage("ออกจากระบบไม่สำเร็จ กรุณาลองอีกครั้ง");
+        setMessage("Couldn’t sign out. Try again.");
         setBusy(false);
       }
     }
@@ -100,14 +99,14 @@ export function AccountTracker() {
       <>
         <header className="nav">
           <a className="skip-link" href="#main">
-            ข้ามไปเนื้อหา
+            Skip to bills
           </a>
           <div className="wrap navInner">
-            <Brand href="/app/" />
+            <Brand href="/app/" label="WhatSubb home" />
           </div>
         </header>
         <main id="main" className="wrap tracker" tabIndex={-1}>
-          <p role="status">กำลังตรวจสอบบัญชี</p>
+          <p role="status">Checking your account…</p>
         </main>
       </>
     );
@@ -118,18 +117,18 @@ export function AccountTracker() {
       <>
         <header className="nav">
           <a className="skip-link" href="#main">
-            ข้ามไปเนื้อหา
+            Skip to bills
           </a>
           <div className="wrap navInner">
-            <Brand href="/app/" />
+            <Brand href="/app/" label="WhatSubb home" />
             <a className="navAction" href="/login/">
-              เข้าสู่ระบบ
+              Sign in
             </a>
           </div>
         </header>
         <main id="main" className="wrap tracker" tabIndex={-1}>
           <p role="alert" className="message">
-            ตรวจสอบบัญชีไม่สำเร็จ กรุณาลองอีกครั้ง
+            Couldn’t check your account. Try again.
           </p>
           <button
             className="secondary"
@@ -138,7 +137,7 @@ export function AccountTracker() {
               void check();
             }}
           >
-            ลองอีกครั้ง
+            Try again
           </button>
         </main>
       </>
@@ -146,17 +145,7 @@ export function AccountTracker() {
   }
 
   return (
-    <>
-      <AppHeader account={account} onLogout={() => void logout()} busy={busy} />
-      <main id="main" className="wrap tracker" tabIndex={-1}>
-        <h1>ตัวติดตามบิลสมาชิก</h1>
-        {message && (
-          <p role="alert" className="message">
-            {message}
-          </p>
-        )}
-        <Tracker key={account.id} onExpired={expired} />
-      </main>
-    </>
+    <Tracker key={account.id} account={account} onExpired={expired}
+      onLogout={() => void logout()} logoutBusy={busy} accountMessage={message} />
   );
 }

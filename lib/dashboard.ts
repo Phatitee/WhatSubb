@@ -1,0 +1,334 @@
+import type { Bill } from "./bills";
+import {
+  addFractions,
+  daysUntil,
+  getNextDueAmountInMinorUnits,
+  getNextDueDate,
+  isBillClosed,
+  isEstimatedBill,
+  monthlyAverageFraction,
+  monthsBetween,
+  roundHalfUpMinorUnits,
+  shiftCalendarDays,
+  shiftCalendarMonths,
+  type Fraction,
+} from "./cycles";
+
+export type BillOccurrence<T extends Bill = Bill> = {
+  bill: T;
+  date: string;
+  amountInMinorUnits: number | null;
+  trialEnds: boolean;
+};
+
+type Currency = Bill["currency"];
+
+export function monthStart(date: string): string {
+  return date.slice(0, 7) + "-01";
+}
+
+function charge<T extends Bill>(bill: T, date: string): BillOccurrence<T> {
+  return {
+    bill,
+    date,
+    amountInMinorUnits: getNextDueAmountInMinorUnits(bill, date),
+    trialEnds: date === bill.trialEndDate,
+  };
+}
+
+function monthInterval(bill: Bill): number {
+  switch (bill.cycle) {
+    case "annual": return 12;
+    case "every_n_months": return bill.cycleInterval ?? 1;
+    case "every_n_years": return 12 * (bill.cycleInterval ?? 1);
+    default: return 1;
+  }
+}
+
+function charges<T extends Bill>(bill: T, start: string, end: string): BillOccurrence<T>[] {
+  const anchor = getNextDueDate(bill, start);
+  if (!anchor || anchor >= end) return [];
+  if (bill.cycle === "one_time") return anchor >= start ? [charge(bill, anchor)] : [];
+
+  const result: BillOccurrence<T>[] = [];
+  if (bill.cycle === "custom_dates") {
+    for (let date: string | null = anchor; date && date < end;) {
+      result.push(charge(bill, date));
+      date = getNextDueDate(bill, shiftCalendarDays(date, 1));
+    }
+    return result;
+  }
+
+  const weekly = bill.cycle === "weekly";
+  const interval = weekly ? 7 : monthInterval(bill);
+  const distance = weekly ? daysUntil(anchor, start) : monthsBetween(anchor, start);
+  const first = Math.max(0, Math.floor(distance / interval));
+  const limit = bill.cycle === "installments"
+    ? (bill.installmentsTotal ?? 0) - (bill.installmentsPaid ?? 0)
+    : Infinity;
+  const shift = weekly ? shiftCalendarDays : shiftCalendarMonths;
+  for (let index = first; index < limit; index++) {
+    const date = shift(anchor, index * interval);
+    if (date >= end) break;
+    if (date >= start) result.push(charge(bill, date));
+  }
+  return result;
+}
+
+function byDate(x: BillOccurrence, y: BillOccurrence): number {
+  return x.date.localeCompare(y.date) || x.bill.name.localeCompare(y.bill.name);
+}
+
+function scheduledEntries<T extends Bill>(bill: T, start: string, end: string): BillOccurrence<T>[] {
+  if (isBillClosed(bill)) return [];
+  const entries = charges(bill, start, end);
+  const trial = bill.trialEndDate;
+  if (trial && trial >= start && trial < end && !entries.some(({ trialEnds }) => trialEnds)) {
+    entries.push({ bill, date: trial, amountInMinorUnits: null, trialEnds: true });
+  }
+  return entries;
+}
+
+export function calendarEntries<T extends Bill>(bills: readonly T[], month: string): BillOccurrence<T>[] {
+  const end = shiftCalendarMonths(month, 1);
+  return bills.flatMap((bill) => scheduledEntries(bill, month, end)).sort(byDate);
+}
+
+export function agendaEntries<T extends Bill>(bills: readonly T[], today: string): BillOccurrence<T>[] {
+  const end = shiftCalendarDays(today, 30);
+  return bills.flatMap((bill) => {
+    const entries = scheduledEntries(bill, today, end);
+    const due = getNextDueDate(bill, today);
+    if (due && due < today) entries.push(charge(bill, due));
+    return entries;
+  }).sort(byDate);
+}
+
+export function forecastMonths(bills: readonly Bill[], today: string) {
+  const start = monthStart(today);
+  const end = shiftCalendarMonths(start, 12);
+  const months = Array.from({ length: 12 }, (_, index) => ({
+    month: shiftCalendarMonths(start, index),
+    totals: new Map<Currency, number>(),
+  }));
+
+  for (const bill of bills) {
+    for (const { date, amountInMinorUnits } of charges(bill, today, end)) {
+      const { totals } = months[monthsBetween(start, date)];
+      totals.set(bill.currency, (totals.get(bill.currency) ?? 0) + (amountInMinorUnits ?? 0));
+    }
+  }
+  return months;
+}
+
+// TODO(C-05): Prefer the saved category when the subscriptions API exposes it.
+export function billCategory(bill: Pick<Bill, "name"> & { category?: string | null }): string {
+  const explicit = bill.category?.trim();
+  if (explicit) return explicit;
+  const name = bill.name.trim().toLowerCase();
+  if (/^(netflix|spotify|youtube|notion|headspace|disney[+]|apple music)($|\s)/i.test(name)) return "Subscriptions";
+  if (/^(electricity|internet|water bill|mea|pea)($|\s)/i.test(name)) return "Home & utilities";
+  if (/^(car insurance|vehicle insurance)($|\s)/i.test(name)) return "Vehicles";
+  return "Uncategorized";
+}
+
+export function categoryAverages(bills: readonly Bill[]) {
+  const fractions = new Map<Currency, Map<string, Fraction>>();
+  for (const bill of bills) {
+    const fraction = monthlyAverageFraction(bill);
+    if (!fraction) continue;
+    const category = billCategory(bill);
+    const categories = fractions.get(bill.currency) ?? new Map<string, Fraction>();
+    const previous = categories.get(category);
+    categories.set(category, previous ? addFractions(previous, fraction) : fraction);
+    fractions.set(bill.currency, categories);
+  }
+
+  return new Map(Array.from(fractions, ([currency, categories]) => [
+    currency,
+    new Map(Array.from(categories, ([category, { num, den }]) => [category, roundHalfUpMinorUnits(num, den)])),
+  ]));
+}
+
+export function agendaTotalsByCurrency(entries: readonly BillOccurrence[]): Map<Currency, number> {
+  const totals = new Map<Currency, number>();
+  for (const entry of entries) {
+    if (entry.amountInMinorUnits === null) continue;
+    totals.set(
+      entry.bill.currency,
+      (totals.get(entry.bill.currency) ?? 0) + entry.amountInMinorUnits,
+    );
+  }
+  return totals;
+}
+
+const weekdayLong = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long" });
+const monthLong = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "long" });
+const shortDayMonth = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
+const longDateWithWeekday = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "UTC",
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+});
+
+function utcDate(isoDate: string): Date {
+  return new Date(isoDate + "T00:00:00Z");
+}
+
+function ordinalDay(day: number): string {
+  const mod100 = day % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${day}th`;
+  switch (day % 10) {
+    case 1: return `${day}st`;
+    case 2: return `${day}nd`;
+    case 3: return `${day}rd`;
+    default: return `${day}th`;
+  }
+}
+
+function isOverdueOccurrence(entry: BillOccurrence, today: string): boolean {
+  return entry.date < today && entry.date === entry.bill.nextBillingDate;
+}
+
+export function humanEntryTiming(entry: BillOccurrence, today: string): string {
+  if (isOverdueOccurrence(entry, today)) {
+    const days = daysUntil(entry.date, today);
+    return days === 1 ? "1 day overdue" : `${days} days overdue`;
+  }
+  const diff = daysUntil(today, entry.date);
+  if (entry.trialEnds && entry.amountInMinorUnits === null) {
+    if (diff === 0) return "Trial ends today";
+    if (diff === 1) return "Trial ends tomorrow";
+    if (diff <= 6) return `Trial ends ${weekdayLong.format(utcDate(entry.date))}`;
+    return "Trial ends";
+  }
+  if (entry.trialEnds) {
+    return diff === 0 ? "Trial ends today · first charge" : "Trial ends · first charge";
+  }
+  const prefix = isEstimatedBill(entry.bill) ? "Est. · " : "";
+  if (diff === 0) return `${prefix}Due today`;
+  if (diff === 1) return `${prefix}Due tomorrow`;
+  if (diff <= 6) return `${prefix}Due ${weekdayLong.format(utcDate(entry.date))}`;
+  return `${prefix}In ${diff} days`;
+}
+
+export function humanDueHeadline(
+  entries: readonly BillOccurrence[],
+  today: string,
+  formatAmount: (minor: number, currency: Currency) => string,
+): string {
+  if (entries.length === 0) return "Quiet stretch — nothing due in the next 30 days.";
+
+  const overdue = entries.filter((entry) => isOverdueOccurrence(entry, today));
+  const upcoming = entries.filter((entry) => entry.date >= today);
+  const next = upcoming[0];
+
+  const describeUpcoming = (entry: BillOccurrence): string => {
+    const diff = daysUntil(today, entry.date);
+    if (diff >= 7) {
+      const sameMonth = entry.date.slice(0, 7) === today.slice(0, 7);
+      const when = sameMonth
+        ? `the ${ordinalDay(Number(entry.date.slice(-2)))}`
+        : shortDayMonth.format(utcDate(entry.date));
+      return `Quiet week — nothing due until ${when}.`;
+    }
+    const when = diff === 0
+      ? "today"
+      : diff === 1
+        ? "tomorrow"
+        : `on ${weekdayLong.format(utcDate(entry.date))}`;
+    if (entry.trialEnds && entry.amountInMinorUnits === null) {
+      return `${entry.bill.name} trial ends ${when}.`;
+    }
+    const amount = formatAmount(entry.amountInMinorUnits ?? 0, entry.bill.currency);
+    if (entry.trialEnds) {
+      return `${entry.bill.name} trial ends ${when} (${amount}).`;
+    }
+    return `${entry.bill.name} takes ${amount} ${when}.`;
+  };
+
+  if (overdue.length > 0) {
+    const first = overdue[0];
+    const lateDays = daysUntil(first.date, today);
+    const lateLabel = lateDays === 1 ? "1 day overdue" : `${lateDays} days overdue`;
+    if (next && daysUntil(today, next.date) <= 6) {
+      return `${first.bill.name} is ${lateLabel} · ${describeUpcoming(next)}`;
+    }
+    if (overdue.length > 1) {
+      return `${overdue.length} overdue bills — ${first.bill.name} is ${lateLabel}.`;
+    }
+    return `${first.bill.name} is ${lateLabel}.`;
+  }
+
+  return next ? describeUpcoming(next) : "Quiet stretch — nothing due in the next 30 days.";
+}
+
+export function humanReceiptLead(
+  entry: BillOccurrence,
+  today: string,
+  formatAmount: (minor: number, currency: Currency) => string,
+): string {
+  const fullWhen = longDateWithWeekday.format(utcDate(entry.date));
+  if (isOverdueOccurrence(entry, today)) {
+    const lateDays = daysUntil(entry.date, today);
+    const ago = lateDays === 1 ? "yesterday" : `${lateDays} days ago`;
+    const amount = entry.amountInMinorUnits !== null
+      ? ` (${isEstimatedBill(entry.bill) ? "estimated " : ""}${formatAmount(entry.amountInMinorUnits, entry.bill.currency)})`
+      : "";
+    return `${entry.bill.name} was due ${ago}${amount}.`;
+  }
+  if (entry.trialEnds && entry.amountInMinorUnits === null) {
+    return `${entry.bill.name} trial ends on ${fullWhen}.`;
+  }
+  const amount = formatAmount(entry.amountInMinorUnits ?? 0, entry.bill.currency);
+  if (entry.trialEnds) {
+    return `${entry.bill.name} trial ends on ${fullWhen} — first charge ${amount}.`;
+  }
+  if (isEstimatedBill(entry.bill)) {
+    return `${entry.bill.name} is estimated at ${amount} on ${fullWhen}.`;
+  }
+  return `${entry.bill.name} takes ${amount} on ${fullWhen}.`;
+}
+
+export function forecastPeakSummary(
+  months: readonly { month: string; totals: Map<Currency, number> }[],
+  currency: Currency,
+  formatAmount: (minor: number, currency: Currency) => string,
+): { peakIndex: number | null; headline: string } {
+  const amounts = months.map(({ totals }) => totals.get(currency) ?? 0);
+  const total = amounts.reduce((sum, amount) => sum + amount, 0);
+  if (total === 0) {
+    return {
+      peakIndex: null,
+      headline: `No scheduled ${currency} charges in the next 12 months.`,
+    };
+  }
+  let peakIndex = 0;
+  for (let i = 1; i < amounts.length; i++) {
+    if (amounts[i] > amounts[peakIndex]) peakIndex = i;
+  }
+  const peakAmount = amounts[peakIndex];
+  const minAmount = Math.min(...amounts);
+  if (peakAmount === minAmount) {
+    return {
+      peakIndex: null,
+      headline: `Steady at ${formatAmount(peakAmount, currency)} every month.`,
+    };
+  }
+  const peakMonth = monthLong.format(utcDate(months[peakIndex].month));
+  return {
+    peakIndex,
+    headline: `${peakMonth} is your heaviest month at ${formatAmount(peakAmount, currency)}.`,
+  };
+}
+
+export function stampAngle(seed: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const slots = [-5.4, -4.1, -2.9, -1.8, 1.9, 3.1, 4.4, 5.2];
+  return slots[(hash >>> 0) % slots.length];
+}

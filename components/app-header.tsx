@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEventHandler, type Ref } from "react";
 import {
   CaretDownIcon,
+  PlusIcon,
   SignOutIcon,
   UserCircleIcon,
 } from "@phosphor-icons/react";
@@ -12,10 +13,16 @@ export function AppHeader({
   account,
   onLogout,
   busy,
+  onAdd,
+  addButton,
+  addDisabled,
 }: {
   account: AccountProfile;
   onLogout: () => void;
   busy?: boolean;
+  onAdd?: MouseEventHandler<HTMLButtonElement>;
+  addButton?: Ref<HTMLButtonElement>;
+  addDisabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -43,49 +50,67 @@ export function AppHeader({
   }, [open]);
 
   return (
-    <header className="nav">
+    <header className="desk-header">
       <a className="skip-link" href="#main">
-        ข้ามไปเนื้อหา
+        Skip to bills
       </a>
-      <div className="wrap navInner appNavInner">
-        <Brand href="/app/" />
-        <div className="accountMenu" ref={menuRef}>
-          <button
-            ref={triggerRef}
-            type="button"
-            className="accountTrigger"
-            aria-haspopup="menu"
-            aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
-          >
-            <UserCircleIcon size={20} aria-hidden="true" />
-            <span className="accountName">{account.name}</span>
-            <CaretDownIcon
-              size={14}
-              aria-hidden="true"
-              className={open ? "caretOpen" : undefined}
-            />
-          </button>
-          {open && (
-            <div className="accountDropdown" role="menu">
-              <div className="accountMeta">
-                <strong>{account.name}</strong>
-                <span>{account.email}</span>
+      <div className="desk-wrap desk-header-inner">
+        <Brand href="/app/" label="WhatSubb home" />
+        <nav className="desk-nav" aria-label="Dashboard">
+          <a href="#main" aria-current="page">Overview</a>
+          <a href="#bill-list">Your bills</a>
+        </nav>
+        <div className="desk-header-actions">
+          <div className="accountMenu" ref={menuRef}>
+            <button
+              ref={triggerRef}
+              type="button"
+              className="accountTrigger"
+              aria-haspopup="menu"
+              aria-expanded={open}
+              onClick={() => setOpen((value) => !value)}
+            >
+              <UserCircleIcon size={19} aria-hidden="true" />
+              <span className="accountName">{account.name}</span>
+              <CaretDownIcon
+                size={13}
+                aria-hidden="true"
+                className={open ? "caretOpen" : undefined}
+              />
+            </button>
+            {open && (
+              <div className="accountDropdown" role="menu">
+                <div className="accountMeta">
+                  <strong>{account.name}</strong>
+                  <span>{account.email}</span>
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="accountMenuItem"
+                  disabled={busy}
+                  onClick={() => {
+                    setOpen(false);
+                    onLogout();
+                  }}
+                >
+                  <SignOutIcon size={17} aria-hidden="true" />
+                  Sign out
+                </button>
               </div>
-              <button
-                type="button"
-                role="menuitem"
-                className="accountMenuItem"
-                disabled={busy}
-                onClick={() => {
-                  setOpen(false);
-                  onLogout();
-                }}
-              >
-                <SignOutIcon size={18} aria-hidden="true" />
-                ออกจากระบบ
-              </button>
-            </div>
+            )}
+          </div>
+          {onAdd && (
+            <button
+              type="button"
+              className="desk-add"
+              ref={addButton}
+              disabled={addDisabled}
+              onClick={onAdd}
+            >
+              <PlusIcon size={16} weight="bold" aria-hidden="true" />
+              <span>Add bill</span>
+            </button>
           )}
         </div>
       </div>

@@ -51,7 +51,9 @@ export function maxDayForMonth(month: number): number {
 }
 
 export function daysInMonth(year: number, month: number): number {
-  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const end = new Date(0);
+  end.setUTCFullYear(year, month, 0);
+  return end.getUTCDate();
 }
 
 export function isValidIsoDate(value: string): boolean {
@@ -77,11 +79,29 @@ function formatIsoDate(year: number, month: number, day: number): string {
 }
 
 export function daysUntil(today: string, targetDate: string): number {
-  const [ty, tm, td] = parseIsoDate(today);
-  const [gy, gm, gd] = parseIsoDate(targetDate);
   return Math.round(
-    (Date.UTC(gy, gm - 1, gd) - Date.UTC(ty, tm - 1, td)) / 86_400_000,
+    (Date.parse(targetDate + "T00:00:00Z") - Date.parse(today + "T00:00:00Z")) / 86_400_000,
   );
+}
+
+export function shiftCalendarDays(isoDate: string, days: number): string {
+  const date = new Date(isoDate + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() + days);
+  return formatIsoDate(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+}
+
+export function shiftCalendarMonths(isoDate: string, months: number): string {
+  const [year, month, day] = parseIsoDate(isoDate);
+  const monthIndex = year * 12 + month - 1 + months;
+  const targetYear = Math.floor(monthIndex / 12);
+  const targetMonth = monthIndex - targetYear * 12 + 1;
+  return resolveCustomDateInYear(targetYear, targetMonth, day);
+}
+
+export function monthsBetween(start: string, end: string): number {
+  const [startYear, startMonth] = parseIsoDate(start);
+  const [endYear, endMonth] = parseIsoDate(end);
+  return (endYear - startYear) * 12 + endMonth - startMonth;
 }
 
 export function resolveCustomDateInYear(year: number, month: number, day: number): string {
