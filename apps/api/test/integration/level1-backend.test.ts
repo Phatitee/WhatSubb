@@ -531,6 +531,54 @@ describe("Level 1 backend (C-05, C-08, C-19, C-20, Logos)", () => {
     expect(undoInstBody.subscription.nextBillingDate).toBe("2028-01-31");
   });
 
+  it("C-08: switching a weekly-advanced bill to monthly re-anchors on its current due day", async () => {
+    const cookie = await signupAndLogin("weekly-switch@example.test", "Weekly Switch");
+    const sub = await (
+      await call(
+        "/subscriptions",
+        "POST",
+        {
+          name: "Gym",
+          amountInMinorUnits: 50000,
+          currency: "THB",
+          cycle: "weekly",
+          nextBillingDate: "2028-01-05",
+          nextBillingDateSource: "user-confirmed",
+        },
+        { cookie },
+      )
+    ).json();
+    for (const dueDate of ["2028-01-05", "2028-01-12"]) {
+      expect(
+        (
+          await call(
+            `/subscriptions/${sub.id}/payments`,
+            "POST",
+            { paidOn: dueDate, dueDate },
+            { cookie },
+          )
+        ).status,
+      ).toBe(201);
+    }
+    const switched = await call(
+      `/subscriptions/${sub.id}`,
+      "PATCH",
+      { cycle: "monthly" },
+      { cookie, "if-match": '"3"' },
+    );
+    expect(switched.status).toBe(200);
+    const switchedBody = await switched.json();
+    expect(switchedBody.nextBillingDate).toBe("2028-01-19");
+    expect(switchedBody.billingAnchorDay).toBe(19);
+    const paid = await call(
+      `/subscriptions/${sub.id}/payments`,
+      "POST",
+      { paidOn: "2028-01-19", dueDate: "2028-01-19" },
+      { cookie },
+    );
+    expect((await paid.json()).subscription.nextBillingDate).toBe("2028-02-19");
+  });
+
   it("C-08: paying a custom_dates occurrence early moves reminders and the next pay call to the following occurrence", async () => {
     currentNow = new Date("2028-02-20T00:00:00Z");
     let cookie = await signupAndLogin("custom-pay@example.test", "Custom Payer");

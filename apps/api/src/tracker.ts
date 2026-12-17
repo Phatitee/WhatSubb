@@ -195,7 +195,9 @@ function validate(
   )
     throw new BadRequestException("Invalid billing date source");
   const billingAnchorDay = billing
-    ? (current && billing === current.nextBillingDate ? current.billingAnchorDay : null) ??
+    ? (current && billing === current.nextBillingDate && cycle === current.cycle
+      ? current.billingAnchorDay
+      : null) ??
       Number(billing.slice(8, 10))
     : null;
 

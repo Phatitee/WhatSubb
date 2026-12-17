@@ -71,6 +71,12 @@ describe("dashboard schedule", () => {
       .toEqual(["2032-02-29"]);
   });
 
+  it("never projects a stale anchor day before the stored next due date", () => {
+    const stale = bill({ nextBillingDate: "2028-01-19", billingAnchorDay: 5 });
+    expect(agendaEntries([stale], "2028-01-10").map(({ date }) => date)).toEqual(["2028-01-19"]);
+    expect(calendarEntries([stale], "2028-02-01").map(({ date }) => date)).toEqual(["2028-02-19"]);
+  });
+
   it("follows a paid-ahead custom-dates occurrence and keeps a missed one overdue", () => {
     const customDates = [
       { month: 3, day: 1, amountInMinorUnits: 10000 },

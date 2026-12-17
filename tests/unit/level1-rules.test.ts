@@ -54,6 +54,13 @@ describe("C-08 advanceDueDate and money formatting", () => {
     ).toBe("2032-02-29");
   });
 
+  it("ignores an anchor day that no longer matches the scheduled date", () => {
+    const switchedFromWeekly = { cycle: "monthly" as const, billingAnchorDay: 5 };
+    expect(advanceDueDate(switchedFromWeekly, "2028-01-19")).toBe("2028-02-19");
+    const backFromWeekly = { cycle: "monthly" as const, billingAnchorDay: 31 };
+    expect(advanceDueDate(backFromWeekly, "2028-03-07")).toBe("2028-04-07");
+  });
+
   it("closes installments on the final installment and clears one_time bills", () => {
     expect(
       advanceDueDate(

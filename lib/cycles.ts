@@ -133,7 +133,10 @@ export function shiftOnAnchorDay(
   isoDate: string,
   months: number,
 ): string {
-  return addMonthsClamped(isoDate, months, bill.billingAnchorDay ?? parseIsoDate(isoDate)[2]);
+  const [year, month, day] = parseIsoDate(isoDate);
+  const anchor = bill.billingAnchorDay;
+  const consistent = anchor !== undefined && Math.min(anchor, daysInMonth(year, month)) === day;
+  return addMonthsClamped(isoDate, months, consistent ? anchor : day);
 }
 
 export function advanceDueDate(
