@@ -390,15 +390,30 @@ export async function processDueReminders(
   const leaseUntil = new Date(now.getTime() + leaseSeconds * 1000);
 
   // Ambiguous expired leases must not be blindly resent.
-  await pool.query(
-    `UPDATE reminder_jobs
-     SET status = 'unknown',
-         lease_until = NULL,
-         last_error = coalesce(last_error, 'dispatch_lease_expired'),
-         updated_at = $1
-     WHERE status = 'dispatching' AND lease_until <= $1`,
+  const { rows: expiredCustomBills } = await pool.query<{
+    account_id: string;
+    subscription_id: string;
+  }>(
+    `WITH expired AS (
+       UPDATE reminder_jobs
+       SET status = 'unknown',
+           lease_until = NULL,
+           last_error = coalesce(last_error, 'dispatch_lease_expired'),
+           updated_at = $1
+       WHERE status = 'dispatching' AND lease_until <= $1
+       RETURNING account_id, subscription_id
+     )
+     SELECT DISTINCT e.account_id, e.subscription_id
+     FROM expired e
+     JOIN subscriptions s ON s.account_id = e.account_id AND s.id = e.subscription_id
+     WHERE s.cycle = 'custom_dates'`,
     [now],
   );
+  for (const bill of expiredCustomBills) {
+    await transaction(pool, (db) =>
+      syncSubscriptionReminders(db, bill.account_id, bill.subscription_id, now, "worker"),
+    );
+  }
 
   const claimed = await transaction(pool, async (db) => {
     const { rows } = await db.query<{
@@ -441,7 +456,6 @@ export async function processDueReminders(
     unknown: 0,
   };
 
-  const customSubscriptions = new Set<string>();
   for (const job of claimed) {
     const state = await pool.query<{
       email: string;
@@ -480,7 +494,36 @@ export async function processDueReminders(
     );
 
     const row = state.rows[0];
-    if (row?.cycle === "custom_dates") customSubscriptions.add(job.subscription_id);
+    const finish = async (
+      status: "sent" | "cancelled" | "failed" | "unknown",
+      providerMessageId: string | null = null,
+      error: string | null = null,
+    ) => {
+      const record = (db: Pool | PoolClient) =>
+        db.query(
+          `UPDATE reminder_jobs
+           SET status = $2,
+               sent_at = CASE WHEN $2 = 'sent' THEN $3::timestamptz ELSE NULL END,
+               lease_until = NULL,
+               provider_message_id = $4,
+               last_error = $5,
+               updated_at = $3
+           WHERE id = $1 AND status = 'dispatching'`,
+          [job.id, status, now, providerMessageId, error],
+        );
+
+      if (row?.cycle === "custom_dates") {
+        // Commit the dispatch result and the next reminder together.
+        await transaction(pool, async (db) => {
+          await syncSubscriptionReminders(db, job.account_id, job.subscription_id, now, "worker");
+          await record(db);
+        });
+      } else {
+        await record(pool);
+      }
+      summary[status]++;
+    };
+
     let stillValid = false;
     let amountInMinorUnits = 0;
 
@@ -523,16 +566,11 @@ export async function processDueReminders(
     }
 
     if (!stillValid || !row) {
-      await pool.query(
-        `UPDATE reminder_jobs
-         SET status = 'cancelled', lease_until = NULL, updated_at = $2
-         WHERE id = $1 AND status = 'dispatching'`,
-        [job.id, now],
-      );
-      summary.cancelled++;
+      await finish("cancelled");
       continue;
     }
 
+    let messageId: string | null;
     try {
       const result = await sendEmail(
         formatReminderEmail({
@@ -546,18 +584,7 @@ export async function processDueReminders(
           idempotencyKey: job.idempotency_key,
         }),
       );
-      await pool.query(
-        `UPDATE reminder_jobs
-         SET status = 'sent',
-             sent_at = $2,
-             provider_message_id = $3,
-             lease_until = NULL,
-             last_error = NULL,
-             updated_at = $2
-         WHERE id = $1 AND status = 'dispatching'`,
-        [job.id, now, result?.messageId ?? null],
-      );
-      summary.sent++;
+      messageId = result?.messageId ?? null;
     } catch (error) {
       const errName = error instanceof Error ? error.name : "";
       const errMsg = (error instanceof Error ? error.message : String(error)).slice(
@@ -568,39 +595,10 @@ export async function processDueReminders(
         errName === "TimeoutError" ||
         errName === "AbortError" ||
         /timeout|aborted|ECONNRESET/i.test(errMsg);
-      const nextStatus = isAmbiguousTimeout ? "unknown" : "failed";
-      await pool.query(
-        `UPDATE reminder_jobs
-         SET status = $2,
-             lease_until = NULL,
-             last_error = $3,
-             updated_at = $4
-         WHERE id = $1 AND status = 'dispatching'`,
-        [job.id, nextStatus, errMsg, now],
-      );
-      if (nextStatus === "unknown") summary.unknown++;
-      else summary.failed++;
+      await finish(isAmbiguousTimeout ? "unknown" : "failed", null, errMsg);
+      continue;
     }
-  }
-
-  // Also recover schedules that ran out before this worker version, or
-  // between recording a dispatch result and replenishing its successor.
-  const { rows: customBills } = await pool.query<{ id: string; account_id: string }>(
-    `SELECT s.id, s.account_id
-     FROM subscriptions s
-     JOIN accounts a ON a.id = s.account_id
-     WHERE s.cycle = 'custom_dates' AND s.reminders_enabled AND a.reminders_enabled
-       AND (s.id = ANY($1::uuid[]) OR NOT EXISTS (
-         SELECT 1 FROM reminder_jobs j
-         WHERE j.account_id = s.account_id AND j.subscription_id = s.id
-           AND j.target_kind = 'due_date' AND j.status IN ('pending', 'dispatching')
-       ))`,
-    [[...customSubscriptions]],
-  );
-  for (const bill of customBills) {
-    await transaction(pool, (db) =>
-      syncSubscriptionReminders(db, bill.account_id, bill.id, now, "worker"),
-    );
+    await finish("sent", messageId);
   }
 
   return summary;
