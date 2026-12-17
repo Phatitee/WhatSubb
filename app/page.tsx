@@ -1,34 +1,51 @@
+import type { Metadata } from "next";
 import {
   ArrowRightIcon,
   CheckIcon,
   LockSimpleIcon,
   ShieldCheckIcon,
 } from "@phosphor-icons/react/ssr";
-import Script from "next/script";
+import "@fontsource/plus-jakarta-sans/400.css";
+import "@fontsource/plus-jakarta-sans/500.css";
+import "@fontsource/plus-jakarta-sans/600.css";
+import "@fontsource/plus-jakarta-sans/700.css";
+import "@fontsource/plus-jakarta-sans/800.css";
+import "./pulse-schedule.css";
 import { AnnualExample } from "../components/annual-example";
-import { Brand } from "../components/brand";
 import { GuestRedirect } from "../components/guest-redirect";
 import { PageMotion } from "../components/motion";
+import { PulseBrand } from "../components/pulse-brand";
 import { Receipt } from "../components/receipt";
+
+export const metadata: Metadata = {
+  title: "WhatSubb | Track every recurring bill",
+  description:
+    "See monthly averages separated by currency, know your next billing date, and manage subscriptions from one account.",
+  openGraph: {
+    title: "WhatSubb | Track every recurring bill",
+    description:
+      "See monthly averages by currency and know every recurring bill before it hits.",
+  },
+};
 
 const steps = [
   {
     number: "01",
-    title: "สมัครและยืนยันอีเมล",
+    title: "Sign up and verify your email",
     detail:
-      "สร้างบัญชีด้วยอีเมลและรหัสผ่าน หรือเข้าสู่ระบบด้วย Google ยืนยันรหัส 6 หลักครั้งเดียวก็พร้อมใช้งาน",
+      "Create an account with your email and password, or continue with Google. Verify one 6-digit code and you are ready to go.",
   },
   {
     number: "02",
-    title: "เพิ่มบริการและรอบบิล",
+    title: "Add your services and billing cycles",
     detail:
-      "กรอกชื่อบริการ ยอดต่อรอบ สกุลเงิน THB หรือ USD เลือกรอบรายเดือนหรือรายปี และระบุวันตัดรอบถัดไปได้",
+      "Enter the service name, amount per cycle in THB or USD, pick monthly or annual billing, and set the next billing date.",
   },
   {
     number: "03",
-    title: "เห็นยอดเฉลี่ยและวันบิลถัดไป",
+    title: "See monthly averages and next due dates",
     detail:
-      "ระบบเฉลี่ยบิลรายปีเป็นรายเดือนแยกตามสกุลเงิน พร้อมเรียงบิลที่ใกล้ถึงกำหนดจ่ายในบัญชีเดียวข้ามอุปกรณ์",
+      "Annual bills are averaged into monthly totals per currency, with upcoming charges sorted in one account across every device.",
   },
 ];
 
@@ -38,128 +55,170 @@ const features: {
   comingSoon?: boolean;
 }[] = [
   {
-    title: "รวมยอดเฉลี่ยต่อเดือน แยก THB และ USD",
+    title: "Monthly averages separated by THB and USD",
     detail:
-      "คำนวณบิลรายเดือนและรายปีด้วยหน่วยเงินย่อยอย่างแม่นยำ ไม่นำสกุลเงินต่างกันมาปนกัน",
+      "Calculates monthly and annual bills accurately in minor units without mixing different currencies together.",
   },
   {
-    title: "เรียงลำดับบิลที่ใกล้ถึงกำหนดจ่าย",
+    title: "Upcoming bills sorted by due date",
     detail:
-      "เห็นรายการที่กำลังจะตัดรอบก่อนใคร และรู้ทันรายการที่เลยวันกำหนดแล้ว",
+      "Spot the next charges hitting your account first and catch anything past due right away.",
   },
   {
-    title: "บัญชีเดียวเปิดได้ทุกอุปกรณ์",
+    title: "One account across every device",
     detail:
-      "ซิงก์รายการบนคลาวด์ด้วยระบบป้องกันการแก้ไขชนกัน ใช้งานได้ทั้งมือถือและเดสก์ท็อป",
+      "Syncs your bills in the cloud with conflict protection across mobile and desktop web.",
   },
   {
-    title: "เพิ่ม แก้ไข และลบบิลได้ทันที",
+    title: "Add, edit, and remove bills anytime",
     detail:
-      "รองรับทั้งบิลรายเดือนและรายปี ปรับยอดหรือวันเรียกเก็บได้ตลอดเวลา",
+      "Supports monthly and annual cycles so you can update amounts or due dates whenever plans change.",
   },
   {
-    title: "ติดตามค่าใช้จ่ายรถยนต์ ภาษี พ.ร.บ. และตรวจสภาพ (ตรอ.)",
+    title: "Vehicle costs: tax, compulsory insurance & inspection",
     detail:
-      "รวมค่าใช้จ่ายประจำปีของรถแต่ละคันไว้เคียงข้างบิลสมัครสมาชิก",
+      "Keep annual car expenses for each vehicle right alongside your regular subscriptions.",
     comingSoon: true,
   },
   {
-    title: "แจ้งเตือนทางอีเมลก่อนถึงวันครบกำหนด",
+    title: "Email reminders before each due date",
     detail:
-      "ตั้งเตือนล่วงหน้าตามโซนเวลาของคุณเพื่อไม่พลาดการยกเลิกหรือเตรียมยอดตัดบัตร",
+      "Get timely reminders in your time zone so you never miss a cancellation window or card charge.",
     comingSoon: true,
   },
   {
-    title: "ภาพรวม Dashboard 12 เดือน และปฏิทินรายจ่าย",
+    title: "12-month forecast and spending calendar",
     detail:
-      "เห็นเดือนที่มียอดจ่ายกระจุกตัว แยกตามหมวดหมู่และวิธีชำระเงิน",
+      "Spot heavy billing months early with clear breakdowns by category and schedule.",
     comingSoon: true,
   },
   {
-    title: "ส่งต่อใบเสร็จและอ่านด้วย AI ก่อนบันทึก",
+    title: "Forward receipts and review with AI",
     detail:
-      "ส่งอีเมลใบเสร็จเข้ามาเพื่อให้ระบบช่วยแกะชื่อบริการและยอดเงิน โดยคุณตรวจสอบก่อนบันทึกเสมอ",
+      "Forward receipt emails so WhatSubb extracts the service and amount, always with your review before saving.",
     comingSoon: true,
+  },
+];
+
+const privacyCommitments = [
+  {
+    title: "Strict per-account isolation",
+    detail:
+      "Every bill belongs exclusively to your verified email account and is accessed through secure sessions.",
+  },
+  {
+    title: "Encrypted passwords no one can read",
+    detail:
+      "Passwords are never stored in plain text, protected with per-account salts and brute-force limits.",
+  },
+  {
+    title: "You stay in full control",
+    detail:
+      "Add, edit, or delete bills anytime and sign out of unused devices immediately.",
   },
 ];
 
 export default function Home() {
   return (
-    <>
+    <div className="pulse-app pulse-landing" lang="en">
       <GuestRedirect />
-      <header className="nav homeNav">
+      <header className="pulse-header">
         <a className="skip-link" href="#main">
-          ข้ามไปเนื้อหา
+          Skip to content
         </a>
-        <div className="wrap navInner">
-          <Brand />
-          <nav aria-label="เมนูหลัก" className="landingNav">
-            <a className="navTextLink" href="#how">
-              วิธีใช้งาน
+        <div className="pulse-header-inner">
+          <PulseBrand href="/" label="WhatSubb home" />
+          <nav className="pulse-desktop-tabs" aria-label="Primary">
+            <a className="pulse-tab" href="#how">
+              How it works
             </a>
-            <a className="navTextLink" href="#features">
-              ฟีเจอร์
+            <a className="pulse-tab" href="#features">
+              Features
             </a>
-            <a className="navAction" href="/login/">
-              เข้าสู่ระบบ
-            </a>
-            <a className="navPrimary" href="/login/?mode=signup">
-              เริ่มใช้งาน
+            <a className="pulse-tab" href="#privacy">
+              Privacy
             </a>
           </nav>
+          <div className="pulse-header-actions pulse-landing-nav-actions">
+            <a
+              className="pulse-btn pulse-btn-sm pulse-btn-surface"
+              href="/login/"
+            >
+              Sign in
+            </a>
+            <a
+              className="pulse-btn pulse-btn-sm pulse-btn-accent"
+              href="/login/?mode=signup"
+            >
+              Get started
+            </a>
+          </div>
         </div>
       </header>
 
-      <main id="main" tabIndex={-1}>
-        <section className="hero" data-enter>
-          <div className="wrap heroInner">
-            <div className="heroCopy hero-text">
-              <div className="eyebrow">
-                <span className="greenLine" /> WHATSUBB WEB TRACKER
-              </div>
-              <h1>
-                บิลสมาชิกของคุณ
-                <br />
-                <em>รวมไว้ที่เดียว</em>
-              </h1>
-              <p>
-                เห็นยอดเฉลี่ยต่อเดือนแยกสกุลเงิน รู้วันตัดรอบบิลถัดไป
-                และจัดการทุกรายการได้จากบัญชีเดียวโดยไม่ต้องเชื่อมบัญชีธนาคาร
-              </p>
-              <div className="heroActions">
-                <a className="primary" href="/login/?mode=signup">
-                  เริ่มใช้งานฟรี <ArrowRightIcon weight="bold" aria-hidden="true" />
-                </a>
-                <a className="secondary" href="/login/">
-                  เข้าสู่ระบบ
-                </a>
-              </div>
+      <main id="main" className="pulse-landing-main" tabIndex={-1}>
+        <section className="pulse-landing-hero">
+          <div className="pulse-landing-hero-copy">
+            <div className="pulse-landing-eyebrow">
+              <span className="pulse-landing-eyebrow-dot" aria-hidden="true" />
+              WHATSUBB WEB TRACKER
             </div>
-            <Receipt />
+            <h1>
+              All your recurring bills,
+              <br />
+              <em>in one clear schedule</em>
+            </h1>
+            <p className="pulse-landing-lead">
+              See monthly averages separated by currency, know your next billing
+              date, and manage every subscription from one account—without
+              linking your bank.
+            </p>
+            <div className="pulse-landing-actions">
+              <a
+                className="pulse-btn pulse-btn-accent pulse-btn-lg"
+                href="/login/?mode=signup"
+              >
+                Get started free{" "}
+                <ArrowRightIcon size={18} weight="bold" aria-hidden="true" />
+              </a>
+              <a
+                className="pulse-btn pulse-btn-surface pulse-btn-lg"
+                href="/login/"
+              >
+                Sign in
+              </a>
+            </div>
+            <p className="pulse-landing-trust">
+              No bank login required · Email code or Google sign-in · Mobile &amp; desktop web
+            </p>
           </div>
+          <Receipt />
         </section>
 
-        <section className="how" id="how">
-          <div className="wrap howGrid">
-            <div className="howIntro">
-              <h2 className="howTitle">
-                เริ่มง่ายใน 3 ขั้นตอน
+        <section className="pulse-landing-section" id="how">
+          <div className="pulse-landing-how-grid">
+            <div className="pulse-landing-how-intro">
+              <p className="pulse-eyebrow-label pulse-landing-eyebrow-top">
+                How it works
+              </p>
+              <h2 className="pulse-landing-title pulse-landing-how-title">
+                Start in 3 simple steps,
                 <br />
-                จากบิลแรกถึงภาพรวมรายเดือน
+                from first bill to monthly clarity
               </h2>
-              <p className="sectionLead">
-                ไม่ต้องเชื่อมต่อธนาคารหรือนำเข้าสเตตเมนต์ที่ซับซ้อน
-                กรอกเฉพาะรายการที่คุณต้องการติดตามแล้วเห็นตัวเลขทันที
+              <p className="pulse-landing-section-lead">
+                No bank connections or complex statement imports. Add only the
+                bills you want to track and see your numbers immediately.
               </p>
               <AnnualExample />
             </div>
-            <ol className="stepList">
+            <ol className="pulse-landing-steps">
               {steps.map((step) => (
-                <li key={step.number} className="stepRow">
-                  <span className="stepNumber" aria-hidden="true">
+                <li key={step.number} className="pulse-card pulse-step-card">
+                  <span className="pulse-step-num pulse-tabular" aria-hidden="true">
                     {step.number}
                   </span>
-                  <div className="stepBody">
+                  <div className="pulse-step-body">
                     <h3>{step.title}</h3>
                     <p>{step.detail}</p>
                   </div>
@@ -169,38 +228,70 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="featuresBand" id="features">
-          <div className="wrap">
-            <div className="sectionHead">
-              <h2 className="sectionTitle">
-                ออกแบบมาเพื่อบิลจริงในชีวิตประจำวัน
-              </h2>
-              <p className="sectionLead">
-                เริ่มจากตัวติดตามที่ชัดเจนและแม่นยำ พร้อมแผนฟีเจอร์ที่กำลังทยอยพัฒนาต่อ
+        <section className="pulse-landing-section" id="features">
+          <div className="pulse-landing-section-head">
+            <p className="pulse-eyebrow-label pulse-landing-eyebrow-top">
+              Features
+            </p>
+            <h2 className="pulse-landing-title">
+              Built for real bills in everyday life
+            </h2>
+            <p className="pulse-landing-section-lead">
+              Start with an accurate, clutter-free tracker today—plus new
+              capabilities rolling out on our roadmap.
+            </p>
+          </div>
+          <ul className="pulse-feature-grid">
+            {features.map((item) => (
+              <li
+                key={item.title}
+                className="pulse-card pulse-feature-card"
+                data-upcoming={item.comingSoon || undefined}
+              >
+                <div className="pulse-feature-head">
+                  <h3>{item.title}</h3>
+                  {item.comingSoon ? (
+                    <span className="pulse-badge pulse-badge-soft">
+                      Coming soon
+                    </span>
+                  ) : (
+                    <span className="pulse-badge pulse-badge-ready">
+                      <CheckIcon weight="bold" size={13} aria-hidden="true" />
+                      Available now
+                    </span>
+                  )}
+                </div>
+                <p>{item.detail}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="pulse-landing-section" id="privacy">
+          <div className="pulse-card-dark pulse-privacy-card">
+            <div className="pulse-privacy-intro">
+              <div className="pulse-privacy-mark" aria-hidden="true">
+                <ShieldCheckIcon size={26} weight="bold" />
+              </div>
+              <h2>Privacy comes first</h2>
+              <p>
+                WhatSubb stores only the data needed to show your recurring
+                bills. We never ask for bank passwords, never pull credit card
+                details, and never sell your information.
               </p>
+              <div className="pulse-privacy-links">
+                <a href="/privacy/">Read Privacy Policy</a>
+                <a href="/terms/">Terms of Service</a>
+              </div>
             </div>
-            <ul className="featureLedger">
-              {features.map((item) => (
-                <li
-                  key={item.title}
-                  className={
-                    item.comingSoon
-                      ? "featureRow featureUpcoming"
-                      : "featureRow"
-                  }
-                >
-                  <div className="featureMain">
-                    <div className="featureTitleRow">
-                      <h3>{item.title}</h3>
-                      {item.comingSoon ? (
-                        <span className="soonBadge">เร็ว ๆ นี้</span>
-                      ) : (
-                        <span className="readyBadge">
-                          <CheckIcon weight="bold" size={14} aria-hidden="true" />
-                          พร้อมใช้แล้ว
-                        </span>
-                      )}
-                    </div>
+            <ul className="pulse-privacy-list">
+              {privacyCommitments.map((item) => (
+                <li key={item.title} className="pulse-privacy-item">
+                  <span className="pulse-privacy-icon" aria-hidden="true">
+                    <LockSimpleIcon size={18} weight="bold" />
+                  </span>
+                  <div>
+                    <strong>{item.title}</strong>
                     <p>{item.detail}</p>
                   </div>
                 </li>
@@ -209,94 +300,49 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="privacyBand" id="privacy">
-          <div className="wrap privacyGrid">
-            <div className="privacyIntro">
-              <div className="privacyMark" aria-hidden="true">
-                <ShieldCheckIcon size={28} weight="bold" />
-              </div>
-              <h2>ความเป็นส่วนตัวมาก่อนเสมอ</h2>
+        <section className="pulse-landing-section pulse-landing-closing">
+          <div className="pulse-card pulse-closing-card">
+            <div className="pulse-closing-copy">
+              <span className="pulse-badge pulse-badge-ready">
+                Free to start
+              </span>
+              <h2>Know every bill before it hits</h2>
               <p>
-                WhatSubb เก็บเฉพาะข้อมูลที่จำเป็นต่อการแสดงรายการบิลของคุณ
-                ไม่ขอรหัสผ่านธนาคาร ไม่ดึงข้อมูลบัตรเครดิต และไม่ขายข้อมูลให้บุคคลอื่น
-              </p>
-              <div className="privacyLinks">
-                <a href="/privacy/">อ่านนโยบายความเป็นส่วนตัว</a>
-                <a href="/terms/">ข้อกำหนดการใช้งาน</a>
-              </div>
-            </div>
-            <ul className="privacyList">
-              <li>
-                <LockSimpleIcon size={20} weight="bold" aria-hidden="true" />
-                <div>
-                  <strong>แยกข้อมูลตามบัญชีอย่างชัดเจน</strong>
-                  <p>
-                    ทุกรายการผูกกับบัญชีที่ยืนยันอีเมลแล้วเท่านั้น
-                    และเข้าถึงผ่านเซสชันที่ปลอดภัย
-                  </p>
-                </div>
-              </li>
-              <li>
-                <LockSimpleIcon size={20} weight="bold" aria-hidden="true" />
-                <div>
-                  <strong>รหัสผ่านถูกเข้ารหัส ไม่มีใครเห็นได้แม้แต่ทีมเรา</strong>
-                  <p>
-                    ไม่เก็บรหัสผ่านในรูปข้อความธรรมดา
-                    พร้อมระบบจำกัดการลองรหัสผิดเพื่อป้องกันการเดารหัสผ่าน
-                  </p>
-                </div>
-              </li>
-              <li>
-                <LockSimpleIcon size={20} weight="bold" aria-hidden="true" />
-                <div>
-                  <strong>คุณเป็นผู้ควบคุมข้อมูลทั้งหมด</strong>
-                  <p>
-                    เพิ่ม แก้ไข หรือลบบิลได้ทุกเมื่อ
-                    และออกจากระบบจากอุปกรณ์ที่ไม่ใช้งานได้ทันที
-                  </p>
-                </div>
-              </li>
-            </ul>
-          </div>
-        </section>
-
-        <section className="closingCta">
-          <div className="wrap closingInner">
-            <div>
-              <h2>รู้ทันทุกบิลก่อนถึงวันตัดรอบ</h2>
-              <p>
-                สร้างบัญชีในไม่กี่วินาที แล้วเริ่มรวบรวมบริการที่คุณจ่ายอยู่ทั้งหมดไว้ในที่เดียว
+                Create your account in seconds and gather every recurring
+                service you pay for into one calm schedule.
               </p>
             </div>
-            <div className="closingActions">
-              <a className="primary" href="/login/?mode=signup">
-                สร้างบัญชีฟรี <ArrowRightIcon weight="bold" aria-hidden="true" />
+            <div className="pulse-landing-actions">
+              <a
+                className="pulse-btn pulse-btn-accent pulse-btn-lg"
+                href="/login/?mode=signup"
+              >
+                Create free account{" "}
+                <ArrowRightIcon size={18} weight="bold" aria-hidden="true" />
               </a>
-              <a className="secondary" href="/login/">
-                เข้าสู่ระบบ
+              <a
+                className="pulse-btn pulse-btn-surface pulse-btn-lg"
+                href="/login/"
+              >
+                Sign in
               </a>
             </div>
           </div>
         </section>
       </main>
 
-      <footer className="footer">
-        <div className="wrap footerInner">
-          <Brand />
-          <nav aria-label="ลิงก์ท้ายหน้า" className="footerLinks">
-            <a href="/terms/">ข้อกำหนดการใช้งาน</a>
-            <a href="/privacy/">นโยบายความเป็นส่วนตัว</a>
-            <a href="/login/">เข้าสู่ระบบ</a>
+      <footer className="pulse-landing-footer">
+        <div className="pulse-landing-footer-inner">
+          <PulseBrand href="/" label="WhatSubb home" />
+          <nav aria-label="Footer links" className="pulse-landing-footer-links">
+            <a href="/terms/">Terms of Service</a>
+            <a href="/privacy/">Privacy Policy</a>
+            <a href="/login/">Sign in</a>
           </nav>
         </div>
       </footer>
 
       <PageMotion />
-      <Script
-        src="/moments/moments.js"
-        type="module"
-        strategy="afterInteractive"
-      />
-    </>
+    </div>
   );
 }

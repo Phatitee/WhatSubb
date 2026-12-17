@@ -70,10 +70,16 @@ describe("OpenRouter OCR", () => {
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer test-key");
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect(body.model).toBe("google/gemini-3.5-flash-lite");
+    expect(body).not.toHaveProperty("temperature");
     expect(body.provider).toMatchObject({ data_collection: "deny", zdr: true, require_parameters: true });
     expect(body.response_format).toMatchObject({ type: "json_schema", json_schema: { strict: true } });
     expect(body.response_format.json_schema.schema.properties.name).toMatchObject({
       additionalProperties: false, required: ["value", "confidence", "evidence", "page"],
+      properties: {
+        value: { type: ["string", "null"] },
+        evidence: { type: ["string", "null"] },
+        page: { type: ["integer", "null"] },
+      },
     });
     const data = `data:${mimeType};base64,${bytes.toString("base64")}`;
     expect(body.messages[1].content).toContainEqual(mimeType === "application/pdf"
@@ -85,12 +91,89 @@ describe("OpenRouter OCR", () => {
     expect(result).toMatchObject({ rawPayload, inputTokens: 123, outputTokens: 45 });
   });
 
-  it("keeps provider error bodies out of errors", async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => new Response("document content", { status: 429 }));
+  it.each([
+    {
+      body: () => Response.json({
+        error: {
+          code: 404,
+          message: "No endpoints found that support the requested parameters.",
+          metadata: { raw: "private receipt details, test-key" },
+        },
+      }, { status: 404 }),
+      status: 404,
+      reason: "http_error",
+      provider: { code: 404, message: "No endpoints found that support the requested parameters." },
+      error: "OpenRouter OCR API error: HTTP 404",
+    },
+    {
+      body: () => Response.json({
+        error: { code: 429, message: "private receipt details, test-key" },
+      }, { status: 429 }),
+      status: 429,
+      reason: "http_error",
+      provider: { code: 429 },
+      error: "OpenRouter OCR API error: HTTP 429",
+    },
+    {
+      body: () => new Response("private receipt details, test-key", { status: 502 }),
+      status: 502,
+      reason: "http_error",
+      provider: {},
+      error: "OpenRouter OCR API error: HTTP 502",
+    },
+    {
+      body: () => Response.json({
+        error: { code: 503, message: "private receipt details, test-key" },
+        choices: [],
+      }),
+      status: 200,
+      reason: "empty_response",
+      provider: { code: 503 },
+      error: "OpenRouter OCR API returned an empty response",
+    },
+    {
+      body: () => Response.json({ choices: [{
+        message: { content: '{"partial": true}' },
+        error: { code: 502, message: "Provider returned error: private receipt details, test-key" },
+      }] }),
+      status: 200,
+      reason: "completion_error",
+      provider: { code: 502, message: "Provider returned error" },
+      error: "OpenRouter OCR API returned a completion error",
+    },
+    {
+      body: () => new Response(null, { status: 204 }),
+      status: 204,
+      reason: "empty_response",
+      provider: {},
+      error: "OpenRouter OCR API returned an empty response",
+    },
+    {
+      body: () => new Response("private receipt details, test-key"),
+      status: 200,
+      reason: "invalid_response_json",
+      provider: {},
+      error: "OpenRouter OCR API returned a non-JSON response",
+    },
+    {
+      body: () => Response.json({ choices: [{
+        message: { content: "private receipt details, test-key" },
+      }] }),
+      status: 200,
+      reason: "invalid_content_json",
+      provider: {},
+      error: "OpenRouter OCR API returned non-JSON content",
+    },
+  ])("logs safe OpenRouter diagnostics for $status $reason", async ({ body, status, reason, provider, error }) => {
+    using log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fetchImpl = vi.fn<typeof fetch>(async () => body());
     const extractor = new OpenRouterOcrExtractor({ apiKey: "test-key", fetchImpl });
     await expect(extractor.extract({
       documentId: "test-doc", bytes: Buffer.from("synthetic input"), mimeType: "image/png", filename: "test.png",
-    })).rejects.toThrow(/^OpenRouter OCR API error: HTTP 429$/);
+    })).rejects.toThrow(new Error(error));
+    expect(log.mock.calls).toEqual([[JSON.stringify({
+      event: "openrouter_ocr_failed", status, reason, ...provider,
+    })]]);
   });
 });
 

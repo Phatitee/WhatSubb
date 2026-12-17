@@ -79,7 +79,7 @@ test("Row 19: landing and sign-in pages fit 320 px and sign-in works by keyboard
 
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await expect(page.getByText("เร็ว ๆ นี้").first()).toBeVisible();
+  await expect(page.getByText("Coming soon").first()).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(320);

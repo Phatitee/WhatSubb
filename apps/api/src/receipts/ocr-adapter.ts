@@ -627,6 +627,39 @@ const OPENROUTER_RESPONSE_SCHEMA = {
   required: Object.keys(GEMINI_RESPONSE_SCHEMA.properties),
 };
 
+interface OpenRouterError {
+  code?: unknown;
+  message?: unknown;
+}
+
+interface OpenRouterResponse {
+  choices?: {
+    message?: { content?: string };
+    error?: OpenRouterError;
+  }[];
+  error?: OpenRouterError;
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+}
+
+// Provider messages can echo request data. Log only fixed text from known diagnostics.
+const SAFE_OPENROUTER_MESSAGES = [
+  "No endpoints found that support the requested parameters.",
+  "No endpoints found that match your data policy",
+  "No endpoints found",
+  "Rate limit exceeded",
+  "Provider returned error",
+];
+
+function logOpenRouterFailure(status: number, reason: string, error?: OpenRouterError): void {
+  const providerMessage = error?.message;
+  const message = typeof providerMessage === "string"
+    ? SAFE_OPENROUTER_MESSAGES.find((safe) => providerMessage.startsWith(safe))
+    : undefined;
+  const code = typeof error?.code === "number" && Number.isInteger(error.code)
+    && error.code >= 400 && error.code <= 599 ? error.code : undefined;
+  console.warn(JSON.stringify({ event: "openrouter_ocr_failed", status, reason, code, message }));
+}
+
 export class OpenRouterOcrExtractor implements OcrExtractor {
   readonly providerName = "openrouter";
   readonly modelId: string;
@@ -653,7 +686,6 @@ export class OpenRouterOcrExtractor implements OcrExtractor {
       },
       body: JSON.stringify({
         model: this.modelId,
-        temperature: 0,
         stream: false,
         provider: { data_collection: "deny", zdr: true, require_parameters: true },
         ...(pdf && { plugins: [{ id: "file-parser", pdf: { engine: "native" } }] }),
@@ -668,26 +700,47 @@ export class OpenRouterOcrExtractor implements OcrExtractor {
       }),
       signal: AbortSignal.timeout(this.config.timeoutMs ?? 30_000),
     });
-    if (!response.ok) throw new Error(`OpenRouter OCR API error: HTTP ${response.status}`);
+    const body = await response.text();
+    let payload: OpenRouterResponse | null = null;
+    if (body.trim()) {
+      try {
+        payload = JSON.parse(body) as OpenRouterResponse | null;
+      } catch {
+        if (response.ok) {
+          logOpenRouterFailure(response.status, "invalid_response_json");
+          throw new Error("OpenRouter OCR API returned a non-JSON response");
+        }
+      }
+    }
 
-    const payload = await response.json() as {
-      choices?: { message?: { content?: string } }[];
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
-    };
-    const content = payload.choices?.[0]?.message?.content;
-    if (!content) throw new Error("OpenRouter OCR API returned an empty response");
+    const choice = payload?.choices?.[0];
+    const error = payload?.error ?? choice?.error;
+    if (!response.ok) {
+      logOpenRouterFailure(response.status, "http_error", error);
+      throw new Error(`OpenRouter OCR API error: HTTP ${response.status}`);
+    }
+    const content = choice?.message?.content;
+    if (typeof content !== "string" || !content.trim()) {
+      logOpenRouterFailure(response.status, "empty_response", error);
+      throw new Error("OpenRouter OCR API returned an empty response");
+    }
+    if (error) {
+      logOpenRouterFailure(response.status, "completion_error", error);
+      throw new Error("OpenRouter OCR API returned a completion error");
+    }
     let rawPayload: RawExtractionPayload;
     try {
       rawPayload = JSON.parse(content) as RawExtractionPayload;
     } catch {
+      logOpenRouterFailure(response.status, "invalid_content_json");
       throw new Error("OpenRouter OCR API returned non-JSON content");
     }
     return {
       rawPayload,
       modelId: this.modelId,
       promptVersion: this.promptVersion,
-      inputTokens: payload.usage?.prompt_tokens,
-      outputTokens: payload.usage?.completion_tokens,
+      inputTokens: payload?.usage?.prompt_tokens,
+      outputTokens: payload?.usage?.completion_tokens,
     };
   }
 }
