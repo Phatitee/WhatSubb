@@ -1,5 +1,5 @@
 "use client";
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   ArrowCounterClockwiseIcon,
   ArrowLeftIcon,
@@ -36,20 +36,41 @@ import {
   weekStart,
   type BillOccurrence,
 } from "../lib/dashboard";
+import {
+  readSelectedForecastMonth,
+  writeSelectedForecastMonth,
+} from "../lib/session-cache";
 import { api, type PaymentRecord, type TrackerBill } from "../lib/tracker-api";
 import { BillAttachmentsCard } from "./bill-attachments";
+import { ActionLabel, prefersReducedMotion } from "./loading-ui";
 
 const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const currencies = ["THB", "USD"] as const;
-const CATEGORY_BAR_COLORS = [
+const STABLE_CATEGORY_COLORS: Record<string, string> = {
+  Subscriptions: "#C6FF3D",
+  "Home & utilities": "#5EEAD4",
+  Vehicle: "#FDE047",
+  Insurance: "#86EFAC",
+  Education: "#A7F3D0",
+  "Debt & installments": "#94A3B8",
+  Other: "#CBD5E1",
+};
+const FALLBACK_CATEGORY_COLORS = [
   "#C6FF3D",
   "#5EEAD4",
-  "#94A3B8",
   "#FDE047",
   "#86EFAC",
   "#A7F3D0",
+  "#94A3B8",
   "#CBD5E1",
 ] as const;
+
+function categoryBarColor(label: string, index: number): string {
+  return (
+    STABLE_CATEGORY_COLORS[label] ??
+    FALLBACK_CATEGORY_COLORS[index % FALLBACK_CATEGORY_COLORS.length]
+  );
+}
 
 function dateFormatter(options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...options });
@@ -412,7 +433,7 @@ export function BillDetail({
           <p className="pulse-detail-lead">{humanReceiptLead(entry, today, billMoney)}</p>
 
           {recordedForOccurrence && (
-            <div className="pulse-paid-confirm" role="status">
+            <div className="pulse-paid-confirm pulse-paid-reveal" role="status">
               <div>
                 <strong>
                   Paid · {dayMonth.format(utc(recordedForOccurrence.paidOn))}
@@ -435,7 +456,7 @@ export function BillDetail({
                   onClick={() => void handleUndo(recordedForOccurrence.id)}
                 >
                   <ArrowCounterClockwiseIcon size={15} aria-hidden="true" />
-                  Undo payment
+                  <ActionLabel idle="Undo payment" busy="Undoing…" isBusy={paying} />
                 </button>
               )}
             </div>
@@ -470,7 +491,7 @@ export function BillDetail({
                 onClick={() => void handleMarkPaid()}
               >
                 <CheckIcon size={16} weight="bold" aria-hidden="true" />
-                Mark as paid
+                <ActionLabel idle="Mark as paid" busy="Recording…" isBusy={paying} />
               </button>
             )}
             {onDeleteBill && (
@@ -535,7 +556,10 @@ export function BillDetail({
                       <strong className="pulse-tabular" style={{ display: "block", fontSize: 15 }}>
                         {billMoney(payment.amountInMinorUnits, payment.currency)}
                       </strong>
-                      <span className="pulse-badge pulse-badge-paid">Paid</span>
+                      <span className="pulse-badge pulse-badge-paid">
+                        <CheckIcon size={11} weight="bold" aria-hidden="true" />
+                        Paid
+                      </span>
                     </div>
                     {index === 0 &&
                       onUndoPayment &&
@@ -573,6 +597,7 @@ export function FullMonthCalendar({
   direction,
   onNavigate,
   onReceipt,
+  pendingIndicators = false,
 }: {
   month: string;
   today: string;
@@ -582,7 +607,9 @@ export function FullMonthCalendar({
   direction: "next" | "previous" | undefined;
   onNavigate: (month: string) => void;
   onReceipt: OpenReceipt;
+  pendingIndicators?: boolean;
 }) {
+  const sheetRef = useRef<HTMLDivElement>(null);
   const offset = (utc(month).getUTCDay() + 6) % 7;
   const next = shiftCalendarMonths(month, 1);
   const monthDays = utc(shiftCalendarDays(next, -1)).getUTCDate();
@@ -595,6 +622,12 @@ export function FullMonthCalendar({
   }
   const totals = useMemo(() => agendaTotalsByCurrency(entries), [entries]);
   const monthChargeCount = entries.length;
+
+  useEffect(() => {
+    const el = sheetRef.current;
+    if (!el || !direction || prefersReducedMotion()) return;
+    el.getAnimations().forEach((anim) => anim.cancel());
+  }, [month, direction]);
 
   return (
     <section
@@ -613,14 +646,16 @@ export function FullMonthCalendar({
             {monthYear.format(utc(month))}
           </h2>
           <p className="pulse-section-sub pulse-tabular">
-            {totals.size > 0
-              ? currencies
-                  .filter((code) => totals.has(code))
-                  .map((code) => `${billMoney(totals.get(code)!, code)} ${code}`)
-                  .join(" · ") + " due"
-              : monthChargeCount === 0
-                ? "Nothing scheduled this month"
-                : `${monthChargeCount} scheduled ${monthChargeCount === 1 ? "event" : "events"}`}
+            {pendingIndicators
+              ? "Loading scheduled bills…"
+              : totals.size > 0
+                ? currencies
+                    .filter((code) => totals.has(code))
+                    .map((code) => `${billMoney(totals.get(code)!, code)} ${code}`)
+                    .join(" · ") + " due"
+                : monthChargeCount === 0
+                  ? "Nothing scheduled this month"
+                  : `${monthChargeCount} scheduled ${monthChargeCount === 1 ? "event" : "events"}`}
           </p>
         </div>
         <div className="pulse-week-controls" aria-label="Calendar navigation" role="group">
@@ -654,7 +689,7 @@ export function FullMonthCalendar({
       </div>
 
       <div className="pulse-cal-window">
-        <div className="pulse-cal-sheet" key={month} data-direction={direction}>
+        <div ref={sheetRef} className="pulse-cal-sheet" key={month} data-direction={direction}>
           <div className="pulse-cal-weekdays" aria-hidden="true">
             {weekdays.map((day) => (
               <span key={day}>{day}</span>
@@ -686,27 +721,32 @@ export function FullMonthCalendar({
                   >
                     {Number(date.slice(-2))}
                   </time>
-                  {items && items.length > 0 && (
-                    <div className="pulse-cal-icons">
-                      {items.map((entry) => (
-                        <button
-                          key={entry.bill.id + (entry.trialEnds ? "-trial" : "")}
-                          type="button"
-                          className="pulse-cal-chip"
-                          data-tone={entryTone(entry, today)}
-                          aria-label={`View ${entry.bill.name} on ${billDate(date)}`}
-                          aria-haspopup="dialog"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onSelectDate?.(date);
-                            onReceipt(entry, event.currentTarget);
-                          }}
-                        >
-                          <BillLogo name={entry.bill.name} logo={entry.bill.logo} size="xs" />
-                          <span className="pulse-cal-chip-label">{entry.bill.name}</span>
-                        </button>
-                      ))}
-                    </div>
+                  {pendingIndicators && !outside && index % 5 === 1 ? (
+                    <span className="pulse-skel pulse-cal-cell-pending" aria-hidden="true" />
+                  ) : (
+                    items &&
+                    items.length > 0 && (
+                      <div className="pulse-cal-icons">
+                        {items.map((entry) => (
+                          <button
+                            key={entry.bill.id + (entry.trialEnds ? "-trial" : "")}
+                            type="button"
+                            className="pulse-cal-chip"
+                            data-tone={entryTone(entry, today)}
+                            aria-label={`View ${entry.bill.name} on ${billDate(date)}`}
+                            aria-haspopup="dialog"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onSelectDate?.(date);
+                              onReceipt(entry, event.currentTarget);
+                            }}
+                          >
+                            <BillLogo name={entry.bill.name} logo={entry.bill.logo} size="xs" />
+                            <span className="pulse-cal-chip-label">{entry.bill.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )
                   )}
                 </div>
               );
@@ -811,7 +851,7 @@ function SpendingSummaryCard({
                   className="pulse-cat-bar-seg"
                   style={{
                     width: `${pct}%`,
-                    backgroundColor: CATEGORY_BAR_COLORS[index % CATEGORY_BAR_COLORS.length],
+                    backgroundColor: categoryBarColor(cat, index),
                   }}
                 />
               );
@@ -824,7 +864,7 @@ function SpendingSummaryCard({
                   <span
                     className="pulse-cat-leg-dot"
                     style={{
-                      backgroundColor: CATEGORY_BAR_COLORS[index % CATEGORY_BAR_COLORS.length],
+                      backgroundColor: categoryBarColor(cat, index),
                     }}
                     aria-hidden="true"
                   />
@@ -856,6 +896,25 @@ function ForecastCard({
     () => forecastPeakSummary(months, currency, billMoney),
     [months, currency],
   );
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+
+  useEffect(() => {
+    const saved = readSelectedForecastMonth();
+    if (saved && months.some((m) => m.month === saved)) {
+      setSelectedMonth(saved);
+    }
+  }, [months]);
+
+  const activeIndex = useMemo(() => {
+    if (selectedMonth) {
+      const idx = months.findIndex((m) => m.month === selectedMonth);
+      if (idx >= 0) return idx;
+    }
+    return peak.peakIndex !== null && peak.peakIndex >= 0 ? peak.peakIndex : 0;
+  }, [selectedMonth, months, peak.peakIndex]);
+
+  const activeMonthData = months[activeIndex];
+  const activeAmount = amounts[activeIndex] ?? 0;
 
   return (
     <section
@@ -877,6 +936,7 @@ function ForecastCard({
           const amount = amounts[index];
           const isPeak = peak.peakIndex === index;
           const isCurrent = index === 0;
+          const isActive = index === activeIndex;
           const heightPct = amount === 0 ? 12 : Math.round(18 + (amount / ceiling) * 82);
           return (
             <li key={month} data-month={month} className="pulse-f-item">
@@ -885,13 +945,15 @@ function ForecastCard({
                 className="pulse-f-col"
                 data-peak={isPeak || undefined}
                 data-current={!isPeak && isCurrent ? true : undefined}
+                data-active={isActive || undefined}
                 title={`${monthYear.format(utc(month))}: ${billMoney(amount, currency)} ${currency}`}
                 aria-label={`${monthYear.format(utc(month))}, ${billMoney(amount, currency)} ${currency}${isPeak ? ", heaviest month" : ""}`}
+                onMouseEnter={() => setSelectedMonth(month)}
+                onFocus={() => setSelectedMonth(month)}
+                onClick={() => writeSelectedForecastMonth(month)}
               >
                 <span className="pulse-f-bar-wrap" aria-hidden="true">
-                  {isPeak && (
-                    <span className="pulse-f-peak-tag">{slipMoney(amount, currency)}</span>
-                  )}
+                  <span className="pulse-f-peak-tag">{slipMoney(amount, currency)}</span>
                   <span
                     className="pulse-f-bar"
                     style={{ height: `${heightPct}%` } as CSSProperties}
@@ -905,6 +967,22 @@ function ForecastCard({
           );
         })}
       </ol>
+
+      {activeMonthData && (
+        <div className="pulse-forecast-readout pulse-tabular">
+          <span>
+            {monthYear.format(utc(activeMonthData.month))}:{" "}
+            <strong>{billMoney(activeAmount, currency)}</strong>
+          </span>
+          <a
+            href={`/app/calendar/?month=${activeMonthData.month}`}
+            className="pulse-section-link"
+            onClick={() => writeSelectedForecastMonth(activeMonthData.month)}
+          >
+            View month
+          </a>
+        </div>
+      )}
     </section>
   );
 }
@@ -913,15 +991,21 @@ function ScheduleColumn({
   bills,
   today,
   agenda,
+  lastSavedBillId,
   onReceipt,
 }: {
   bills: readonly TrackerBill[];
   today: string;
   agenda: BillOccurrence<TrackerBill>[];
+  lastSavedBillId?: string | null;
   onReceipt: OpenReceipt;
 }) {
   const [weekMonday, setWeekMonday] = useState(() => weekStart(today));
+  const [weekDirection, setWeekDirection] = useState<"next" | "previous" | undefined>();
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const weekStripRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const prevRowTops = useRef<Map<string, number>>(new Map());
   const days = useMemo(() => weekDays(weekMonday), [weekMonday]);
   const weekEndExclusive = shiftCalendarDays(weekMonday, 7);
 
@@ -952,6 +1036,36 @@ function ScheduleColumn({
     return [...overdueMatch, ...dayItems];
   }, [selectedDay, agenda, bills]);
 
+  // M06: cancel stale week transition immediately on direction reversal
+  useEffect(() => {
+    const el = weekStripRef.current;
+    if (!el || !weekDirection || prefersReducedMotion()) return;
+    el.getAnimations().forEach((anim) => anim.cancel());
+  }, [weekMonday, weekDirection]);
+
+  // M11: smoothly reposition affected rows over 180ms when order changes
+  useLayoutEffect(() => {
+    const nextTops = new Map<string, number>();
+    const reduced = prefersReducedMotion();
+    for (const [key, el] of rowRefs.current.entries()) {
+      if (!el.isConnected) continue;
+      const top = el.getBoundingClientRect().top;
+      nextTops.set(key, top);
+      const prevTop = prevRowTops.current.get(key);
+      if (!reduced && prevTop !== undefined) {
+        const dy = prevTop - top;
+        if (Math.abs(dy) >= 4 && Math.abs(dy) < 600) {
+          el.getAnimations().forEach((anim) => anim.cancel());
+          el.animate(
+            [{ transform: `translateY(${dy}px)` }, { transform: "none" }],
+            { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+          );
+        }
+      }
+    }
+    prevRowTops.current = nextTops;
+  }, [visibleEntries]);
+
   const firstUpcomingIdx = useMemo(
     () => visibleEntries.findIndex((entry) => entry.date >= today),
     [visibleEntries, today],
@@ -963,8 +1077,21 @@ function ScheduleColumn({
     setSelectedDay((prev) => (prev === iso ? null : iso));
   }
 
+  function shiftWeek(deltaDays: number) {
+    setWeekDirection(deltaDays > 0 ? "next" : "previous");
+    setWeekMonday((prev) => shiftCalendarDays(prev, deltaDays));
+  }
+
   function jumpToday() {
-    setWeekMonday(weekStart(today));
+    const currentMonday = weekStart(today);
+    setWeekDirection(
+      currentMonday === weekMonday
+        ? undefined
+        : currentMonday > weekMonday
+          ? "next"
+          : "previous",
+    );
+    setWeekMonday(currentMonday);
     setSelectedDay(null);
   }
 
@@ -985,7 +1112,7 @@ function ScheduleColumn({
               type="button"
               className="pulse-btn-icon"
               aria-label="Previous week"
-              onClick={() => setWeekMonday(shiftCalendarDays(weekMonday, -7))}
+              onClick={() => shiftWeek(-7)}
             >
               <CaretLeftIcon size={15} aria-hidden="true" />
             </button>
@@ -1000,7 +1127,7 @@ function ScheduleColumn({
               type="button"
               className="pulse-btn-icon"
               aria-label="Next week"
-              onClick={() => setWeekMonday(shiftCalendarDays(weekMonday, 7))}
+              onClick={() => shiftWeek(7)}
             >
               <CaretRightIcon size={15} aria-hidden="true" />
             </button>
@@ -1016,36 +1143,45 @@ function ScheduleColumn({
         </div>
       </div>
 
-      <div className="pulse-week-strip" role="group" aria-label="Week days">
-        {days.map((iso) => {
-          const isToday = iso === today;
-          const isSelected = selectedDay ? iso === selectedDay : isToday;
-          const dayItems = dotsByDay.get(iso) ?? [];
-          return (
-            <button
-              key={iso}
-              type="button"
-              className="pulse-day-chip"
-              aria-pressed={isSelected}
-              aria-current={isToday ? "date" : undefined}
-              data-today={isToday || undefined}
-              aria-label={`${billDate(iso)}${dayItems.length ? `, ${dayItems.length} ${dayItems.length === 1 ? "bill" : "bills"}` : ""}`}
-              onClick={() => selectDay(iso)}
-            >
-              <span className="pulse-day-dow">{shortWeekday.format(utc(iso))}</span>
-              <strong className="pulse-day-num">{Number(iso.slice(-2))}</strong>
-              <span className="pulse-day-dots" aria-hidden="true">
-                {dayItems.slice(0, 3).map((item, idx) => (
-                  <i
-                    key={item.bill.id + idx}
-                    className="pulse-day-dot"
-                    data-tone={entryTone(item, today)}
-                  />
-                ))}
-              </span>
-            </button>
-          );
-        })}
+      <div className="pulse-week-window">
+        <div
+          ref={weekStripRef}
+          key={weekMonday}
+          className="pulse-week-strip"
+          data-direction={weekDirection}
+          role="group"
+          aria-label="Week days"
+        >
+          {days.map((iso) => {
+            const isToday = iso === today;
+            const isSelected = selectedDay ? iso === selectedDay : isToday;
+            const dayItems = dotsByDay.get(iso) ?? [];
+            return (
+              <button
+                key={iso}
+                type="button"
+                className="pulse-day-chip"
+                aria-pressed={isSelected}
+                aria-current={isToday ? "date" : undefined}
+                data-today={isToday || undefined}
+                aria-label={`${billDate(iso)}${dayItems.length ? `, ${dayItems.length} ${dayItems.length === 1 ? "bill" : "bills"}` : ""}`}
+                onClick={() => selectDay(iso)}
+              >
+                <span className="pulse-day-dow">{shortWeekday.format(utc(iso))}</span>
+                <strong className="pulse-day-num">{Number(iso.slice(-2))}</strong>
+                <span className="pulse-day-dots" aria-hidden="true">
+                  {dayItems.slice(0, 3).map((item, idx) => (
+                    <i
+                      key={item.bill.id + idx}
+                      className="pulse-day-dot"
+                      data-tone={entryTone(item, today)}
+                    />
+                  ))}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {selectedDay && (
@@ -1088,16 +1224,22 @@ function ScheduleColumn({
             const isNextUp = !selectedDay && index === firstUpcomingIdx;
             const showNowBefore = hasOverdueBeforeNow && index === firstUpcomingIdx;
             const statusText = humanEntryTiming(entry, today);
+            const rowKey = entry.bill.id + entry.date + (entry.trialEnds ? "-t" : "");
+            const isJustSaved = lastSavedBillId === entry.bill.id;
             return (
-              <Fragment key={entry.bill.id + entry.date + (entry.trialEnds ? "-t" : "")}>
+              <Fragment key={rowKey}>
                 {showNowBefore && (
                   <div className="pulse-now-divider" aria-hidden="true">
                     Now · {weekdayDayMonth.format(utc(today))}
                   </div>
                 )}
                 <button
+                  ref={(el) => {
+                    if (el) rowRefs.current.set(rowKey, el);
+                    else rowRefs.current.delete(rowKey);
+                  }}
                   type="button"
-                  className="pulse-bill-card"
+                  className={`pulse-bill-card${isJustSaved ? " pulse-row-saved" : ""}`}
                   data-tone={tone}
                   data-next={isNextUp || undefined}
                   aria-haspopup="dialog"
@@ -1166,6 +1308,7 @@ export function BillDashboard({
   bills,
   today,
   busy,
+  lastSavedBillId,
   onEditBill,
   onDeleteBill,
   onMarkPaid,
@@ -1174,6 +1317,7 @@ export function BillDashboard({
   bills: readonly TrackerBill[];
   today: string;
   busy?: boolean;
+  lastSavedBillId?: string | null;
   onEditBill?: (bill: TrackerBill, trigger: HTMLButtonElement) => void;
   onDeleteBill?: (bill: TrackerBill) => Promise<void> | void;
   onMarkPaid?: (bill: TrackerBill, input: MarkPaidInput) => Promise<MarkPaidOutcome | null>;
@@ -1211,6 +1355,7 @@ export function BillDashboard({
           bills={bills}
           today={today}
           agenda={agenda}
+          lastSavedBillId={lastSavedBillId}
           onReceipt={onReceipt}
         />
       </div>

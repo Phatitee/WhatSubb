@@ -37,12 +37,23 @@ import {
   type ReceiptMetrics,
 } from "../lib/receipts-api";
 import { ApiError, type ApiSubscriptionRow, type TrackerBill } from "../lib/tracker-api";
+import {
+  ActionLabel,
+  InlineRetryCard,
+  SectionRowsSkeleton,
+  useDelayedVisible,
+  useSlowWait,
+} from "./loading-ui";
 import { ReceiptReviewDialog } from "./receipt-review-dialog";
 
-function statusBadge(doc: ReceiptDocumentItem): {
+function statusBadge(doc: ReceiptDocumentItem, isScanningLocally: boolean): {
   label: string;
   className: string;
+  isReading?: boolean;
 } {
+  if (isScanningLocally) {
+    return { label: "Reading", className: "pulse-badge pulse-badge-trial", isReading: true };
+  }
   if (doc.candidateState === "confirmed") {
     return { label: "Saved", className: "pulse-badge pulse-badge-paid" };
   }
@@ -50,7 +61,7 @@ function statusBadge(doc: ReceiptDocumentItem): {
     return { label: "Skipped", className: "pulse-badge pulse-badge-soft" };
   }
   if (doc.ocrStatus === "queued" || doc.ocrStatus === "reading") {
-    return { label: "Reading", className: "pulse-badge pulse-badge-trial" };
+    return { label: "Reading", className: "pulse-badge pulse-badge-trial", isReading: true };
   }
   if (doc.ocrStatus === "ready") {
     return { label: "Ready to review", className: "pulse-badge pulse-badge-lime" };
@@ -71,50 +82,96 @@ export function ReceiptForwardingSection({
   const [addressInfo, setAddressInfo] = useState<ReceiptAddressInfo | null>(null);
   const [documents, setDocuments] = useState<ReceiptDocumentItem[]>([]);
   const [metrics, setMetrics] = useState<ReceiptMetrics | null>(null);
+  const [addressLoading, setAddressLoading] = useState(true);
+  const [docsLoading, setDocsLoading] = useState(true);
   const [addressError, setAddressError] = useState("");
   const [inboxError, setInboxError] = useState("");
   const [ocrConsentAccepted, setOcrConsentAccepted] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [addressBusy, setAddressBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [busyDocs, setBusyDocs] = useState<Record<string, "scanning" | "reviewing" | "deleting">>({});
+  const [transitionedIds, setTransitionedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [reviewCandidate, setReviewCandidate] = useState<ReceiptCandidate | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const docsLoadInFlightRef = useRef(false);
+  const prevStatusRef = useRef<Map<string, ReceiptDocumentItem["ocrStatus"]>>(new Map());
 
-  const loadInbox = useCallback(async () => {
-    setLoading(true);
+  const showAddressSkeleton = useDelayedVisible(addressLoading, 250);
+  const showDocsSkeleton = useDelayedVisible(docsLoading, 250);
+  const slowDocsWait = useSlowWait(docsLoading, 5000);
+
+  const loadAddress = useCallback(async () => {
+    setAddressLoading(true);
     try {
-      const [addr, docs, stats] = await Promise.allSettled([
-        fetchReceiptAddress(),
+      const addr = await fetchReceiptAddress();
+      setAddressInfo(addr);
+      setOcrConsentAccepted(addr.ocrConsentAccepted);
+      setAddressError("");
+    } catch (err) {
+      setAddressInfo(null);
+      setAddressError(receiptActionError(err, "Couldn’t load your forwarding address."));
+      const consent = await fetchOcrConsent().catch(() => null);
+      if (consent) setOcrConsentAccepted(consent.ocrConsentAccepted);
+    } finally {
+      setAddressLoading(false);
+    }
+  }, []);
+
+  const loadDocs = useCallback(async () => {
+    if (docsLoadInFlightRef.current) return;
+    docsLoadInFlightRef.current = true;
+    setDocsLoading(true);
+    try {
+      const [docsRes, statsRes] = await Promise.allSettled([
         listDocuments(),
         fetchReceiptMetrics(),
       ]);
-      if (addr.status === "fulfilled") {
-        setAddressInfo(addr.value);
-        setOcrConsentAccepted(addr.value.ocrConsentAccepted);
-        setAddressError("");
-      } else {
-        setAddressInfo(null);
-        setAddressError(receiptActionError(addr.reason, "Couldn’t load your forwarding address."));
-        const consent = await fetchOcrConsent().catch(() => null);
-        if (consent) setOcrConsentAccepted(consent.ocrConsentAccepted);
-      }
-      if (docs.status === "fulfilled") {
-        setDocuments(docs.value);
+      if (docsRes.status === "fulfilled") {
+        setDocuments(docsRes.value);
         setInboxError("");
       } else {
         setInboxError("Couldn’t load your received documents.");
       }
-      setMetrics(stats.status === "fulfilled" ? stats.value : null);
+      setMetrics(statsRes.status === "fulfilled" ? statsRes.value : null);
     } finally {
-      setLoading(false);
+      setDocsLoading(false);
+      docsLoadInFlightRef.current = false;
     }
   }, []);
 
   useEffect(() => {
-    void loadInbox();
-  }, [loadInbox]);
+    void loadAddress();
+    void loadDocs();
+  }, [loadAddress, loadDocs]);
+
+  // M12: detect single-row transition from Reading/Queued -> Ready or Failed
+  useEffect(() => {
+    const prev = prevStatusRef.current;
+    const changed = new Set<string>();
+    for (const doc of documents) {
+      const oldStatus = prev.get(doc.id);
+      if (
+        (oldStatus === "reading" || oldStatus === "queued") &&
+        (doc.ocrStatus === "ready" || doc.ocrStatus === "failed")
+      ) {
+        changed.add(doc.id);
+      }
+    }
+    const nextMap = new Map<string, ReceiptDocumentItem["ocrStatus"]>();
+    for (const doc of documents) {
+      nextMap.set(doc.id, doc.ocrStatus);
+    }
+    prevStatusRef.current = nextMap;
+
+    if (changed.size > 0) {
+      setTransitionedIds(changed);
+      const timer = window.setTimeout(() => setTransitionedIds(new Set()), 220);
+      return () => window.clearTimeout(timer);
+    }
+  }, [documents]);
 
   async function handleCopy() {
     if (!addressInfo?.address) return;
@@ -130,7 +187,8 @@ export function ReceiptForwardingSection({
   }
 
   async function handleRotate() {
-    setBusy(true);
+    if (addressBusy) return;
+    setAddressBusy(true);
     setError("");
     setNotice("");
     try {
@@ -140,13 +198,13 @@ export function ReceiptForwardingSection({
     } catch (err) {
       setError(receiptActionError(err, "Couldn’t rotate your forwarding address. Try again."));
     } finally {
-      setBusy(false);
+      setAddressBusy(false);
     }
   }
 
   async function handleToggleActive() {
-    if (!addressInfo) return;
-    setBusy(true);
+    if (!addressInfo || addressBusy) return;
+    setAddressBusy(true);
     setError("");
     setNotice("");
     try {
@@ -162,12 +220,13 @@ export function ReceiptForwardingSection({
     } catch (err) {
       setError(receiptActionError(err, "Couldn’t update forwarding status."));
     } finally {
-      setBusy(false);
+      setAddressBusy(false);
     }
   }
 
   async function handleToggleConsent(next: boolean) {
-    setBusy(true);
+    if (addressBusy) return;
+    setAddressBusy(true);
     setError("");
     setNotice("");
     try {
@@ -181,14 +240,14 @@ export function ReceiptForwardingSection({
     } catch (err) {
       setError(receiptActionError(err, "Couldn’t update AI scanning consent."));
     } finally {
-      setBusy(false);
+      setAddressBusy(false);
     }
   }
 
   async function handleUploadReceipt(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
+    if (!file || uploading) return;
 
     setError("");
     setNotice("");
@@ -201,7 +260,7 @@ export function ReceiptForwardingSection({
       return;
     }
 
-    setBusy(true);
+    setUploading(true);
     try {
       const runOcr = ocrConsentAccepted;
       const doc = await uploadDocumentFile(file, { runOcr });
@@ -222,13 +281,13 @@ export function ReceiptForwardingSection({
     } catch (err) {
       setError(receiptActionError(err, "Couldn’t upload this receipt. Try again."));
     } finally {
-      setBusy(false);
+      setUploading(false);
     }
   }
 
   async function handleOpenReview(doc: ReceiptDocumentItem) {
-    if (!doc.candidateId) return;
-    setBusy(true);
+    if (!doc.candidateId || busyDocs[doc.id]) return;
+    setBusyDocs((prev) => ({ ...prev, [doc.id]: "reviewing" }));
     setError("");
     try {
       const cand = await getCandidate(doc.candidateId);
@@ -236,12 +295,23 @@ export function ReceiptForwardingSection({
     } catch {
       setError("Couldn’t load extracted receipt details.");
     } finally {
-      setBusy(false);
+      setBusyDocs((prev) => {
+        const next = { ...prev };
+        delete next[doc.id];
+        return next;
+      });
     }
   }
 
   async function handleScanDocument(doc: ReceiptDocumentItem) {
-    setBusy(true);
+    if (busyDocs[doc.id]) return;
+    setBusyDocs((prev) => ({ ...prev, [doc.id]: "scanning" }));
+    // Mark this single row as Reading while extraction runs (L08, M12)
+    setDocuments((prev) =>
+      prev.map((d) =>
+        d.id === doc.id ? { ...d, ocrStatus: "reading", ocrErrorMessage: null } : d,
+      ),
+    );
     setError("");
     setNotice("");
     try {
@@ -254,18 +324,35 @@ export function ReceiptForwardingSection({
         setError(updated.ocrErrorMessage || "Could not read this document.");
       }
     } catch (err) {
+      // Restore failed state on this specific row only
+      setDocuments((prev) =>
+        prev.map((d) =>
+          d.id === doc.id
+            ? {
+                ...d,
+                ocrStatus: "failed",
+                ocrErrorMessage: receiptActionError(err, "Couldn’t read this document."),
+              }
+            : d,
+        ),
+      );
       if (err instanceof ApiError && err.code === "ocr_consent_required") {
         setError("Enable AI receipt scanning consent above before scanning documents.");
       } else {
         setError(receiptActionError(err, "Couldn’t scan this document. Try again."));
       }
     } finally {
-      setBusy(false);
+      setBusyDocs((prev) => {
+        const next = { ...prev };
+        delete next[doc.id];
+        return next;
+      });
     }
   }
 
   async function handleDeleteDoc(doc: ReceiptDocumentItem) {
-    setBusy(true);
+    if (busyDocs[doc.id]) return;
+    setBusyDocs((prev) => ({ ...prev, [doc.id]: "deleting" }));
     setError("");
     setNotice("");
     try {
@@ -275,7 +362,11 @@ export function ReceiptForwardingSection({
     } catch (err) {
       setError(receiptActionError(err, "Couldn’t delete this document."));
     } finally {
-      setBusy(false);
+      setBusyDocs((prev) => {
+        const next = { ...prev };
+        delete next[doc.id];
+        return next;
+      });
     }
   }
 
@@ -308,14 +399,14 @@ export function ReceiptForwardingSection({
         </p>
       )}
 
-      {loading ? (
-        <p className="pulse-section-sub" style={{ margin: 0 }}>
-          Loading receipt inbox…
-        </p>
-      ) : (
-        <>
-          {/* C-29: Unique unguessable receiving address */}
-          {addressInfo ? <div className="pulse-address-panel">
+      {/* C-29: Unique unguessable receiving address — loads independently of inbox (L06) */}
+      <div aria-busy={addressLoading}>
+        {addressLoading ? (
+          showAddressSkeleton ? (
+            <SectionRowsSkeleton rows={1} testId="receipt-address-skeleton" />
+          ) : null
+        ) : addressInfo ? (
+          <div className="pulse-address-panel">
             <div className="pulse-address-head">
               <span className="pulse-eyebrow-label" style={{ margin: 0 }}>
                 Your private forwarding address
@@ -337,7 +428,7 @@ export function ReceiptForwardingSection({
                 <button
                   type="button"
                   className="pulse-btn pulse-btn-sm pulse-btn-accent"
-                  disabled={busy}
+                  disabled={addressBusy}
                   onClick={() => void handleCopy()}
                 >
                   {copied ? (
@@ -370,7 +461,7 @@ export function ReceiptForwardingSection({
                 <button
                   type="button"
                   className="pulse-btn pulse-btn-sm pulse-btn-surface"
-                  disabled={busy}
+                  disabled={addressBusy}
                   onClick={() => void handleRotate()}
                 >
                   <ArrowsClockwiseIcon size={14} aria-hidden="true" />
@@ -380,163 +471,227 @@ export function ReceiptForwardingSection({
               <button
                 type="button"
                 className="pulse-btn pulse-btn-sm pulse-btn-surface"
-                disabled={busy}
+                disabled={addressBusy}
                 onClick={() => void handleToggleActive()}
               >
                 <PowerIcon size={14} aria-hidden="true" />
                 {addressInfo.active ? "Disable forwarding" : "Enable forwarding"}
               </button>
             </div>
-          </div> : <p role="alert" className="pulse-banner pulse-banner-alert">{addressError}</p>}
-
-          {/* PDPA / AI OCR Consent switch */}
-          <div className="pulse-switch-row" style={{ marginTop: 12 }}>
-            <div className="pulse-switch-info">
-              <strong>AI OCR receipt reading</strong>
-              <small>
-                Send only documents you upload or forward to an external vision AI to pre-fill
-                bill fields for your review.
-              </small>
-            </div>
-            <label className="pulse-toggle">
-              <input
-                type="checkbox"
-                aria-label="Allow AI OCR receipt reading"
-                checked={ocrConsentAccepted}
-                disabled={busy}
-                onChange={(e) => void handleToggleConsent(e.target.checked)}
-              />
-              <span className="pulse-toggle-track" aria-hidden="true" />
-            </label>
           </div>
+        ) : (
+          <p role="alert" className="pulse-banner pulse-banner-alert">
+            {addressError}
+          </p>
+        )}
+      </div>
 
-          {/* Receipt Inbox */}
-          <div className="pulse-inbox-header">
-            <div>
-              <p className="pulse-eyebrow-label" style={{ margin: 0 }}>
-                Received documents ({documents.length})
-              </p>
-            </div>
-            <div>
-              <button
-                type="button"
-                className="pulse-btn pulse-btn-sm pulse-btn-surface"
-                disabled={busy}
-                onClick={() => uploadInputRef.current?.click()}
-              >
-                <UploadSimpleIcon size={15} aria-hidden="true" />
-                Upload receipt
-              </button>
-              <input
-                ref={uploadInputRef}
-                type="file"
-                aria-label="Upload receipt for OCR"
-                className="pulse-sr-file"
-                onChange={(e) => void handleUploadReceipt(e)}
-              />
-            </div>
-          </div>
+      {/* PDPA / AI OCR Consent switch */}
+      <div className="pulse-switch-row" style={{ marginTop: 12 }}>
+        <div className="pulse-switch-info">
+          <strong>AI OCR receipt reading</strong>
+          <small>
+            Send only documents you upload or forward to an external vision AI to pre-fill
+            bill fields for your review.
+          </small>
+        </div>
+        <label className="pulse-toggle">
+          <input
+            type="checkbox"
+            aria-label="Allow AI OCR receipt reading"
+            checked={ocrConsentAccepted}
+            disabled={addressBusy}
+            onChange={(e) => void handleToggleConsent(e.target.checked)}
+          />
+          <span className="pulse-toggle-track" aria-hidden="true" />
+        </label>
+      </div>
 
-          {inboxError ? (
-            <p role="alert" className="pulse-banner pulse-banner-alert">{inboxError}</p>
-          ) : documents.length === 0 ? (
-            <p className="pulse-section-sub" style={{ margin: "8px 0 0" }}>
-              {addressInfo?.active
-                ? "No receipts received yet. Forward a receipt email to your address above or upload a JPEG, PNG, or PDF."
-                : "No receipts received yet. You can upload a JPEG, PNG, or PDF."}
-            </p>
-          ) : (
-            <ul className="pulse-inbox-list" aria-label="Receipt inbox">
-              {documents.map((doc) => {
-                const badge = statusBadge(doc);
-                const canReview =
-                  doc.ocrStatus === "ready" &&
-                  doc.candidateId &&
-                  doc.candidateState === "awaiting_review";
-                return (
-                  <li key={doc.id} className="pulse-inbox-row">
-                    <div className="pulse-attach-info">
-                      <span className="pulse-attach-icon" aria-hidden="true">
-                        {doc.mimeType === "application/pdf" ? (
-                          <FilePdfIcon size={18} weight="bold" />
-                        ) : (
-                          <ImageIcon size={18} weight="bold" />
-                        )}
-                      </span>
-                      <div className="pulse-attach-meta">
-                        <div className="pulse-inbox-title-row">
-                          <strong>{doc.originalFilename}</strong>
-                          <span className={badge.className}>{badge.label}</span>
-                        </div>
-                        <small>
-                          {doc.source === "email" ? "Forwarded email" : "Uploaded"} ·{" "}
-                          {mimeShortLabel(doc.mimeType)} · {formatFileSize(doc.sizeBytes)}
-                          {doc.subscriptionName ? ` · Linked to ${doc.subscriptionName}` : ""}
-                        </small>
-                        {doc.ocrStatus === "failed" && doc.ocrErrorMessage && (
-                          <small className="pulse-inbox-err">{doc.ocrErrorMessage}</small>
-                        )}
-                      </div>
-                    </div>
+      {/* Receipt Inbox — independent pending, empty, failure, and retry states (L06, L08, M12) */}
+      <div className="pulse-inbox-header">
+        <div>
+          <p className="pulse-eyebrow-label" style={{ margin: 0 }}>
+            Received documents ({documents.length})
+          </p>
+        </div>
+        <div>
+          <button
+            type="button"
+            className="pulse-btn pulse-btn-sm pulse-btn-surface"
+            disabled={uploading}
+            onClick={() => uploadInputRef.current?.click()}
+          >
+            <UploadSimpleIcon size={15} aria-hidden="true" />
+            <ActionLabel idle="Upload receipt" busy="Uploading…" isBusy={uploading} />
+          </button>
+          <input
+            ref={uploadInputRef}
+            type="file"
+            aria-label="Upload receipt for OCR"
+            className="pulse-sr-file"
+            onChange={(e) => void handleUploadReceipt(e)}
+          />
+        </div>
+      </div>
 
-                    <div className="pulse-attach-actions">
-                      {canReview && (
-                        <button
-                          type="button"
-                          className="pulse-btn pulse-btn-sm pulse-btn-accent"
-                          disabled={busy}
-                          onClick={() => void handleOpenReview(doc)}
-                        >
-                          <EyeIcon size={14} weight="bold" aria-hidden="true" />
-                          Review &amp; save
-                        </button>
+      <div aria-busy={docsLoading}>
+        {inboxError ? (
+          <InlineRetryCard
+            message={inboxError}
+            retrying={docsLoading}
+            onRetry={() => void loadDocs()}
+          />
+        ) : docsLoading ? (
+          showDocsSkeleton ? (
+            <SectionRowsSkeleton
+              rows={3}
+              testId="receipt-inbox-skeleton"
+              slowWait={slowDocsWait}
+              slowLabel="Still loading your receipt inbox…"
+            />
+          ) : null
+        ) : documents.length === 0 ? (
+          <p className="pulse-section-sub" style={{ margin: "8px 0 0" }}>
+            {addressInfo?.active
+              ? "No receipts received yet. Forward a receipt email to your address above or upload a JPEG, PNG, or PDF."
+              : "No receipts received yet. You can upload a JPEG, PNG, or PDF."}
+          </p>
+        ) : (
+          <ul className="pulse-inbox-list" aria-label="Receipt inbox">
+            {documents.map((doc) => {
+              const rowBusy = busyDocs[doc.id];
+              const isScanning = rowBusy === "scanning";
+              const badge = statusBadge(doc, isScanning);
+              const canReview =
+                !isScanning &&
+                doc.ocrStatus === "ready" &&
+                doc.candidateId &&
+                doc.candidateState === "awaiting_review";
+              const isFailed = !isScanning && doc.ocrStatus === "failed";
+              return (
+                <li
+                  key={doc.id}
+                  className="pulse-inbox-row"
+                  data-status={isScanning ? "reading" : doc.ocrStatus}
+                  data-transitioned={transitionedIds.has(doc.id) || undefined}
+                >
+                  <div className="pulse-attach-info">
+                    <span className="pulse-attach-icon" aria-hidden="true">
+                      {doc.mimeType === "application/pdf" ? (
+                        <FilePdfIcon size={18} weight="bold" />
+                      ) : (
+                        <ImageIcon size={18} weight="bold" />
                       )}
-                      {(doc.ocrStatus === "none" || doc.ocrStatus === "failed") &&
-                        !doc.candidateId && (
-                          <button
-                            type="button"
-                            className="pulse-btn pulse-btn-sm pulse-btn-surface"
-                            disabled={busy}
-                            onClick={() => void handleScanDocument(doc)}
-                          >
-                            <ScanIcon size={14} aria-hidden="true" />
-                            Scan
-                          </button>
-                        )}
-                      <a
-                        href={documentContentUrl(doc.id)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="pulse-btn pulse-btn-sm pulse-btn-surface"
-                      >
-                        View
-                      </a>
+                    </span>
+                    <div className="pulse-attach-meta">
+                      <div className="pulse-inbox-title-row">
+                        <strong>{doc.originalFilename}</strong>
+                        <span className={badge.className}>
+                          {badge.isReading && (
+                            <span className="pulse-updating-dot" aria-hidden="true" />
+                          )}
+                          {badge.label}
+                        </span>
+                      </div>
+                      <small>
+                        {doc.source === "email" ? "Forwarded email" : "Uploaded"} ·{" "}
+                        {mimeShortLabel(doc.mimeType)} · {formatFileSize(doc.sizeBytes)}
+                        {doc.subscriptionName ? ` · Linked to ${doc.subscriptionName}` : ""}
+                      </small>
+                      {isFailed && doc.ocrErrorMessage && (
+                        <small className="pulse-inbox-err">{doc.ocrErrorMessage}</small>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="pulse-attach-actions">
+                    {canReview && (
                       <button
                         type="button"
-                        className="pulse-btn pulse-btn-sm pulse-btn-danger-outline"
-                        aria-label={`Delete ${doc.originalFilename}`}
-                        disabled={busy}
-                        onClick={() => void handleDeleteDoc(doc)}
+                        className="pulse-btn pulse-btn-sm pulse-btn-accent"
+                        disabled={Boolean(rowBusy)}
+                        onClick={() => void handleOpenReview(doc)}
                       >
-                        <TrashIcon size={14} aria-hidden="true" />
+                        <EyeIcon size={14} weight="bold" aria-hidden="true" />
+                        <ActionLabel
+                          idle="Review & save"
+                          busy="Opening…"
+                          isBusy={rowBusy === "reviewing"}
+                        />
                       </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                    )}
+                    {isFailed && !doc.candidateId && (
+                      <>
+                        <button
+                          type="button"
+                          className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                          disabled={Boolean(rowBusy)}
+                          aria-label={`Retry ${doc.originalFilename}`}
+                          onClick={() => void handleScanDocument(doc)}
+                        >
+                          <ArrowsClockwiseIcon size={14} aria-hidden="true" />
+                          <ActionLabel
+                            idle="Retry"
+                            busy="Retrying…"
+                            isBusy={isScanning}
+                          />
+                        </button>
+                        <a
+                          href="/app/bills/?add=1"
+                          className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                        >
+                          Enter manually
+                        </a>
+                      </>
+                    )}
+                    {doc.ocrStatus === "none" && !doc.candidateId && (
+                      <button
+                        type="button"
+                        className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                        disabled={Boolean(rowBusy)}
+                        onClick={() => void handleScanDocument(doc)}
+                      >
+                        <ScanIcon size={14} aria-hidden="true" />
+                        <ActionLabel
+                          idle="Scan"
+                          busy="Scanning…"
+                          isBusy={isScanning}
+                        />
+                      </button>
+                    )}
+                    <a
+                      href={documentContentUrl(doc.id)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                    >
+                      View
+                    </a>
+                    <button
+                      type="button"
+                      className="pulse-btn pulse-btn-sm pulse-btn-danger-outline"
+                      aria-label={`Delete ${doc.originalFilename}`}
+                      disabled={Boolean(rowBusy)}
+                      onClick={() => void handleDeleteDoc(doc)}
+                    >
+                      <TrashIcon size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
 
-          {metrics && metrics.confirmedCount > 0 && (
-            <p className="pulse-metrics-foot pulse-tabular">
-              OCR accuracy tracker: {metrics.confirmedCount}{" "}
-              {metrics.confirmedCount === 1 ? "receipt" : "receipts"} confirmed ·{" "}
-              {metrics.fixRate !== null
-                ? `${(metrics.fixRate * 100).toFixed(1)}% of fields edited by you`
-                : "0% edited"}
-            </p>
-          )}
-        </>
+      {metrics && metrics.confirmedCount > 0 && (
+        <p className="pulse-metrics-foot pulse-tabular">
+          OCR accuracy tracker: {metrics.confirmedCount}{" "}
+          {metrics.confirmedCount === 1 ? "receipt" : "receipts"} confirmed ·{" "}
+          {metrics.fixRate !== null
+            ? `${(metrics.fixRate * 100).toFixed(1)}% of fields edited by you`
+            : "0% edited"}
+        </p>
       )}
 
       {reviewCandidate && (
@@ -547,7 +702,7 @@ export function ReceiptForwardingSection({
           onDecided={(result) => {
             setReviewCandidate(null);
             onBillChanged(result.subscription);
-            void loadInbox();
+            void loadDocs();
             setNotice(
               result.action === "create"
                 ? "New bill created and receipt attached."

@@ -27,6 +27,7 @@ import {
   type ReceiptCandidate,
 } from "../lib/receipts-api";
 import { ApiError, type ApiSubscriptionRow, type TrackerBill } from "../lib/tracker-api";
+import { ActionLabel, prefersReducedMotion } from "./loading-ui";
 
 const CYCLE_LABELS: Record<BillingCycle, string> = {
   monthly: "Monthly",
@@ -102,6 +103,8 @@ export function ReceiptReviewDialog({
   }) => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const fieldRefs = useRef<Partial<Record<ExtractionFieldKey, HTMLInputElement | HTMLSelectElement | null>>>({});
 
   const defaultMatch = candidate.suggestedMatches[0] ?? null;
   const [action, setAction] = useState<"create" | "update" | "skip">(
@@ -141,10 +144,35 @@ export function ReceiptReviewDialog({
 
   useEffect(() => {
     const dialog = dialogRef.current;
+    const sheet = sheetRef.current;
     if (dialog && !dialog.open) {
       dialog.showModal();
     }
-  }, []);
+    // M12: focus the first field needing review when opening the review dialog
+    const reviewOrder: ExtractionFieldKey[] = [
+      "name",
+      "amountInMinorUnits",
+      "currency",
+      "cycle",
+      "dueDate",
+      "paidDate",
+      "trialEndDate",
+    ];
+    const firstUncertain = reviewOrder.find((key) => candidate.fieldsMeta[key]?.uncertain);
+    if (firstUncertain) {
+      fieldRefs.current[firstUncertain]?.focus();
+    }
+    if (sheet && !prefersReducedMotion()) {
+      const anim = sheet.animate(
+        [
+          { transform: "translateY(10px)", opacity: 0.45 },
+          { transform: "none", opacity: 1 },
+        ],
+        { duration: 150, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      );
+      return () => anim.cancel();
+    }
+  }, [candidate.fieldsMeta]);
 
   const selectedTargetBill = useMemo(
     () => bills.find((b) => b.id === targetBillId) ?? null,
@@ -266,7 +294,7 @@ export function ReceiptReviewDialog({
         if (e.target === e.currentTarget) dialogRef.current?.close();
       }}
     >
-      <div className="pulse-dialog-sheet">
+      <div ref={sheetRef} className="pulse-dialog-sheet">
         <div className="pulse-dialog-bar">
           <button
             type="button"
@@ -412,6 +440,9 @@ export function ReceiptReviewDialog({
                 <label className="pulse-field">
                   <span>Bill or service name</span>
                   <input
+                    ref={(el) => {
+                      fieldRefs.current.name = el;
+                    }}
                     className="pulse-input"
                     type="text"
                     value={name}
@@ -436,6 +467,9 @@ export function ReceiptReviewDialog({
                   <label className="pulse-field">
                     <span>Amount</span>
                     <input
+                      ref={(el) => {
+                        fieldRefs.current.amountInMinorUnits = el;
+                      }}
                       className="pulse-input pulse-tabular"
                       type="number"
                       min="0.01"
@@ -459,6 +493,9 @@ export function ReceiptReviewDialog({
                   <label className="pulse-field">
                     <span>Currency</span>
                     <select
+                      ref={(el) => {
+                        fieldRefs.current.currency = el;
+                      }}
                       className="pulse-select"
                       value={currency}
                       onChange={(e) => setCurrency(e.target.value as "THB" | "USD")}
@@ -482,6 +519,9 @@ export function ReceiptReviewDialog({
                   <label className="pulse-field">
                     <span>Billing cycle</span>
                     <select
+                      ref={(el) => {
+                        fieldRefs.current.cycle = el;
+                      }}
                       className="pulse-select"
                       value={cycle}
                       onChange={(e) => setCycle(e.target.value as BillingCycle)}
@@ -546,6 +586,9 @@ export function ReceiptReviewDialog({
                   <label className="pulse-field">
                     <span>Next due date</span>
                     <input
+                      ref={(el) => {
+                        fieldRefs.current.dueDate = el;
+                      }}
                       className="pulse-input pulse-tabular"
                       type="date"
                       value={dueDate}
@@ -565,6 +608,9 @@ export function ReceiptReviewDialog({
                   <label className="pulse-field">
                     <span>Paid date (separate)</span>
                     <input
+                      ref={(el) => {
+                        fieldRefs.current.paidDate = el;
+                      }}
                       className="pulse-input pulse-tabular"
                       type="date"
                       value={paidDate}
@@ -604,6 +650,9 @@ export function ReceiptReviewDialog({
                   <label className="pulse-field">
                     <span>Free trial end date</span>
                     <input
+                      ref={(el) => {
+                        fieldRefs.current.trialEndDate = el;
+                      }}
                       className="pulse-input pulse-tabular"
                       type="date"
                       value={trialEndDate}
@@ -640,13 +689,17 @@ export function ReceiptReviewDialog({
               disabled={submitting}
             >
               <CheckIcon size={16} weight="bold" aria-hidden="true" />
-              {submitting
-                ? "Saving…"
-                : action === "create"
-                  ? "Confirm & create bill"
-                  : action === "update"
-                    ? "Confirm & update bill"
-                    : "Skip this receipt"}
+              <ActionLabel
+                idle={
+                  action === "create"
+                    ? "Confirm & create bill"
+                    : action === "update"
+                      ? "Confirm & update bill"
+                      : "Skip this receipt"
+                }
+                busy="Saving…"
+                isBusy={submitting}
+              />
             </button>
           </div>
         </form>

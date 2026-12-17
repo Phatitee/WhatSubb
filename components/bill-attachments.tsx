@@ -18,6 +18,14 @@ import {
   uploadDocumentFile,
   type ReceiptDocumentItem,
 } from "../lib/receipts-api";
+import { ApiError } from "../lib/tracker-api";
+import {
+  ActionLabel,
+  InlineRetryCard,
+  SectionRowsSkeleton,
+  useDelayedVisible,
+  useSlowWait,
+} from "./loading-ui";
 
 export function BillAttachmentsCard({
   subscriptionId,
@@ -28,22 +36,35 @@ export function BillAttachmentsCard({
 }) {
   const [docs, setDocs] = useState<ReceiptDocumentItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const loadInFlightRef = useRef(false);
+
+  const showSkeleton = useDelayedVisible(loading, 250);
+  const slowWait = useSlowWait(loading, 5000);
 
   const load = useCallback(async () => {
+    if (loadInFlightRef.current) return;
+    loadInFlightRef.current = true;
     setLoading(true);
+    setLoadError("");
     try {
       const items = await listDocuments({ subscriptionId });
       setDocs(items);
-    } catch {
-      // Degrade silently if endpoint is unavailable in isolated static mocks
-      setDocs([]);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        // Degrade silently if endpoint is unmounted in isolated static mocks
+        setDocs([]);
+      } else {
+        setLoadError("Couldn’t load attachments for this bill.");
+      }
     } finally {
       setLoading(false);
+      loadInFlightRef.current = false;
     }
   }, [subscriptionId]);
 
@@ -54,7 +75,7 @@ export function BillAttachmentsCard({
   async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
+    if (!file || uploading) return;
 
     setError("");
     setNotice("");
@@ -75,6 +96,7 @@ export function BillAttachmentsCard({
         runOcr: false,
       });
       setDocs((prev) => [uploaded, ...prev]);
+      setLoadError("");
       setNotice(
         uploaded.duplicateOfDocumentId
           ? `Attached ${uploaded.originalFilename} (an identical file already exists in your account).`
@@ -88,6 +110,7 @@ export function BillAttachmentsCard({
   }
 
   async function handleDelete(doc: ReceiptDocumentItem) {
+    if (deletingId) return;
     setDeletingId(doc.id);
     setError("");
     setNotice("");
@@ -103,7 +126,7 @@ export function BillAttachmentsCard({
   }
 
   return (
-    <div className="pulse-card" aria-label="Bill attachments">
+    <div className="pulse-card" aria-label="Bill attachments" aria-busy={loading || uploading}>
       <div className="pulse-section-head" style={{ marginBottom: 8 }}>
         <div>
           <h3 className="pulse-section-title">Attachments</h3>
@@ -118,7 +141,7 @@ export function BillAttachmentsCard({
           onClick={() => fileInputRef.current?.click()}
         >
           <PaperclipIcon size={15} aria-hidden="true" />
-          {uploading ? "Uploading…" : "Attach file"}
+          <ActionLabel idle="Attach file" busy="Uploading…" isBusy={uploading} />
         </button>
         <input
           ref={fileInputRef}
@@ -140,10 +163,21 @@ export function BillAttachmentsCard({
         </p>
       )}
 
-      {loading ? (
-        <p className="pulse-section-sub" style={{ margin: 0 }}>
-          Loading attachments…
-        </p>
+      {loadError ? (
+        <InlineRetryCard
+          message={loadError}
+          retrying={loading}
+          onRetry={() => void load()}
+        />
+      ) : loading ? (
+        showSkeleton ? (
+          <SectionRowsSkeleton
+            rows={2}
+            testId="attachments-skeleton"
+            slowWait={slowWait}
+            slowLabel="Still loading attachments…"
+          />
+        ) : null
       ) : docs.length === 0 ? (
         <p className="pulse-section-sub" style={{ margin: 0 }}>
           No receipts, policies, or tax slips attached yet.
@@ -185,7 +219,11 @@ export function BillAttachmentsCard({
                   onClick={() => void handleDelete(doc)}
                 >
                   <TrashIcon size={14} aria-hidden="true" />
-                  Delete
+                  <ActionLabel
+                    idle="Delete"
+                    busy="Deleting…"
+                    isBusy={deletingId === doc.id}
+                  />
                 </button>
               </div>
             </li>

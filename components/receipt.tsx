@@ -12,6 +12,7 @@ export function Receipt() {
   const [added, setAdded] = useState(false);
   const visibleItems = examples.slice(0, added ? 3 : 2);
   const total = visibleItems.reduce((sum, item) => sum + item.amount, 0);
+  const addedItem = examples[2];
 
   return (
     <div
@@ -26,6 +27,11 @@ export function Receipt() {
         <p className="pulse-hero-amount" aria-live="polite">
           {money(total, "THB")}
           <span className="pulse-hero-unit">/mo</span>
+          {added && addedItem && (
+            <span className="pulse-preview-delta pulse-tabular">
+              +฿{addedItem.amount}
+            </span>
+          )}
         </p>
         <div className="pulse-hero-subrow">
           <span>
@@ -36,16 +42,24 @@ export function Receipt() {
           </span>
         </div>
         <div className="pulse-cat-bar" aria-hidden="true">
-          {visibleItems.map((item, index) => (
-            <span
-              key={item.slug}
-              className="pulse-cat-bar-seg"
-              style={{
-                width: `${Math.max(12, Math.round((item.amount / total) * 100))}%`,
-                backgroundColor: BAR_COLORS[index % BAR_COLORS.length],
-              }}
-            />
-          ))}
+          {examples.slice(0, 3).map((item, index) => {
+            const isVisible = index < visibleItems.length;
+            const pct = isVisible
+              ? Math.max(12, Math.round((item.amount / total) * 100))
+              : 0;
+            return (
+              <span
+                key={item.slug}
+                className="pulse-cat-bar-seg"
+                style={{
+                  width: `${pct}%`,
+                  minWidth: isVisible ? 6 : 0,
+                  opacity: isVisible ? 1 : 0,
+                  backgroundColor: BAR_COLORS[index % BAR_COLORS.length],
+                }}
+              />
+            );
+          })}
         </div>
       </div>
 
@@ -58,11 +72,29 @@ export function Receipt() {
           <span className="pulse-badge pulse-badge-soft">THB</span>
         </div>
 
+        <button
+          type="button"
+          className={
+            added
+              ? "pulse-btn pulse-btn-surface pulse-btn-full pulse-preview-action"
+              : "pulse-btn pulse-btn-dark pulse-btn-full pulse-preview-action"
+          }
+          style={{ marginTop: 0, marginBottom: 12 }}
+          onClick={() => setAdded((prev) => !prev)}
+        >
+          {added ? (
+            <ArrowCounterClockwiseIcon size={17} weight="bold" aria-hidden="true" />
+          ) : (
+            <PlusIcon size={17} weight="bold" aria-hidden="true" />
+          )}
+          {added ? "Remove YouTube" : "Try adding YouTube"}
+        </button>
+
         <div className="pulse-stack pulse-preview-rows">
           {visibleItems.map((item, index) => (
             <div
               key={item.slug}
-              className="pulse-bill-card pulse-preview-row"
+              className={`pulse-bill-card pulse-preview-row${index === 2 ? " pulse-preview-row-enter" : ""}`}
               data-next={index === 0 || undefined}
             >
               <span className="pulse-logo" aria-hidden="true">
@@ -91,23 +123,6 @@ export function Receipt() {
             </div>
           ))}
         </div>
-
-        <button
-          type="button"
-          className={
-            added
-              ? "pulse-btn pulse-btn-surface pulse-btn-full pulse-preview-action"
-              : "pulse-btn pulse-btn-dark pulse-btn-full pulse-preview-action"
-          }
-          onClick={() => setAdded((prev) => !prev)}
-        >
-          {added ? (
-            <ArrowCounterClockwiseIcon size={17} weight="bold" aria-hidden="true" />
-          ) : (
-            <PlusIcon size={17} weight="bold" aria-hidden="true" />
-          )}
-          {added ? "Remove YouTube" : "Try adding YouTube"}
-        </button>
       </div>
     </div>
   );

@@ -7,6 +7,12 @@ import {
   type Bill,
 } from "../lib/bills";
 import {
+  clearAccountCache,
+  formatUpdatedTime,
+  getCachedAccountBills,
+  setCachedAccountBills,
+} from "../lib/session-cache";
+import {
   accountBill,
   api,
   ApiError,
@@ -34,24 +40,43 @@ export type LastPaymentNotice = {
   closed: boolean;
 };
 
+const SAVE_NOTICE_MS = 3500;
+const SAVE_HIGHLIGHT_MS = 600;
+const UNDO_TOAST_MS = 8500;
+
 export function useBillMutations({
   today,
   onExpired,
+  accountId,
 }: {
   today: string;
   onExpired: () => void;
+  accountId?: string;
 }) {
   const [bills, setBills] = useState<TrackerBill[]>([]);
   const [editing, setEditing] = useState<TrackerBill | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [payingBillId, setPayingBillId] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [notice, setNotice] = useState("");
   const [paidBanner, setPaidBanner] = useState<LastPaymentNotice | null>(null);
+  const [paidToastPaused, setPaidToastPaused] = useState(false);
+  const [lastSavedBillId, setLastSavedBillId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const nameInput = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const formTrigger = useRef<HTMLButtonElement | null>(null);
+  const inFlightRef = useRef(false);
+
+  const syncCache = useCallback(
+    (nextBills: TrackerBill[]) => {
+      if (accountId) {
+        setCachedAccountBills(accountId, nextBills);
+      }
+    },
+    [accountId],
+  );
 
   useEffect(() => {
     if (formOpen) {
@@ -65,6 +90,27 @@ export function useBillMutations({
     }
   }, [formOpen, editing]);
 
+  // M10: auto-clear transient save confirmation after 3.5s (errors stay visible until resolved)
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""), SAVE_NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  // M10: highlight changed row for 600ms
+  useEffect(() => {
+    if (!lastSavedBillId) return;
+    const timer = window.setTimeout(() => setLastSavedBillId(null), SAVE_HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [lastSavedBillId]);
+
+  // M11: keep Undo available for >= 8s and pause dismissal on hover or focus
+  useEffect(() => {
+    if (!paidBanner || paidToastPaused) return;
+    const timer = window.setTimeout(() => setPaidBanner(null), UNDO_TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [paidBanner, paidToastPaused]);
+
   function openForm(bill: TrackerBill | null, trigger: HTMLButtonElement) {
     formTrigger.current = trigger;
     setEditing(bill);
@@ -74,6 +120,8 @@ export function useBillMutations({
   }
 
   async function mutate(action: () => Promise<void>) {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setBusy(true);
     setError("");
     setNotice("");
@@ -81,6 +129,7 @@ export function useBillMutations({
       await action();
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
+        clearAccountCache();
         onExpired();
         return;
       }
@@ -91,6 +140,7 @@ export function useBillMutations({
         setError("Couldn’t save. Check your connection and try again.");
       }
     } finally {
+      inFlightRef.current = false;
       setBusy(false);
     }
   }
@@ -123,11 +173,16 @@ export function useBillMutations({
         ? await api("/subscriptions/" + editing.id, "PATCH", payload, editing.version)
         : await api("/subscriptions", "POST", payload);
       const saved = accountBill(await response.json());
-      setBills((items) =>
-        editing ? items.map((b) => (b.id === saved.id ? saved : b)) : [...items, saved],
-      );
+      setBills((items) => {
+        const next = editing
+          ? items.map((b) => (b.id === saved.id ? saved : b))
+          : [...items, saved];
+        syncCache(next);
+        return next;
+      });
       setFormOpen(false);
       setPaidBanner(null);
+      setLastSavedBillId(saved.id);
       setNotice(editing ? "Changes saved." : saved.name + " added.");
     });
   }
@@ -136,37 +191,48 @@ export function useBillMutations({
     bill: TrackerBill,
     input: MarkPaidInput,
   ): Promise<MarkPaidOutcome | null> {
+    if (inFlightRef.current) return null;
     let outcome: MarkPaidOutcome | null = null;
-    await mutate(async () => {
-      const idempotencyKey = `pay:${bill.id}:${input.dueDate ?? input.paidOn}:${bill.version ?? 1}`;
-      const response = await api(
-        `/subscriptions/${bill.id}/payments`,
-        "POST",
-        {
-          paidOn: input.paidOn,
-          ...(input.dueDate ? { dueDate: input.dueDate } : {}),
-          ...(input.amountInMinorUnits !== undefined
-            ? { amountInMinorUnits: input.amountInMinorUnits }
-            : {}),
-        },
-        bill.version,
-        { "Idempotency-Key": idempotencyKey },
-      );
-      const data = (await response.json()) as {
-        payment: PaymentRecord;
-        subscription: ApiSubscriptionRow;
-      };
-      const updated = accountBill(data.subscription);
-      setBills((items) => items.map((item) => (item.id === updated.id ? updated : item)));
-      setPaidBanner({
-        billId: updated.id,
-        billName: updated.name,
-        payment: data.payment,
-        nextDueDate: getNextDueDate(updated, today),
-        closed: isBillClosed(updated),
+    setPayingBillId(bill.id);
+    try {
+      await mutate(async () => {
+        const idempotencyKey = `pay:${bill.id}:${input.dueDate ?? input.paidOn}:${bill.version ?? 1}`;
+        const response = await api(
+          `/subscriptions/${bill.id}/payments`,
+          "POST",
+          {
+            paidOn: input.paidOn,
+            ...(input.dueDate ? { dueDate: input.dueDate } : {}),
+            ...(input.amountInMinorUnits !== undefined
+              ? { amountInMinorUnits: input.amountInMinorUnits }
+              : {}),
+          },
+          bill.version,
+          { "Idempotency-Key": idempotencyKey },
+        );
+        const data = (await response.json()) as {
+          payment: PaymentRecord;
+          subscription: ApiSubscriptionRow;
+        };
+        const updated = accountBill(data.subscription);
+        setBills((items) => {
+          const next = items.map((item) => (item.id === updated.id ? updated : item));
+          syncCache(next);
+          return next;
+        });
+        setPaidToastPaused(false);
+        setPaidBanner({
+          billId: updated.id,
+          billName: updated.name,
+          payment: data.payment,
+          nextDueDate: getNextDueDate(updated, today),
+          closed: isBillClosed(updated),
+        });
+        outcome = { payment: data.payment, subscription: updated };
       });
-      outcome = { payment: data.payment, subscription: updated };
-    });
+    } finally {
+      setPayingBillId(null);
+    }
     return outcome;
   }
 
@@ -183,8 +249,13 @@ export function useBillMutations({
       const response = await api(path, method, undefined, bill.version);
       const data = (await response.json()) as { subscription: ApiSubscriptionRow };
       const updated = accountBill(data.subscription);
-      setBills((items) => items.map((item) => (item.id === updated.id ? updated : item)));
+      setBills((items) => {
+        const next = items.map((item) => (item.id === updated.id ? updated : item));
+        syncCache(next);
+        return next;
+      });
       setPaidBanner(null);
+      setLastSavedBillId(updated.id);
       setNotice(`Undid payment for ${updated.name}.`);
       restored = updated;
     });
@@ -192,10 +263,15 @@ export function useBillMutations({
   }
 
   async function remove(b: TrackerBill) {
+    if (inFlightRef.current) return;
     if (!window.confirm("Delete " + b.name + "?")) return;
     await mutate(async () => {
       await api("/subscriptions/" + b.id, "DELETE", undefined, b.version);
-      setBills((items) => items.filter((item) => item.id !== b.id));
+      setBills((items) => {
+        const next = items.filter((item) => item.id !== b.id);
+        syncCache(next);
+        return next;
+      });
       if (editing?.id === b.id) setFormOpen(false);
       if (paidBanner?.billId === b.id) setPaidBanner(null);
       setNotice("Bill deleted.");
@@ -211,12 +287,15 @@ export function useBillMutations({
     setFormOpen,
     busy,
     setBusy,
+    payingBillId,
     stale,
     setStale,
     notice,
     error,
     setError,
     paidBanner,
+    setPaidToastPaused,
+    lastSavedBillId,
     nameInput,
     addButton,
     openForm,
@@ -229,11 +308,22 @@ export function useBillMutations({
 
 export function useSignedInPage() {
   const [account, setAccount] = useState<AccountProfile | null>(null);
-  const [mode, setMode] = useState<"loading" | "ready" | "error">("loading");
+  const [authMode, setAuthMode] = useState<"checking" | "ready" | "error">("checking");
+  const [billsLoading, setBillsLoading] = useState(true);
+  const [billsRefreshing, setBillsRefreshing] = useState(false);
+  const [billsError, setBillsError] = useState("");
+  const [refreshError, setRefreshError] = useState("");
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   const [today, setToday] = useState("");
   const channel = useRef<BroadcastChannel | null>(null);
+  const loadInFlightRef = useRef(false);
+  const revisionRef = useRef(0);
+  const accountIdRef = useRef<string | null>(null);
 
   const redirectToLogin = useCallback((reason?: string) => {
+    revisionRef.current++;
+    clearAccountCache();
+    accountIdRef.current = null;
     setAccount(null);
     window.location.replace(reason ? `/login/?reason=${reason}` : "/login/");
   }, []);
@@ -241,34 +331,99 @@ export function useSignedInPage() {
   const mutations = useBillMutations({
     today,
     onExpired: () => redirectToLogin("expired"),
+    accountId: account?.id,
   });
   const { setBills, setBusy, setError } = mutations;
 
   const loadAll = useCallback(async () => {
-    setMode("loading");
+    if (loadInFlightRef.current) return;
+    loadInFlightRef.current = true;
+    const rev = ++revisionRef.current;
     setError("");
+    setBillsError("");
+    setRefreshError("");
+
+    let verifiedAccount: AccountProfile | null = null;
     try {
       const meRes = await api("/me");
       const me = (await meRes.json()) as Partial<AccountProfile>;
       if (!me.id || !me.email) throw Error();
-      setAccount({
+      if (rev !== revisionRef.current) return;
+      verifiedAccount = {
         id: me.id,
         email: me.email,
         name: me.name || me.email.split("@")[0],
         emailVerified: Boolean(me.emailVerified),
         timezone: me.timezone || "Asia/Bangkok",
         remindersEnabled: me.remindersEnabled ?? true,
-      });
+      };
+      if (accountIdRef.current && accountIdRef.current !== verifiedAccount.id) {
+        clearAccountCache();
+        setBills([]);
+        setLastUpdatedAt(null);
+      }
+      accountIdRef.current = verifiedAccount.id;
+      setAccount(verifiedAccount);
+      setAuthMode("ready");
+    } catch (e) {
+      if (rev !== revisionRef.current) return;
+      if (e instanceof ApiError && (e.status === 401 || e.status === 404)) {
+        redirectToLogin(accountIdRef.current ? "expired" : undefined);
+      } else {
+        clearAccountCache();
+        setAccount(null);
+        setBills([]);
+        setAuthMode("error");
+      }
+      loadInFlightRef.current = false;
+      return;
+    }
+
+    // L09: For the same authenticated account, retain valid cached data while refreshing
+    const cached = getCachedAccountBills(verifiedAccount.id);
+    if (cached) {
+      setBills(cached.bills);
+      setLastUpdatedAt(cached.updatedAt);
+      setBillsLoading(false);
+      setBillsRefreshing(true);
+    } else {
+      setBills([]);
+      setBillsLoading(true);
+      setBillsRefreshing(false);
+    }
+
+    try {
       const subRes = await api("/subscriptions");
       const rows = await subRes.json();
-      setBills(Array.isArray(rows) ? rows.map(accountBill) : []);
-      setMode("ready");
+      if (rev !== revisionRef.current) return;
+      const mapped = Array.isArray(rows) ? rows.map(accountBill) : [];
+      const saved = setCachedAccountBills(verifiedAccount.id, mapped);
+      setBills(mapped);
+      setLastUpdatedAt(saved.updatedAt);
+      setBillsLoading(false);
+      setBillsRefreshing(false);
+      setBillsError("");
+      setRefreshError("");
     } catch (e) {
-      if (e instanceof ApiError && (e.status === 401 || e.status === 404)) {
-        redirectToLogin();
-      } else {
-        setMode("error");
+      if (rev !== revisionRef.current) return;
+      if (e instanceof ApiError && e.status === 401) {
+        redirectToLogin("expired");
+        return;
       }
+      setBillsLoading(false);
+      setBillsRefreshing(false);
+      if (cached) {
+        const stamp = formatUpdatedTime(cached.updatedAt);
+        setRefreshError(
+          stamp
+            ? `Couldn’t refresh your bills — showing data from ${stamp}.`
+            : "Couldn’t refresh your bills — showing previously loaded data.",
+        );
+      } else {
+        setBillsError("Couldn’t load your bills.");
+      }
+    } finally {
+      loadInFlightRef.current = false;
     }
   }, [redirectToLogin, setBills, setError]);
 
@@ -280,13 +435,27 @@ export function useSignedInPage() {
         ? new BroadcastChannel("whatsubb.session")
         : null;
     channel.current = bus;
-    return () => bus?.close();
-  }, [loadAll]);
+    if (bus) {
+      bus.onmessage = () => {
+        clearAccountCache();
+        setAccount(null);
+        setBills([]);
+        setAuthMode("checking");
+        setBillsLoading(true);
+        void loadAll();
+      };
+    }
+    return () => {
+      revisionRef.current++;
+      bus?.close();
+    };
+  }, [loadAll, setBills]);
 
   async function logout() {
     setBusy(true);
     try {
       await api("/auth/logout", "POST");
+      clearAccountCache();
       channel.current?.postMessage("changed");
       redirectToLogin();
     } catch (e) {
@@ -298,5 +467,25 @@ export function useSignedInPage() {
     }
   }
 
-  return { ...mutations, account, mode, today, loadAll, logout };
+  const mode: "loading" | "ready" | "error" =
+    authMode === "checking"
+      ? "loading"
+      : authMode === "error"
+        ? "error"
+        : "ready";
+
+  return {
+    ...mutations,
+    account,
+    mode,
+    authMode,
+    billsLoading,
+    billsRefreshing,
+    billsError,
+    refreshError,
+    lastUpdatedAt,
+    today,
+    loadAll,
+    logout,
+  };
 }

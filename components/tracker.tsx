@@ -1,6 +1,12 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
+import {
+  clearAccountCache,
+  formatUpdatedTime,
+  getCachedAccountBills,
+  setCachedAccountBills,
+} from "../lib/session-cache";
 import {
   api,
   ApiError,
@@ -10,6 +16,12 @@ import {
 import { AppHeader } from "./app-header";
 import { BillDashboard, billDate } from "./bill-dashboard";
 import { BillForm } from "./bill-form";
+import {
+  InlineRetryCard,
+  ScheduleSkeleton,
+  useDelayedVisible,
+  useSlowWait,
+} from "./loading-ui";
 import { localToday, useBillMutations } from "./use-bill-mutations";
 
 export function Tracker({
@@ -25,9 +37,16 @@ export function Tracker({
   logoutBusy: boolean;
   accountMessage: string;
 }) {
-  const [reload, setReload] = useState(0);
   const [ready, setReady] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [refreshError, setRefreshError] = useState("");
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   const [today, setToday] = useState("");
+  const fetchInFlightRef = useRef(false);
+  const requestSeqRef = useRef(0);
+
   const {
     bills,
     setBills,
@@ -42,6 +61,8 @@ export function Tracker({
     error,
     setError,
     paidBanner,
+    setPaidToastPaused,
+    lastSavedBillId,
     nameInput,
     addButton,
     openForm,
@@ -49,7 +70,10 @@ export function Tracker({
     markPaid,
     undoPayment,
     remove,
-  } = useBillMutations({ today, onExpired });
+  } = useBillMutations({ today, onExpired, accountId: account.id });
+
+  const showSkeleton = useDelayedVisible(loading && !ready, 250);
+  const slowWait = useSlowWait(loading && !ready, 5000);
 
   useEffect(() => {
     const syncDate = () => setToday(localToday());
@@ -62,27 +86,78 @@ export function Tracker({
     };
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    setReady(false);
-    setError("");
-    setBills([]);
-    api("/subscriptions")
-      .then((r) => r.json())
-      .then((rows) => {
-        if (!active) return;
-        setBills(rows.map(accountBill));
+  const fetchBills = useCallback(
+    async (options: { isRetry?: boolean } = {}) => {
+      if (fetchInFlightRef.current) return;
+      fetchInFlightRef.current = true;
+      const seq = ++requestSeqRef.current;
+
+      const cached = getCachedAccountBills(account.id);
+      if (cached && !options.isRetry) {
+        setBills(cached.bills);
+        setLastUpdatedAt(cached.updatedAt);
         setReady(true);
-      })
-      .catch((e) => {
-        if (!active) return;
-        if (e instanceof ApiError && e.status === 401) onExpired();
-        else setError("Couldn’t load your bills. Try again.");
-      });
+        setLoading(false);
+        setRefreshing(true);
+      } else if (!cached) {
+        setLoading(true);
+        setRefreshing(false);
+      } else {
+        setRefreshing(true);
+      }
+
+      setLoadError("");
+      setRefreshError("");
+      setError("");
+
+      try {
+        const r = await api("/subscriptions");
+        const rows = await r.json();
+        if (seq !== requestSeqRef.current) return;
+        const mapped = Array.isArray(rows) ? rows.map(accountBill) : [];
+        const saved = setCachedAccountBills(account.id, mapped);
+        setBills(mapped);
+        setLastUpdatedAt(saved.updatedAt);
+        setReady(true);
+        setLoading(false);
+        setRefreshing(false);
+        setLoadError("");
+        setRefreshError("");
+      } catch (e) {
+        if (seq !== requestSeqRef.current) return;
+        if (e instanceof ApiError && e.status === 401) {
+          clearAccountCache();
+          onExpired();
+          return;
+        }
+        setLoading(false);
+        setRefreshing(false);
+        if (cached) {
+          const stamp = formatUpdatedTime(cached.updatedAt);
+          setRefreshError(
+            stamp
+              ? `Couldn’t refresh your bills — showing data from ${stamp}.`
+              : "Couldn’t refresh your bills — showing previously loaded data.",
+          );
+        } else {
+          setLoadError("Couldn’t load your bills.");
+        }
+      } finally {
+        fetchInFlightRef.current = false;
+      }
+    },
+    [account.id, onExpired, setBills, setError],
+  );
+
+  useEffect(() => {
+    void fetchBills();
     return () => {
-      active = false;
+      requestSeqRef.current++;
+      fetchInFlightRef.current = false;
     };
-  }, [onExpired, reload, setBills, setError]);
+  }, [fetchBills]);
+
+  const updatedLabel = lastUpdatedAt ? formatUpdatedTime(lastUpdatedAt) : "";
 
   return (
     <>
@@ -95,9 +170,27 @@ export function Tracker({
         addDisabled={!ready || busy || stale}
         onAdd={(event) => openForm(null, event.currentTarget)}
       />
-      <main id="main" className="pulse-main" tabIndex={-1}>
+      <main
+        id="main"
+        className="pulse-main"
+        tabIndex={-1}
+        aria-busy={loading || refreshing}
+      >
         <div className="pulse-page-head">
           <h1>My bills</h1>
+          {(refreshing || updatedLabel) && ready && (
+            <div className="pulse-refresh-meta">
+              {refreshing && (
+                <span className="pulse-updating-pill">
+                  <span className="pulse-updating-dot" aria-hidden="true" />
+                  Updating…
+                </span>
+              )}
+              {updatedLabel && !refreshing && (
+                <span>Updated {updatedLabel}</span>
+              )}
+            </div>
+          )}
         </div>
 
         {accountMessage && (
@@ -132,7 +225,7 @@ export function Tracker({
           </p>
         )}
 
-        {(stale || (!ready && error)) && (
+        {stale && (
           <div style={{ marginBottom: 16 }}>
             <button
               type="button"
@@ -141,12 +234,28 @@ export function Tracker({
                 setFormOpen(false);
                 setEditing(null);
                 setStale(false);
-                setReload((n) => n + 1);
+                void fetchBills({ isRetry: true });
               }}
             >
-              {stale ? "Load latest bills" : "Try again"}
+              Load latest bills
             </button>
           </div>
+        )}
+
+        {refreshError && ready && (
+          <InlineRetryCard
+            message={refreshError}
+            retrying={refreshing}
+            onRetry={() => void fetchBills({ isRetry: true })}
+          />
+        )}
+
+        {loadError && !ready && (
+          <InlineRetryCard
+            message={loadError}
+            retrying={loading}
+            onRetry={() => void fetchBills({ isRetry: true })}
+          />
         )}
 
         {ready && today ? (
@@ -154,22 +263,26 @@ export function Tracker({
             bills={bills}
             today={today}
             busy={busy || stale}
+            lastSavedBillId={lastSavedBillId}
             onEditBill={(bill, trigger) => openForm(bill, trigger)}
             onDeleteBill={remove}
             onMarkPaid={markPaid}
             onUndoPayment={undoPayment}
           />
         ) : (
-          !error && (
-            <p role="status" className="pulse-loading-card">
-              Loading your bills…
-            </p>
-          )
+          !loadError && showSkeleton && <ScheduleSkeleton slowWait={slowWait} />
         )}
       </main>
 
       {paidBanner && (
-        <div role="status" className="pulse-toast">
+        <div
+          role="status"
+          className="pulse-toast"
+          onMouseEnter={() => setPaidToastPaused(true)}
+          onMouseLeave={() => setPaidToastPaused(false)}
+          onFocus={() => setPaidToastPaused(true)}
+          onBlur={() => setPaidToastPaused(false)}
+        >
           <p>
             Marked <strong>{paidBanner.billName}</strong> paid ·{" "}
             {paidBanner.closed
@@ -193,9 +306,11 @@ export function Tracker({
         </div>
       )}
 
-      <footer className="pulse-footer">
-        <small>Product logos identify services and belong to their respective owners.</small>
-      </footer>
+      {ready && bills.length > 0 && (
+        <footer className="pulse-footer">
+          <small>Product logos identify services and belong to their respective owners.</small>
+        </footer>
+      )}
     </>
   );
 }

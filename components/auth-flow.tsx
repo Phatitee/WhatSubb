@@ -1,11 +1,12 @@
 "use client";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   EyeIcon,
   EyeSlashIcon,
 } from "@phosphor-icons/react";
 import { api, ApiError } from "../lib/tracker-api";
 import { GuestRedirect } from "./guest-redirect";
+import { ActionLabel } from "./loading-ui";
 import { PulseBrand } from "./pulse-brand";
 
 type AuthMode = "signin" | "signup" | "verify" | "forgot";
@@ -50,10 +51,21 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
   const [pendingExpired, setPendingExpired] = useState(false);
   const [resetCode, setResetCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [signupConsent, setSignupConsent] = useState(false);
+  const [verifyCode, setVerifyCode] = useState("");
+  const [forgotCodeInput, setForgotCodeInput] = useState("");
+  const inFlightRef = useRef(false);
+  const userTransitionedRef = useRef(false);
+  const primaryInputRef = useRef<HTMLInputElement>(null);
+  const busy = busyAction !== null;
+
+  useEffect(() => {
+    if (!userTransitionedRef.current) return;
+    primaryInputRef.current?.focus();
+  }, [mode, forgotStep]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -83,9 +95,12 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
   }, []);
 
   function switchMode(next: AuthMode, keepMessage = false) {
+    userTransitionedRef.current = true;
     setMode(next);
     setForgotStep("email");
     setShowPassword(false);
+    setVerifyCode("");
+    setForgotCodeInput("");
     setError("");
     setPendingExpired(false);
     if (!keepMessage) setStatus("");
@@ -95,10 +110,12 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
 
   async function handleSignIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inFlightRef.current) return;
     const data = new FormData(event.currentTarget);
     const enteredEmail = String(data.get("email") ?? "").trim().toLowerCase();
     const password = String(data.get("password") ?? "");
-    setBusy(true);
+    inFlightRef.current = true;
+    setBusyAction("signin");
     setError("");
     setStatus("");
     try {
@@ -123,12 +140,14 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
         setError("Couldn’t sign in. Please try again.");
       }
     } finally {
-      setBusy(false);
+      inFlightRef.current = false;
+      setBusyAction(null);
     }
   }
 
   async function handleSignUp(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inFlightRef.current) return;
     const data = new FormData(event.currentTarget);
     const name = String(data.get("name") ?? "").trim();
     const enteredEmail = String(data.get("email") ?? "").trim().toLowerCase();
@@ -146,7 +165,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
       setError("Accept the Terms of Service and Privacy Policy to continue.");
       return;
     }
-    setBusy(true);
+    inFlightRef.current = true;
+    setBusyAction("signup");
     setError("");
     setStatus("");
     try {
@@ -169,7 +189,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
         setError("Couldn’t create your account. Please try again.");
       }
     } finally {
-      setBusy(false);
+      inFlightRef.current = false;
+      setBusyAction(null);
     }
   }
 
@@ -189,10 +210,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
 
   async function handleVerifyEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
+    if (inFlightRef.current) return;
     const targetEmail = email.trim().toLowerCase();
-    const code = String(data.get("code") ?? "").trim();
-    setBusy(true);
+    const code = verifyCode.trim();
+    inFlightRef.current = true;
+    setBusyAction("verify");
     setError("");
     try {
       await api("/auth/verify-email", "POST", { email: targetEmail, code });
@@ -209,17 +231,20 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
         setError("Couldn’t verify your email. Please try again.");
       }
     } finally {
-      setBusy(false);
+      inFlightRef.current = false;
+      setBusyAction(null);
     }
   }
 
   async function handleResendVerify() {
+    if (inFlightRef.current) return;
     const targetEmail = email.trim().toLowerCase();
     if (!targetEmail) {
       setError("Enter your email before requesting a new code.");
       return;
     }
-    setBusy(true);
+    inFlightRef.current = true;
+    setBusyAction("resend");
     setError("");
     setStatus("");
     try {
@@ -234,21 +259,26 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
         setError("Couldn’t send a new code. Please try again.");
       }
     } finally {
-      setBusy(false);
+      inFlightRef.current = false;
+      setBusyAction(null);
     }
   }
 
   async function handleForgotEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inFlightRef.current) return;
     const data = new FormData(event.currentTarget);
     const enteredEmail = String(data.get("email") ?? "").trim().toLowerCase();
-    setBusy(true);
+    inFlightRef.current = true;
+    setBusyAction("forgot-email");
     setError("");
     setStatus("");
     try {
       await api("/auth/forgot-password", "POST", { email: enteredEmail });
+      userTransitionedRef.current = true;
       setEmail(enteredEmail);
       setResetCode("");
+      setForgotCodeInput("");
       setForgotStep("code");
       setStatus("If an account exists for that email, we sent a 6-digit code.");
     } catch (e) {
@@ -258,18 +288,21 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
         setError("Couldn’t send a reset code. Please try again.");
       }
     } finally {
-      setBusy(false);
+      inFlightRef.current = false;
+      setBusyAction(null);
     }
   }
 
   async function handleForgotCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const code = String(data.get("code") ?? "").trim();
-    setBusy(true);
+    if (inFlightRef.current) return;
+    const code = forgotCodeInput.trim();
+    inFlightRef.current = true;
+    setBusyAction("forgot-code");
     setError("");
     try {
       await api("/auth/verify-reset-code", "POST", { email, code });
+      userTransitionedRef.current = true;
       setResetCode(code);
       setShowPassword(false);
       setForgotStep("password");
@@ -283,19 +316,22 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
         setError("Couldn’t check your code. Please try again.");
       }
     } finally {
-      setBusy(false);
+      inFlightRef.current = false;
+      setBusyAction(null);
     }
   }
 
   async function handleForgotReset(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inFlightRef.current) return;
     const data = new FormData(event.currentTarget);
     const password = String(data.get("password") ?? "");
     if (password.length < 8) {
       setError("Password must be at least 8 characters.");
       return;
     }
-    setBusy(true);
+    inFlightRef.current = true;
+    setBusyAction("forgot-reset");
     setError("");
     try {
       await api("/auth/reset-password", "POST", {
@@ -307,6 +343,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
       window.location.replace("/app/");
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
+        userTransitionedRef.current = true;
         setForgotStep("code");
         setError("Code expired or already used. Request a new code.");
       } else if (e instanceof ApiError && e.status === 429) {
@@ -315,7 +352,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
         setError("Couldn’t save your new password. Please try again.");
       }
     } finally {
-      setBusy(false);
+      inFlightRef.current = false;
+      setBusyAction(null);
     }
   }
 
@@ -329,7 +367,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
 
         {mode === "signin" && (
           <>
-            <header className="pulse-auth-heading">
+            <header key="signin" className="pulse-auth-heading pulse-auth-step-enter">
               <h1>Know every bill before it hits</h1>
               <p>Sign in with your email or Google. Syncs across mobile and desktop.</p>
             </header>
@@ -354,6 +392,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
               <div className="pulse-field">
                 <label htmlFor="signin-email">Email address</label>
                 <input
+                  ref={primaryInputRef}
                   id="signin-email"
                   className="pulse-input"
                   name="email"
@@ -395,7 +434,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                 className="pulse-btn pulse-btn-accent pulse-btn-full"
                 disabled={busy}
               >
-                Sign in
+                <ActionLabel idle="Sign in" busy="Signing in…" isBusy={busyAction === "signin"} />
               </button>
             </form>
             <div className="pulse-auth-links">
@@ -422,7 +461,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
 
         {mode === "signup" && (
           <>
-            <header className="pulse-auth-heading">
+            <header key="signup" className="pulse-auth-heading pulse-auth-step-enter">
               <h1>Create your account</h1>
               <p>Track recurring bills, free trials, and monthly averages in one place.</p>
             </header>
@@ -440,6 +479,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
               <div className="pulse-field">
                 <label htmlFor="signup-name">Display name</label>
                 <input
+                  ref={primaryInputRef}
                   id="signup-name"
                   className="pulse-input"
                   name="name"
@@ -516,7 +556,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                 className="pulse-btn pulse-btn-accent pulse-btn-full"
                 disabled={busy}
               >
-                Create account
+                <ActionLabel
+                  idle="Create account"
+                  busy="Creating…"
+                  isBusy={busyAction === "signup"}
+                />
               </button>
             </form>
             <div className="pulse-divider-or" role="separator">
@@ -550,7 +594,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
 
         {mode === "verify" && (
           <>
-            <header className="pulse-auth-heading">
+            <header key="verify" className="pulse-auth-heading pulse-auth-step-enter">
               <h1>Verify your email</h1>
               <p>
                 Enter the 6-digit code sent to{" "}
@@ -586,15 +630,17 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
               <div className="pulse-field">
                 <label htmlFor="verify-code">6-digit verification code</label>
                 <input
+                  ref={primaryInputRef}
                   id="verify-code"
                   className="pulse-input pulse-code-input"
                   name="code"
                   type="text"
                   inputMode="numeric"
                   pattern="[0-9]{6}"
-                  maxLength={6}
                   autoComplete="one-time-code"
                   placeholder="000000"
+                  value={verifyCode}
+                  onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                   required
                 />
               </div>
@@ -603,7 +649,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                 className="pulse-btn pulse-btn-accent pulse-btn-full"
                 disabled={busy}
               >
-                Verify and sign in
+                <ActionLabel
+                  idle="Verify and sign in"
+                  busy="Verifying…"
+                  isBusy={busyAction === "verify"}
+                />
               </button>
             </form>
             <div className="pulse-auth-links">
@@ -632,7 +682,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                     disabled={busy}
                     onClick={() => void handleResendVerify()}
                   >
-                    Resend code
+                    <ActionLabel
+                      idle="Resend code"
+                      busy="Sending…"
+                      isBusy={busyAction === "resend"}
+                    />
                   </button>
                   <button
                     type="button"
@@ -649,7 +703,10 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
 
         {mode === "forgot" && (
           <>
-            <header className="pulse-auth-heading">
+            <header
+              key={`forgot-${forgotStep}`}
+              className="pulse-auth-heading pulse-auth-step-enter"
+            >
               <span className="pulse-auth-step">
                 Step {forgotStep === "email" ? 1 : forgotStep === "code" ? 2 : 3} of 3
               </span>
@@ -684,6 +741,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                 <div className="pulse-field">
                   <label htmlFor="forgot-email">Email address</label>
                   <input
+                    ref={primaryInputRef}
                     id="forgot-email"
                     className="pulse-input"
                     name="email"
@@ -698,7 +756,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                   className="pulse-btn pulse-btn-accent pulse-btn-full"
                   disabled={busy}
                 >
-                  Send 6-digit code
+                  <ActionLabel
+                    idle="Send 6-digit code"
+                    busy="Sending…"
+                    isBusy={busyAction === "forgot-email"}
+                  />
                 </button>
               </form>
             )}
@@ -708,15 +770,19 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                 <div className="pulse-field">
                   <label htmlFor="forgot-code">6-digit verification code</label>
                   <input
+                    ref={primaryInputRef}
                     id="forgot-code"
                     className="pulse-input pulse-code-input"
                     name="code"
                     type="text"
                     inputMode="numeric"
                     pattern="[0-9]{6}"
-                    maxLength={6}
                     autoComplete="one-time-code"
                     placeholder="000000"
+                    value={forgotCodeInput}
+                    onChange={(e) =>
+                      setForgotCodeInput(e.target.value.replace(/\D/g, "").slice(0, 6))
+                    }
                     required
                   />
                 </div>
@@ -725,13 +791,18 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                   className="pulse-btn pulse-btn-accent pulse-btn-full"
                   disabled={busy}
                 >
-                  Continue
+                  <ActionLabel
+                    idle="Continue"
+                    busy="Checking…"
+                    isBusy={busyAction === "forgot-code"}
+                  />
                 </button>
                 <button
                   type="button"
                   className="pulse-btn pulse-btn-surface pulse-btn-full"
                   disabled={busy}
                   onClick={() => {
+                    userTransitionedRef.current = true;
                     setForgotStep("email");
                     setError("");
                     setStatus("");
@@ -748,6 +819,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                   <label htmlFor="reset-password">New password</label>
                   <div className="pulse-password-wrap">
                     <input
+                      ref={primaryInputRef}
                       id="reset-password"
                       className="pulse-input"
                       name="password"
@@ -778,7 +850,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                   className="pulse-btn pulse-btn-accent pulse-btn-full"
                   disabled={busy}
                 >
-                  Save new password and sign in
+                  <ActionLabel
+                    idle="Save new password and sign in"
+                    busy="Saving…"
+                    isBusy={busyAction === "forgot-reset"}
+                  />
                 </button>
               </form>
             )}

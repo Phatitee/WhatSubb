@@ -8,6 +8,7 @@ import {
   humanEntryTiming,
   monthStart,
 } from "../lib/dashboard";
+import { formatUpdatedTime } from "../lib/session-cache";
 import { AppHeader } from "./app-header";
 import {
   BillDetail,
@@ -20,6 +21,12 @@ import {
   type ReceiptSelection,
 } from "./bill-dashboard";
 import { BillForm } from "./bill-form";
+import {
+  CalendarDaySkeleton,
+  InlineRetryCard,
+  useDelayedVisible,
+  useSlowWait,
+} from "./loading-ui";
 import { PulseBrand } from "./pulse-brand";
 import { useSignedInPage } from "./use-bill-mutations";
 
@@ -41,6 +48,11 @@ export function CalendarPageView() {
   const {
     account,
     mode,
+    billsLoading,
+    billsRefreshing,
+    billsError,
+    refreshError,
+    lastUpdatedAt,
     today,
     loadAll,
     logout,
@@ -54,6 +66,8 @@ export function CalendarPageView() {
     error,
     setError,
     paidBanner,
+    setPaidToastPaused,
+    lastSavedBillId,
     nameInput,
     addButton,
     openForm,
@@ -66,6 +80,11 @@ export function CalendarPageView() {
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [direction, setDirection] = useState<"next" | "previous">();
   const [receipt, setReceipt] = useState<ReceiptSelection | null>(null);
+
+  const showAuthChecking = useDelayedVisible(mode === "loading", 250);
+  const slowAuthChecking = useSlowWait(mode === "loading", 5000);
+  const showCalSkeleton = useDelayedVisible(mode === "ready" && billsLoading, 250);
+  const slowCalWait = useSlowWait(mode === "ready" && billsLoading, 5000);
 
   useEffect(() => {
     if (!today) return;
@@ -108,10 +127,14 @@ export function CalendarPageView() {
             <PulseBrand href="/app/" label="WhatSubb home" />
           </div>
         </header>
-        <main id="main" className="pulse-main" tabIndex={-1}>
-          <p role="status" className="pulse-loading-card">
-            Loading your calendar…
-          </p>
+        <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
+          {showAuthChecking && (
+            <p role="status" className="pulse-loading-card">
+              {slowAuthChecking
+                ? "Still checking your account — this is taking longer than usual."
+                : "Checking your account…"}
+            </p>
+          )}
         </main>
       </>
     );
@@ -126,16 +149,10 @@ export function CalendarPageView() {
           </div>
         </header>
         <main id="main" className="pulse-main" tabIndex={-1}>
-          <p role="alert" className="pulse-banner pulse-banner-alert">
-            Couldn’t load your calendar.
-          </p>
-          <button
-            type="button"
-            className="pulse-btn pulse-btn-surface"
-            onClick={() => void loadAll()}
-          >
-            Try again
-          </button>
+          <InlineRetryCard
+            message="Couldn’t check your account."
+            onRetry={() => void loadAll()}
+          />
         </main>
       </>
     );
@@ -144,6 +161,7 @@ export function CalendarPageView() {
   const activeDetailBill = receipt
     ? bills.find((item) => item.id === receipt.entry.bill.id) ?? receipt.entry.bill
     : null;
+  const updatedLabel = lastUpdatedAt ? formatUpdatedTime(lastUpdatedAt) : "";
 
   return (
     <>
@@ -153,18 +171,37 @@ export function CalendarPageView() {
         busy={busy}
         activeNav="calendar"
         addButton={addButton}
-        addDisabled={busy || stale}
+        addDisabled={billsLoading || busy || stale}
         onAdd={(event) => openForm(null, event.currentTarget)}
       />
-      <main id="main" className="pulse-main" tabIndex={-1}>
+      <main
+        id="main"
+        className="pulse-main"
+        tabIndex={-1}
+        aria-busy={billsLoading || billsRefreshing}
+      >
         <div className="pulse-page-head">
           <div>
             <h1>Bill calendar</h1>
             <p className="pulse-page-sub">
-              {entries.length} {entries.length === 1 ? "event" : "events"}
-              {month ? ` in ${monthYearLabel.format(utc(month))}` : ""}
+              {billsLoading
+                ? month
+                  ? `${monthYearLabel.format(utc(month))} · loading bills…`
+                  : "Loading calendar…"
+                : `${entries.length} ${entries.length === 1 ? "event" : "events"}${month ? ` in ${monthYearLabel.format(utc(month))}` : ""}`}
             </p>
           </div>
+          {(billsRefreshing || updatedLabel) && !billsLoading && (
+            <div className="pulse-refresh-meta">
+              {billsRefreshing && (
+                <span className="pulse-updating-pill">
+                  <span className="pulse-updating-dot" aria-hidden="true" />
+                  Updating…
+                </span>
+              )}
+              {updatedLabel && !billsRefreshing && <span>Updated {updatedLabel}</span>}
+            </div>
+          )}
         </div>
 
         <p role="status" className={notice ? "pulse-banner pulse-banner-notice" : "sr"}>
@@ -194,39 +231,71 @@ export function CalendarPageView() {
           </p>
         )}
 
+        {refreshError && !billsLoading && (
+          <InlineRetryCard
+            message={refreshError}
+            retrying={billsRefreshing}
+            onRetry={() => void loadAll()}
+          />
+        )}
+
+        {billsError && (
+          <InlineRetryCard
+            message={billsError}
+            retrying={billsLoading}
+            onRetry={() => void loadAll()}
+          />
+        )}
+
         {month && today && (
           <div className="pulse-cal-layout">
             <FullMonthCalendar
               month={month}
               today={today}
-              entries={entries}
+              entries={billsLoading ? [] : entries}
               selectedDate={effectiveSelectedDate}
               onSelectDate={setSelectedDate}
               direction={direction}
               onNavigate={navigateMonth}
               onReceipt={(entry, trigger) => setReceipt({ entry, trigger })}
+              pendingIndicators={showCalSkeleton}
             />
 
-            <aside className="pulse-card" aria-labelledby="pulse-selected-day-title">
+            <aside
+              className="pulse-card"
+              aria-labelledby="pulse-selected-day-title"
+              aria-busy={billsLoading}
+            >
               <div className="pulse-section-head">
                 <h2 id="pulse-selected-day-title" className="pulse-section-title">
                   {effectiveSelectedDate ? billDate(effectiveSelectedDate) : "Selected day"}
                 </h2>
-                <span className="pulse-badge pulse-badge-soft">
-                  {selectedDayEntries.length}{" "}
-                  {selectedDayEntries.length === 1 ? "item" : "items"}
-                </span>
+                {!billsLoading && !billsError && (
+                  <span className="pulse-badge pulse-badge-soft">
+                    {selectedDayEntries.length}{" "}
+                    {selectedDayEntries.length === 1 ? "item" : "items"}
+                  </span>
+                )}
               </div>
 
-              {selectedDayEntries.length > 0 ? (
+              {billsLoading ? (
+                showCalSkeleton ? (
+                  <CalendarDaySkeleton slowWait={slowCalWait} />
+                ) : null
+              ) : billsError ? (
+                <p className="pulse-page-sub" style={{ margin: "4px 0 0" }}>
+                  Bill details unavailable until reload succeeds.
+                </p>
+              ) : selectedDayEntries.length > 0 ? (
                 <div className="pulse-stack">
                   {selectedDayEntries.map((entry) => {
                     const tone = entryTone(entry, today);
+                    const isJustSaved = lastSavedBillId === entry.bill.id;
                     return (
                       <button
                         key={entry.bill.id + entry.date + (entry.trialEnds ? "-t" : "")}
                         type="button"
-                        className="pulse-bill-card"
+                        className={`pulse-bill-card${isJustSaved ? " pulse-row-saved" : ""}`}
                         data-tone={tone}
                         aria-haspopup="dialog"
                         onClick={(event) =>
@@ -261,38 +330,42 @@ export function CalendarPageView() {
                 </p>
               )}
 
-              <p className="pulse-eyebrow-label">All bills this month</p>
-              {entries.length > 0 ? (
-                <ul className="pulse-month-summary-list">
-                  {entries.map((entry) => (
-                    <li key={entry.bill.id + entry.date + (entry.trialEnds ? "-m" : "")}>
-                      <button
-                        type="button"
-                        className="pulse-month-summary-btn"
-                        aria-haspopup="dialog"
-                        onClick={(event) =>
-                          setReceipt({ entry, trigger: event.currentTarget })
-                        }
-                      >
-                        <strong>
-                          {entry.bill.name}{" "}
-                          <small style={{ fontWeight: 500, color: "var(--ink-muted)" }}>
-                            · {billShortDate(entry.date)}
-                          </small>
-                        </strong>
-                        <span>
-                          {entry.amountInMinorUnits !== null
-                            ? billMoney(entry.amountInMinorUnits, entry.bill.currency)
-                            : "Trial"}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="pulse-page-sub" style={{ margin: 0 }}>
-                  Nothing due in this month.
-                </p>
+              {!billsLoading && !billsError && (
+                <>
+                  <p className="pulse-eyebrow-label">All bills this month</p>
+                  {entries.length > 0 ? (
+                    <ul className="pulse-month-summary-list">
+                      {entries.map((entry) => (
+                        <li key={entry.bill.id + entry.date + (entry.trialEnds ? "-m" : "")}>
+                          <button
+                            type="button"
+                            className="pulse-month-summary-btn"
+                            aria-haspopup="dialog"
+                            onClick={(event) =>
+                              setReceipt({ entry, trigger: event.currentTarget })
+                            }
+                          >
+                            <strong>
+                              {entry.bill.name}{" "}
+                              <small style={{ fontWeight: 500, color: "var(--ink-muted)" }}>
+                                · {billShortDate(entry.date)}
+                              </small>
+                            </strong>
+                            <span>
+                              {entry.amountInMinorUnits !== null
+                                ? billMoney(entry.amountInMinorUnits, entry.bill.currency)
+                                : "Trial"}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="pulse-page-sub" style={{ margin: 0 }}>
+                      Nothing due in this month.
+                    </p>
+                  )}
+                </>
               )}
             </aside>
           </div>
@@ -314,7 +387,14 @@ export function CalendarPageView() {
       </main>
 
       {paidBanner && (
-        <div role="status" className="pulse-toast">
+        <div
+          role="status"
+          className="pulse-toast"
+          onMouseEnter={() => setPaidToastPaused(true)}
+          onMouseLeave={() => setPaidToastPaused(false)}
+          onFocus={() => setPaidToastPaused(true)}
+          onBlur={() => setPaidToastPaused(false)}
+        >
           <p>
             Marked <strong>{paidBanner.billName}</strong> paid ·{" "}
             {paidBanner.closed
@@ -338,9 +418,11 @@ export function CalendarPageView() {
         </div>
       )}
 
-      <footer className="pulse-footer">
-        <small>Product logos identify services and belong to their respective owners.</small>
-      </footer>
+      {!billsLoading && bills.length > 0 && (
+        <footer className="pulse-footer">
+          <small>Product logos identify services and belong to their respective owners.</small>
+        </footer>
+      )}
     </>
   );
 }
