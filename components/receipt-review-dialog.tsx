@@ -325,12 +325,12 @@ export function ReceiptReviewDialog({
             <legend className="pulse-eyebrow-label" style={{ marginTop: 0 }}>
               Choose what to do
             </legend>
-            <div className="pulse-segmented" role="radiogroup" aria-label="Review action">
+            <div className="pulse-review-seg" role="radiogroup" aria-label="Review action">
               <button
                 type="button"
                 role="radio"
                 aria-checked={action === "create"}
-                className="pulse-seg-btn"
+                className="pulse-review-seg-btn"
                 data-active={action === "create" || undefined}
                 onClick={() => setAction("create")}
               >
@@ -340,7 +340,7 @@ export function ReceiptReviewDialog({
                 type="button"
                 role="radio"
                 aria-checked={action === "update"}
-                className="pulse-seg-btn"
+                className="pulse-review-seg-btn"
                 data-active={action === "update" || undefined}
                 disabled={bills.length === 0}
                 onClick={() => setAction("update")}
@@ -351,7 +351,7 @@ export function ReceiptReviewDialog({
                 type="button"
                 role="radio"
                 aria-checked={action === "skip"}
-                className="pulse-seg-btn"
+                className="pulse-review-seg-btn"
                 data-active={action === "skip" || undefined}
                 onClick={() => setAction("skip")}
               >
