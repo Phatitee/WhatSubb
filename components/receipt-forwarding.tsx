@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ArrowsClockwiseIcon,
   CheckIcon,
@@ -636,12 +637,12 @@ export function ReceiptForwardingSection({
                             isBusy={isScanning}
                           />
                         </button>
-                        <a
+                        <Link
                           href="/app/bills/?add=1"
                           className="pulse-btn pulse-btn-sm pulse-btn-surface"
                         >
                           Enter manually
-                        </a>
+                        </Link>
                       </>
                     )}
                     {doc.ocrStatus === "none" && !doc.candidateId && (

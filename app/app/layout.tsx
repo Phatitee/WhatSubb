@@ -4,6 +4,7 @@ import "@fontsource/plus-jakarta-sans/600.css";
 import "@fontsource/plus-jakarta-sans/700.css";
 import "@fontsource/plus-jakarta-sans/800.css";
 import "../pulse-schedule.css";
+import { AppShell } from "../../components/app-shell";
 
 export default function AppSectionLayout({
   children,
@@ -12,7 +13,7 @@ export default function AppSectionLayout({
 }) {
   return (
     <div className="pulse-app" lang="en">
-      {children}
+      <AppShell>{children}</AppShell>
     </div>
   );
 }

@@ -22,6 +22,7 @@ import {
   type TrackerBill,
 } from "../lib/tracker-api";
 import type { MarkPaidInput, MarkPaidOutcome } from "./bill-dashboard";
+import { useAppShell } from "./app-shell";
 
 export function localToday() {
   const now = new Date();
@@ -111,13 +112,13 @@ export function useBillMutations({
     return () => window.clearTimeout(timer);
   }, [paidBanner, paidToastPaused]);
 
-  function openForm(bill: TrackerBill | null, trigger: HTMLButtonElement) {
+  const openForm = useCallback((bill: TrackerBill | null, trigger: HTMLButtonElement) => {
     formTrigger.current = trigger;
     setEditing(bill);
     setFormOpen(true);
     setError("");
     setNotice("");
-  }
+  }, []);
 
   async function mutate(action: () => Promise<void>) {
     if (inFlightRef.current) return;
@@ -307,6 +308,7 @@ export function useBillMutations({
 }
 
 export function useSignedInPage() {
+  const shell = useAppShell();
   const [account, setAccount] = useState<AccountProfile | null>(null);
   const [authMode, setAuthMode] = useState<"checking" | "ready" | "error">("checking");
   const [billsLoading, setBillsLoading] = useState(true);
@@ -320,13 +322,17 @@ export function useSignedInPage() {
   const revisionRef = useRef(0);
   const accountIdRef = useRef<string | null>(null);
 
-  const redirectToLogin = useCallback((reason?: string) => {
-    revisionRef.current++;
-    clearAccountCache();
-    accountIdRef.current = null;
-    setAccount(null);
-    window.location.replace(reason ? `/login/?reason=${reason}` : "/login/");
-  }, []);
+  const redirectToLogin = useCallback(
+    (reason?: string) => {
+      revisionRef.current++;
+      clearAccountCache();
+      shell?.clearAccount();
+      accountIdRef.current = null;
+      setAccount(null);
+      window.location.replace(reason ? `/login/?reason=${reason}` : "/login/");
+    },
+    [shell],
+  );
 
   const mutations = useBillMutations({
     today,
@@ -371,6 +377,7 @@ export function useSignedInPage() {
         redirectToLogin(accountIdRef.current ? "expired" : undefined);
       } else {
         clearAccountCache();
+        shell?.clearAccount();
         setAccount(null);
         setBills([]);
         setAuthMode("error");
@@ -438,6 +445,7 @@ export function useSignedInPage() {
     if (bus) {
       bus.onmessage = () => {
         clearAccountCache();
+        shell?.clearAccount();
         setAccount(null);
         setBills([]);
         setAuthMode("checking");
@@ -449,13 +457,14 @@ export function useSignedInPage() {
       revisionRef.current++;
       bus?.close();
     };
-  }, [loadAll, setBills]);
+  }, [loadAll, setBills, shell]);
 
-  async function logout() {
+  const logout = useCallback(async () => {
     setBusy(true);
     try {
       await api("/auth/logout", "POST");
       clearAccountCache();
+      shell?.clearAccount();
       channel.current?.postMessage("changed");
       redirectToLogin();
     } catch (e) {
@@ -465,7 +474,7 @@ export function useSignedInPage() {
         setBusy(false);
       }
     }
-  }
+  }, [redirectToLogin, setBusy, setError, shell]);
 
   const mode: "loading" | "ready" | "error" =
     authMode === "checking"

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
 import { isValidIsoDate } from "../lib/cycles";
 import {
@@ -9,7 +9,7 @@ import {
   monthStart,
 } from "../lib/dashboard";
 import { formatUpdatedTime } from "../lib/session-cache";
-import { AppHeader } from "./app-header";
+import { useRegisterAppHeader } from "./app-shell";
 import {
   BillDetail,
   BillLogo,
@@ -27,7 +27,6 @@ import {
   useDelayedVisible,
   useSlowWait,
 } from "./loading-ui";
-import { PulseBrand } from "./pulse-brand";
 import { useSignedInPage } from "./use-bill-mutations";
 
 function readInitialMonth(fallback: string): string {
@@ -119,42 +118,46 @@ export function CalendarPageView() {
     setSelectedDate(next === monthStart(today) ? today : next);
   }
 
+  const handleAdd = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => openForm(null, event.currentTarget),
+    [openForm],
+  );
+  const handleLogout = useCallback(() => {
+    void logout();
+  }, [logout]);
+
+  useRegisterAppHeader({
+    account: mode === "ready" ? account : null,
+    onLogout: handleLogout,
+    busy,
+    onAdd: mode === "ready" ? handleAdd : undefined,
+    addButton,
+    addDisabled: billsLoading || busy || stale,
+    authError: mode === "error",
+  });
+
   if (mode === "loading") {
     return (
-      <>
-        <header className="pulse-header">
-          <div className="pulse-header-inner">
-            <PulseBrand href="/app/" label="WhatSubb home" />
-          </div>
-        </header>
-        <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
-          {showAuthChecking && (
-            <p role="status" className="pulse-loading-card">
-              {slowAuthChecking
-                ? "Still checking your account — this is taking longer than usual."
-                : "Checking your account…"}
-            </p>
-          )}
-        </main>
-      </>
+      <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
+        {showAuthChecking && (
+          <p role="status" className="pulse-loading-card">
+            {slowAuthChecking
+              ? "Still checking your account — this is taking longer than usual."
+              : "Checking your account…"}
+          </p>
+        )}
+      </main>
     );
   }
 
   if (mode === "error" || !account) {
     return (
-      <>
-        <header className="pulse-header">
-          <div className="pulse-header-inner">
-            <PulseBrand href="/app/" label="WhatSubb home" />
-          </div>
-        </header>
-        <main id="main" className="pulse-main" tabIndex={-1}>
-          <InlineRetryCard
-            message="Couldn’t check your account."
-            onRetry={() => void loadAll()}
-          />
-        </main>
-      </>
+      <main id="main" className="pulse-main" tabIndex={-1}>
+        <InlineRetryCard
+          message="Couldn’t check your account."
+          onRetry={() => void loadAll()}
+        />
+      </main>
     );
   }
 
@@ -165,15 +168,6 @@ export function CalendarPageView() {
 
   return (
     <>
-      <AppHeader
-        account={account}
-        onLogout={() => void logout()}
-        busy={busy}
-        activeNav="calendar"
-        addButton={addButton}
-        addDisabled={billsLoading || busy || stale}
-        onAdd={(event) => openForm(null, event.currentTarget)}
-      />
       <main
         id="main"
         className="pulse-main"

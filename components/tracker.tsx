@@ -13,7 +13,7 @@ import {
   accountBill,
   type AccountProfile,
 } from "../lib/tracker-api";
-import { AppHeader } from "./app-header";
+import { useRegisterAppHeader } from "./app-shell";
 import { BillDashboard, billDate } from "./bill-dashboard";
 import { BillForm } from "./bill-form";
 import {
@@ -158,18 +158,22 @@ export function Tracker({
   }, [fetchBills]);
 
   const updatedLabel = lastUpdatedAt ? formatUpdatedTime(lastUpdatedAt) : "";
+  const handleAdd = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => openForm(null, event.currentTarget),
+    [openForm],
+  );
+
+  useRegisterAppHeader({
+    account,
+    onLogout,
+    busy: logoutBusy,
+    onAdd: handleAdd,
+    addButton,
+    addDisabled: !ready || busy || stale,
+  });
 
   return (
     <>
-      <AppHeader
-        account={account}
-        onLogout={onLogout}
-        busy={logoutBusy}
-        activeNav="schedule"
-        addButton={addButton}
-        addDisabled={!ready || busy || stale}
-        onAdd={(event) => openForm(null, event.currentTarget)}
-      />
       <main
         id="main"
         className="pulse-main"

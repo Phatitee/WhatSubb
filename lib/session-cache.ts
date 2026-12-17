@@ -1,7 +1,6 @@
 import type { TrackerBill } from "./tracker-api";
 
 const STORAGE_KEY = "whatsubb.accountCache.v1";
-const NAV_PREV_KEY = "whatsubb.nav.prev";
 const FORECAST_MONTH_KEY = "whatsubb.forecast.selectedMonth";
 const SCROLL_PREFIX = "whatsubb.scroll.";
 
@@ -97,26 +96,6 @@ export function formatUpdatedTime(timestamp: number): string {
     }).format(new Date(timestamp));
   } catch {
     return "";
-  }
-}
-
-export function readPrevNavTab(): string | null {
-  const storage = safeSessionStorage();
-  if (!storage) return null;
-  try {
-    return storage.getItem(NAV_PREV_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function writePrevNavTab(tab: string): void {
-  const storage = safeSessionStorage();
-  if (!storage) return;
-  try {
-    storage.setItem(NAV_PREV_KEY, tab);
-  } catch {
-    // Ignore storage errors.
   }
 }
 

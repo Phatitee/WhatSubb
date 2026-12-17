@@ -1,5 +1,6 @@
 "use client";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import Link from "next/link";
 import {
   ArrowCounterClockwiseIcon,
   ArrowLeftIcon,
@@ -940,7 +941,7 @@ function ForecastCard({
           const heightPct = amount === 0 ? 12 : Math.round(18 + (amount / ceiling) * 82);
           return (
             <li key={month} data-month={month} className="pulse-f-item">
-              <a
+              <Link
                 href={`/app/calendar/?month=${month}`}
                 className="pulse-f-col"
                 data-peak={isPeak || undefined}
@@ -962,7 +963,7 @@ function ForecastCard({
                 <time className="pulse-f-month" dateTime={month.slice(0, 7)}>
                   {shortMonth.format(utc(month))}
                 </time>
-              </a>
+              </Link>
             </li>
           );
         })}
@@ -974,13 +975,13 @@ function ForecastCard({
             {monthYear.format(utc(activeMonthData.month))}:{" "}
             <strong>{billMoney(activeAmount, currency)}</strong>
           </span>
-          <a
+          <Link
             href={`/app/calendar/?month=${activeMonthData.month}`}
             className="pulse-section-link"
             onClick={() => writeSelectedForecastMonth(activeMonthData.month)}
           >
             View month
-          </a>
+          </Link>
         </div>
       )}
     </section>
@@ -1132,14 +1133,14 @@ function ScheduleColumn({
               <CaretRightIcon size={15} aria-hidden="true" />
             </button>
           </div>
-          <a
+          <Link
             href={`/app/calendar/?month=${monthStart(activeDay)}`}
             className="pulse-section-link"
             aria-label="Open full calendar"
           >
             Full calendar
             <ArrowRightIcon size={14} weight="bold" aria-hidden="true" />
-          </a>
+          </Link>
         </div>
       </div>
 
@@ -1293,12 +1294,12 @@ function ScheduleColumn({
       )}
 
       {bills.length > 0 && (
-        <a
+        <Link
           href="/app/bills/"
           className="pulse-btn pulse-btn-surface pulse-btn-full"
         >
           View all {bills.length} {bills.length === 1 ? "bill" : "bills"}
-        </a>
+        </Link>
       )}
     </section>
   );

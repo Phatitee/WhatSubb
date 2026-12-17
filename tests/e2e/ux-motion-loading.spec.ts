@@ -562,4 +562,125 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     const animName = await skelBlock.evaluate((el) => getComputedStyle(el).animationName);
     expect(animName).toBe("none");
   });
+
+  test("[M04] persistent tab indicator stays pixel-aligned without unmount flicker across clicks, rapid switching, back/forward, direct loads, resize, and reduced motion", async ({
+    page,
+  }) => {
+    await freezeDec17(page);
+    await page.route("**/api/v1/me", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(ACCOUNT_A) });
+    });
+    await page.route("**/api/v1/subscriptions", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(FIXTURE_A_BILLS) });
+    });
+    await page.route("**/api/v1/receipt-address", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          address: "rcpt-1111@receipts.whatsubb.test",
+          active: true,
+          verifiedSenderEmail: ACCOUNT_A.email,
+          emailVerified: true,
+          ocrConsentAccepted: true,
+          ocrConsentVersion: "v1-2026-12",
+          createdAt: "2026-12-17T06:00:00.000Z",
+          rotatedAt: null,
+          disabledAt: null,
+        }),
+      });
+    });
+    await page.route("**/api/v1/documents*", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+    });
+    await page.route("**/api/v1/receipts/metrics", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ decisionsCount: 0, confirmedCount: 0, skippedCount: 0, totalFieldsReviewed: 0, editedFieldsCount: 0, fixRate: null, byField: {} }),
+      });
+    });
+
+    async function assertIndicatorAligned(navSel: string, tabSel: string) {
+      await expect
+        .poll(async () => {
+          return page.evaluate(
+            ({ nSel, tSel }) => {
+              const nav = document.querySelector(nSel);
+              const ind = nav?.querySelector(".pulse-nav-indicator");
+              const active = nav?.querySelector(`${tSel}[aria-current="page"]`);
+              if (!nav || !ind || !active) return 999;
+              const ir = ind.getBoundingClientRect();
+              const ar = active.getBoundingClientRect();
+              return Math.max(
+                Math.abs(ir.left - ar.left),
+                Math.abs(ir.top - ar.top),
+                Math.abs(ir.width - ar.width),
+                Math.abs(ir.height - ar.height),
+              );
+            },
+            { nSel: navSel, tSel: tabSel },
+          );
+        })
+        .toBeLessThanOrEqual(0.6);
+    }
+
+    // 1. Direct URL load at 1440x900: no phantom slide (data-animate unset) & exact alignment
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/app/calendar/");
+    await expect(page.getByRole("heading", { name: "Bill calendar" })).toBeVisible();
+    await expect(page.locator(".pulse-desktop-tabs .pulse-nav-indicator")).not.toHaveAttribute("data-animate", "true");
+    await assertIndicatorAligned(".pulse-desktop-tabs", ".pulse-tab");
+
+    // Tag live DOM node to prove persistent AppShell never unmounts nav across SPA tab switches
+    await page.evaluate(() => {
+      (window as unknown as { __navNode?: Element | null }).__navNode =
+        document.querySelector(".pulse-desktop-tabs");
+    });
+
+    // 2. Click Schedule -> Bills -> Account -> rapid click back to Schedule
+    await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Schedule" }).click();
+    await expect(page).toHaveURL(/\/app\/$/);
+    await expect(page.locator(".pulse-desktop-tabs .pulse-nav-indicator")).toHaveAttribute("data-animate", "true");
+    await assertIndicatorAligned(".pulse-desktop-tabs", ".pulse-tab");
+
+    // Rapid switching ends cleanly on final selection without unmounting nav
+    await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Bills" }).click();
+    await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Calendar" }).click();
+    await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Account" }).click();
+    await expect(page).toHaveURL(/\/app\/account\/$/);
+    await expect(page.locator('.pulse-desktop-tabs .pulse-tab[aria-current="page"]')).toHaveText("Account");
+    await assertIndicatorAligned(".pulse-desktop-tabs", ".pulse-tab");
+
+    const sameNavDom = await page.evaluate(
+      () =>
+        (window as unknown as { __navNode?: Element | null }).__navNode ===
+        document.querySelector(".pulse-desktop-tabs"),
+    );
+    expect(sameNavDom).toBe(true);
+
+    // 3. Browser Back / Forward keeps indicator synchronized
+    await page.goBack();
+    await expect(page).toHaveURL(/\/app\/calendar\/$/);
+    await assertIndicatorAligned(".pulse-desktop-tabs", ".pulse-tab");
+    await page.goForward();
+    await expect(page).toHaveURL(/\/app\/account\/$/);
+    await assertIndicatorAligned(".pulse-desktop-tabs", ".pulse-tab");
+
+    // 4. Resize down to mobile 390x844 and narrow 320x640: mobile dock indicator snaps pixel-aligned
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assertIndicatorAligned(".pulse-mobile-nav", ".pulse-mobile-tab");
+    await page.locator(".pulse-mobile-nav .pulse-mobile-tab", { hasText: "Bills" }).click();
+    await expect(page).toHaveURL(/\/app\/bills\/$/);
+    await assertIndicatorAligned(".pulse-mobile-nav", ".pulse-mobile-tab");
+    await page.setViewportSize({ width: 320, height: 640 });
+    await assertIndicatorAligned(".pulse-mobile-nav", ".pulse-mobile-tab");
+
+    // 5. Reduced motion: tab switch snaps without data-animate="true"
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.locator(".pulse-mobile-nav .pulse-mobile-tab", { hasText: "Schedule" }).click();
+    await expect(page).toHaveURL(/\/app\/$/);
+    await expect(page.locator(".pulse-mobile-nav .pulse-nav-indicator")).not.toHaveAttribute("data-animate", "true");
+    await assertIndicatorAligned(".pulse-mobile-nav", ".pulse-mobile-tab");
+  });
 });

@@ -187,8 +187,7 @@
 
 .pulse-nav-indicator {
   position: absolute;
-  top: 4px;
-  bottom: 4px;
+  top: 0;
   left: 0;
   border-radius: var(--r-pill);
   background: var(--bg-dark);
@@ -203,7 +202,7 @@
 }
 
 .pulse-nav-indicator[data-animate="true"] {
-  transition: transform 150ms var(--ease), width 150ms var(--ease);
+  transition: transform 150ms var(--ease), width 150ms var(--ease), height 150ms var(--ease);
 }
 
 .pulse-tab {

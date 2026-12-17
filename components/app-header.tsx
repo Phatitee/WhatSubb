@@ -8,6 +8,7 @@ import {
   type MouseEventHandler,
   type Ref,
 } from "react";
+import Link from "next/link";
 import {
   CalendarBlankIcon,
   CaretDownIcon,
@@ -16,12 +17,6 @@ import {
   PlusIcon,
   SignOutIcon,
 } from "@phosphor-icons/react";
-import {
-  readPrevNavTab,
-  readRouteScroll,
-  saveRouteScroll,
-  writePrevNavTab,
-} from "../lib/session-cache";
 import type { AccountProfile } from "../lib/tracker-api";
 import { prefersReducedMotion } from "./loading-ui";
 import { PulseBrand } from "./pulse-brand";
@@ -43,75 +38,113 @@ function userInitials(name: string): string {
   return (parts[0]?.slice(0, 2) || "WS").toUpperCase();
 }
 
+type IndicatorRect = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  ready: boolean;
+  animate: boolean;
+};
+
 function useSlidingNavIndicator(activeNav: AppNavTab) {
   const containerRef = useRef<HTMLElement>(null);
   const itemRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
-  const [indicator, setIndicator] = useState<{
-    x: number;
-    width: number;
-    ready: boolean;
-    animate: boolean;
-  }>({ x: 0, width: 0, ready: false, animate: false });
+  const activeNavRef = useRef<AppNavTab>(activeNav);
+  const prevNavRef = useRef<AppNavTab>(activeNav);
+  const hasMeasuredRef = useRef(false);
+  activeNavRef.current = activeNav;
 
-  const measureKey = useCallback((key: string) => {
+  const [indicator, setIndicator] = useState<IndicatorRect>({
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    ready: false,
+    animate: false,
+  });
+
+  const measureKey = useCallback((key: AppNavTab) => {
     const container = containerRef.current;
     const el = itemRefs.current[key];
     if (!container || !el) return null;
     const cRect = container.getBoundingClientRect();
     const eRect = el.getBoundingClientRect();
-    if (cRect.width === 0 || eRect.width === 0) return null;
-    return { x: eRect.left - cRect.left, width: eRect.width };
+    if (cRect.width === 0 || eRect.width === 0 || eRect.height === 0) return null;
+    // Subtract clientLeft/clientTop so coordinates match the padding-box origin of
+    // position: absolute; left: 0; top: 0 (avoids the 1px border offset).
+    return {
+      x: eRect.left - cRect.left - container.clientLeft,
+      y: eRect.top - cRect.top - container.clientTop,
+      width: eRect.width,
+      height: eRect.height,
+    };
   }, []);
 
+  // Update indicator when activeNav changes. Animate ONLY when transitioning between
+  // tabs after initial mount (never on direct URL load, resize, or font swap).
   useLayoutEffect(() => {
     const target = measureKey(activeNav);
+    const navChanged = prevNavRef.current !== activeNav;
+    prevNavRef.current = activeNav;
     if (!target) return;
-    const prevKey = readPrevNavTab();
-    const reduced = prefersReducedMotion();
-    if (prevKey && prevKey !== activeNav && !reduced) {
-      const from = measureKey(prevKey);
-      if (from) {
-        setIndicator({ x: from.x, width: from.width, ready: true, animate: false });
-        const raf = window.requestAnimationFrame(() => {
-          setIndicator({ x: target.x, width: target.width, ready: true, animate: true });
-        });
-        return () => window.cancelAnimationFrame(raf);
+    const shouldAnimate =
+      hasMeasuredRef.current && navChanged && !prefersReducedMotion();
+    hasMeasuredRef.current = true;
+    setIndicator({
+      ...target,
+      ready: true,
+      animate: shouldAnimate,
+    });
+  }, [activeNav, measureKey]);
+
+  // Keep indicator pixel-aligned across resize, responsive breakpoint changes,
+  // 200% text scaling, and webfont swap — always snapping without a spurious slide.
+  useEffect(() => {
+    const syncWithoutAnimation = () => {
+      const target = measureKey(activeNavRef.current);
+      if (!target) return;
+      hasMeasuredRef.current = true;
+      setIndicator((prev) => {
+        if (
+          prev.ready &&
+          Math.abs(prev.x - target.x) < 0.25 &&
+          Math.abs(prev.y - target.y) < 0.25 &&
+          Math.abs(prev.width - target.width) < 0.25 &&
+          Math.abs(prev.height - target.height) < 0.25
+        ) {
+          return prev;
+        }
+        return { ...target, ready: true, animate: false };
+      });
+    };
+
+    window.addEventListener("resize", syncWithoutAnimation);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver === "function") {
+      observer = new ResizeObserver(syncWithoutAnimation);
+      if (containerRef.current) observer.observe(containerRef.current);
+      for (const el of Object.values(itemRefs.current)) {
+        if (el) observer.observe(el);
       }
     }
-    setIndicator({ x: target.x, width: target.width, ready: true, animate: false });
-  }, [activeNav, measureKey]);
 
-  useEffect(() => {
-    const onResize = () => {
-      const target = measureKey(activeNav);
-      if (target) {
-        setIndicator({ x: target.x, width: target.width, ready: true, animate: false });
-      }
+    let fontsCancelled = false;
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!fontsCancelled) syncWithoutAnimation();
+      });
+    }
+
+    return () => {
+      fontsCancelled = true;
+      window.removeEventListener("resize", syncWithoutAnimation);
+      observer?.disconnect();
     };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [activeNav, measureKey]);
+  }, [measureKey]);
 
-  const previewTab = useCallback(
-    (nextKey: AppNavTab) => {
-      writePrevNavTab(activeNav);
-      if (typeof window !== "undefined") {
-        saveRouteScroll(window.location.pathname, window.scrollY);
-      }
-      const target = measureKey(nextKey);
-      if (target) {
-        setIndicator({
-          x: target.x,
-          width: target.width,
-          ready: true,
-          animate: !prefersReducedMotion(),
-        });
-      }
-    },
-    [activeNav, measureKey],
-  );
-
-  return { containerRef, itemRefs, indicator, previewTab };
+  return { containerRef, itemRefs, indicator };
 }
 
 export function AppHeader({
@@ -137,14 +170,9 @@ export function AppHeader({
   const desktopNav = useSlidingNavIndicator(activeNav);
   const mobileNav = useSlidingNavIndicator(activeNav);
 
+  // Close profile menu whenever route changes
   useEffect(() => {
-    writePrevNavTab(activeNav);
-    if (typeof window !== "undefined" && !window.location.hash) {
-      const saved = readRouteScroll(window.location.pathname);
-      if (saved && saved > 0 && window.scrollY === 0) {
-        window.scrollTo({ top: saved, behavior: "instant" as ScrollBehavior });
-      }
-    }
+    setOpen(false);
   }, [activeNav]);
 
   useEffect(() => {
@@ -189,12 +217,13 @@ export function AppHeader({
               data-ready={desktopNav.indicator.ready || undefined}
               data-animate={desktopNav.indicator.animate || undefined}
               style={{
-                transform: `translateX(${desktopNav.indicator.x}px)`,
+                transform: `translate3d(${desktopNav.indicator.x}px, ${desktopNav.indicator.y}px, 0)`,
                 width: `${desktopNav.indicator.width}px`,
+                height: `${desktopNav.indicator.height}px`,
               }}
             />
             {NAV_ITEMS.map((item) => (
-              <a
+              <Link
                 key={item.key}
                 ref={(el) => {
                   desktopNav.itemRefs.current[item.key] = el;
@@ -202,10 +231,9 @@ export function AppHeader({
                 href={item.href}
                 className="pulse-tab"
                 aria-current={activeNav === item.key ? "page" : undefined}
-                onClick={() => desktopNav.previewTab(item.key)}
               >
                 {item.label}
-              </a>
+              </Link>
             ))}
           </nav>
 
@@ -235,7 +263,7 @@ export function AppHeader({
                     <strong>{account.name}</strong>
                     <span>{account.email}</span>
                   </div>
-                  <a
+                  <Link
                     href="/app/bills/"
                     role="menuitem"
                     className="pulse-account-item"
@@ -243,8 +271,8 @@ export function AppHeader({
                   >
                     <ListBulletsIcon size={17} aria-hidden="true" />
                     All bills
-                  </a>
-                  <a
+                  </Link>
+                  <Link
                     href="/app/calendar/"
                     role="menuitem"
                     className="pulse-account-item"
@@ -252,8 +280,8 @@ export function AppHeader({
                   >
                     <CalendarBlankIcon size={17} aria-hidden="true" />
                     Full calendar
-                  </a>
-                  <a
+                  </Link>
+                  <Link
                     href="/app/account/"
                     role="menuitem"
                     className="pulse-account-item"
@@ -261,7 +289,7 @@ export function AppHeader({
                   >
                     <GearSixIcon size={17} aria-hidden="true" />
                     Account &amp; reminders
-                  </a>
+                  </Link>
                   <button
                     type="button"
                     role="menuitem"
@@ -308,12 +336,13 @@ export function AppHeader({
             data-ready={mobileNav.indicator.ready || undefined}
             data-animate={mobileNav.indicator.animate || undefined}
             style={{
-              transform: `translateX(${mobileNav.indicator.x}px)`,
+              transform: `translate3d(${mobileNav.indicator.x}px, ${mobileNav.indicator.y}px, 0)`,
               width: `${mobileNav.indicator.width}px`,
+              height: `${mobileNav.indicator.height}px`,
             }}
           />
           {NAV_ITEMS.map((item) => (
-            <a
+            <Link
               key={item.key}
               ref={(el) => {
                 mobileNav.itemRefs.current[item.key] = el;
@@ -321,10 +350,9 @@ export function AppHeader({
               href={item.href}
               className="pulse-mobile-tab"
               aria-current={activeNav === item.key ? "page" : undefined}
-              onClick={() => mobileNav.previewTab(item.key)}
             >
               {item.label}
-            </a>
+            </Link>
           ))}
         </nav>
       </div>

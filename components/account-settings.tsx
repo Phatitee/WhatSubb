@@ -20,7 +20,7 @@ import {
   type AccountProfile,
   type TrackerBill,
 } from "../lib/tracker-api";
-import { AppHeader } from "./app-header";
+import { useAppShell, useRegisterAppHeader } from "./app-shell";
 import { BillLogo, billDate } from "./bill-dashboard";
 import {
   InlineRetryCard,
@@ -28,7 +28,6 @@ import {
   useDelayedVisible,
   useSlowWait,
 } from "./loading-ui";
-import { PulseBrand } from "./pulse-brand";
 import { ReceiptForwardingSection } from "./receipt-forwarding";
 
 const TIMEZONES = [
@@ -59,6 +58,7 @@ function userInitials(name: string): string {
 }
 
 export function AccountSettings() {
+  const shell = useAppShell();
   const [account, setAccount] = useState<AccountProfile | null>(null);
   const [mode, setMode] = useState<"loading" | "ready" | "error">("loading");
   const [bills, setBills] = useState<TrackerBill[]>([]);
@@ -85,13 +85,17 @@ export function AccountSettings() {
   const showBillsSkeleton = useDelayedVisible(mode === "ready" && billsLoading, 250);
   const slowBillsWait = useSlowWait(mode === "ready" && billsLoading, 5000);
 
-  const redirectToLogin = useCallback((reason?: string) => {
-    clearAccountCache();
-    accountIdRef.current = null;
-    setAccount(null);
-    setBills([]);
-    window.location.replace(reason ? `/login/?reason=${reason}` : "/login/");
-  }, []);
+  const redirectToLogin = useCallback(
+    (reason?: string) => {
+      clearAccountCache();
+      shell?.clearAccount();
+      accountIdRef.current = null;
+      setAccount(null);
+      setBills([]);
+      window.location.replace(reason ? `/login/?reason=${reason}` : "/login/");
+    },
+    [shell],
+  );
 
   const loadBillsOnly = useCallback(
     async (targetAccountId: string) => {
@@ -160,12 +164,13 @@ export function AccountSettings() {
         redirectToLogin(accountIdRef.current ? "expired" : undefined);
       } else {
         clearAccountCache();
+        shell?.clearAccount();
         setAccount(null);
         setBills([]);
         setMode("error");
       }
     }
-  }, [loadBillsOnly, redirectToLogin]);
+  }, [loadBillsOnly, redirectToLogin, shell]);
 
   useEffect(() => {
     setToday(localToday());
@@ -178,6 +183,7 @@ export function AccountSettings() {
     if (bus) {
       bus.onmessage = () => {
         clearAccountCache();
+        shell?.clearAccount();
         setAccount(null);
         setBills([]);
         setMode("loading");
@@ -185,12 +191,14 @@ export function AccountSettings() {
       };
     }
     return () => bus?.close();
-  }, [loadAll]);
+  }, [loadAll, shell]);
 
-  async function logout() {
+  const logout = useCallback(async () => {
     setBusy(true);
     try {
       await api("/auth/logout", "POST");
+      clearAccountCache();
+      shell?.clearAccount();
       channel.current?.postMessage("changed");
       redirectToLogin();
     } catch (e) {
@@ -200,7 +208,18 @@ export function AccountSettings() {
         setBusy(false);
       }
     }
-  }
+  }, [redirectToLogin, shell]);
+
+  const handleLogout = useCallback(() => {
+    void logout();
+  }, [logout]);
+
+  useRegisterAppHeader({
+    account: mode === "ready" ? account : null,
+    onLogout: handleLogout,
+    busy,
+    authError: mode === "error",
+  });
 
   async function updateAccount(patch: { remindersEnabled?: boolean; timezone?: string }) {
     if (!account) return;
@@ -355,43 +374,29 @@ export function AccountSettings() {
 
   if (mode === "loading") {
     return (
-      <>
-        <header className="pulse-header">
-          <div className="pulse-header-inner">
-            <PulseBrand href="/app/" label="WhatSubb home" />
-          </div>
-        </header>
-        <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
-          {showAuthChecking && (
-            <p role="status" className="pulse-loading-card">
-              {slowAuthChecking
-                ? "Still checking your account — this is taking longer than usual."
-                : "Checking your account…"}
-            </p>
-          )}
-        </main>
-      </>
+      <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
+        {showAuthChecking && (
+          <p role="status" className="pulse-loading-card">
+            {slowAuthChecking
+              ? "Still checking your account — this is taking longer than usual."
+              : "Checking your account…"}
+          </p>
+        )}
+      </main>
     );
   }
 
   if (mode === "error" || !account) {
     return (
-      <>
-        <header className="pulse-header">
-          <div className="pulse-header-inner">
-            <PulseBrand href="/app/" label="WhatSubb home" />
-          </div>
-        </header>
-        <main id="main" className="pulse-main" tabIndex={-1}>
-          <InlineRetryCard
-            message="Couldn’t load your account."
-            onRetry={() => {
-              setMode("loading");
-              void loadAll();
-            }}
-          />
-        </main>
-      </>
+      <main id="main" className="pulse-main" tabIndex={-1}>
+        <InlineRetryCard
+          message="Couldn’t load your account."
+          onRetry={() => {
+            setMode("loading");
+            void loadAll();
+          }}
+        />
+      </main>
     );
   }
 
@@ -414,14 +419,7 @@ export function AccountSettings() {
     : [account.timezone, ...TIMEZONES];
 
   return (
-    <>
-      <AppHeader
-        account={account}
-        onLogout={() => void logout()}
-        busy={busy}
-        activeNav="account"
-      />
-      <main id="main" className="pulse-main" tabIndex={-1}>
+    <main id="main" className="pulse-main" tabIndex={-1}>
         <div className="pulse-page-head">
           <div>
             <h1>Account &amp; reminders</h1>
@@ -735,6 +733,5 @@ export function AccountSettings() {
           </div>
         </div>
       </main>
-    </>
   );
 }

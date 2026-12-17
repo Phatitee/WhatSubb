@@ -2,11 +2,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { clearAccountCache } from "../lib/session-cache";
 import { api, ApiError, type AccountProfile } from "../lib/tracker-api";
+import { useAppShell } from "./app-shell";
 import { InlineRetryCard, useDelayedVisible, useSlowWait } from "./loading-ui";
-import { PulseBrand } from "./pulse-brand";
 import { Tracker } from "./tracker";
 
 export function AccountTracker() {
+  const shell = useAppShell();
   const [account, setAccount] = useState<AccountProfile | null>(null);
   const [mode, setMode] = useState<"loading" | "ready" | "error">("loading");
   const [message, setMessage] = useState("");
@@ -20,14 +21,18 @@ export function AccountTracker() {
   const showCheckingStatus = useDelayedVisible(mode === "loading", 250);
   const slowChecking = useSlowWait(mode === "loading", 5000);
 
-  const redirectToLogin = useCallback((reason?: string) => {
-    revision.current++;
-    clearAccountCache();
-    previousAccountId.current = null;
-    setAccount(null);
-    const target = reason ? `/login/?reason=${reason}` : "/login/";
-    window.location.replace(target);
-  }, []);
+  const redirectToLogin = useCallback(
+    (reason?: string) => {
+      revision.current++;
+      clearAccountCache();
+      shell?.clearAccount();
+      previousAccountId.current = null;
+      setAccount(null);
+      const target = reason ? `/login/?reason=${reason}` : "/login/";
+      window.location.replace(target);
+    },
+    [shell],
+  );
 
   const expired = useCallback(() => {
     redirectToLogin("expired");
@@ -62,6 +67,7 @@ export function AccountTracker() {
         redirectToLogin(previousAccountId.current ? "expired" : undefined);
       } else {
         clearAccountCache();
+        shell?.clearAccount();
         setAccount(null);
         setMode("error");
       }
@@ -69,7 +75,7 @@ export function AccountTracker() {
       inFlight.current = false;
       setRetrying(false);
     }
-  }, [redirectToLogin]);
+  }, [redirectToLogin, shell]);
 
   useEffect(() => {
     void check();
@@ -86,6 +92,7 @@ export function AccountTracker() {
     if (bus) {
       bus.onmessage = () => {
         clearAccountCache();
+        shell?.clearAccount();
         setAccount(null);
         setMode("loading");
         setMessage("");
@@ -98,7 +105,7 @@ export function AccountTracker() {
       document.removeEventListener("visibilitychange", sync);
       bus?.close();
     };
-  }, [check]);
+  }, [check, shell]);
 
   async function logout() {
     setBusy(true);
@@ -106,6 +113,7 @@ export function AccountTracker() {
     try {
       await api("/auth/logout", "POST");
       clearAccountCache();
+      shell?.clearAccount();
       channel.current?.postMessage("changed");
       redirectToLogin();
     } catch (e) {
@@ -118,57 +126,44 @@ export function AccountTracker() {
     }
   }
 
+  // Only register the minimal shell slot while checking auth or on auth error;
+  // once ready, <Tracker> owns the header slot (account, onLogout, onAdd).
+  useEffect(() => {
+    if (!shell || mode === "ready") return;
+    shell.setSlot({
+      account: null,
+      authError: mode === "error",
+    });
+  }, [shell, mode]);
+
   if (mode === "loading") {
     return (
-      <>
-        <header className="pulse-header">
-          <a className="skip-link" href="#main">
-            Skip to bills
-          </a>
-          <div className="pulse-header-inner">
-            <PulseBrand href="/app/" label="WhatSubb home" />
-          </div>
-        </header>
-        <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
-          {showCheckingStatus && (
-            <p role="status" className="pulse-loading-card">
-              {slowChecking
-                ? "Still checking your account — this is taking longer than usual."
-                : "Checking your account…"}
-            </p>
-          )}
-        </main>
-      </>
+      <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
+        {showCheckingStatus && (
+          <p role="status" className="pulse-loading-card">
+            {slowChecking
+              ? "Still checking your account — this is taking longer than usual."
+              : "Checking your account…"}
+          </p>
+        )}
+      </main>
     );
   }
 
   if (mode === "error" || !account) {
     return (
-      <>
-        <header className="pulse-header">
-          <a className="skip-link" href="#main">
-            Skip to bills
-          </a>
-          <div className="pulse-header-inner">
-            <PulseBrand href="/app/" label="WhatSubb home" />
-            <a className="pulse-btn pulse-btn-sm pulse-btn-surface" href="/login/">
-              Sign in
-            </a>
-          </div>
-        </header>
-        <main id="main" className="pulse-main" tabIndex={-1}>
-          <InlineRetryCard
-            message="Couldn’t check your account."
-            retrying={retrying}
-            onRetry={() => {
-              if (inFlight.current) return;
-              setRetrying(true);
-              setMode("loading");
-              void check();
-            }}
-          />
-        </main>
-      </>
+      <main id="main" className="pulse-main" tabIndex={-1}>
+        <InlineRetryCard
+          message="Couldn’t check your account."
+          retrying={retrying}
+          onRetry={() => {
+            if (inFlight.current) return;
+            setRetrying(true);
+            setMode("loading");
+            void check();
+          }}
+        />
+      </main>
     );
   }
 
