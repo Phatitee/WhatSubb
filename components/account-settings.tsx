@@ -1,0 +1,640 @@
+"use client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { TrashIcon, WarningIcon } from "@phosphor-icons/react";
+import {
+  formatMinorUnits,
+  getNextDueAmountInMinorUnits,
+  getNextDueDate,
+  isBillClosed,
+  isInTrial,
+} from "../lib/bills";
+import {
+  accountBill,
+  api,
+  ApiError,
+  type AccountProfile,
+  type TrackerBill,
+} from "../lib/tracker-api";
+import { AppHeader } from "./app-header";
+import { BillLogo, billDate } from "./bill-dashboard";
+import { PulseBrand } from "./pulse-brand";
+import { ReceiptForwardingSection } from "./receipt-forwarding";
+
+const TIMEZONES = [
+  "Asia/Bangkok",
+  "Asia/Singapore",
+  "Asia/Tokyo",
+  "UTC",
+  "Europe/London",
+  "America/New_York",
+  "America/Los_Angeles",
+] as const;
+
+function localToday() {
+  const now = new Date();
+  return [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, "0"),
+    String(now.getDate()).padStart(2, "0"),
+  ].join("-");
+}
+
+function userInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return (parts[0]?.slice(0, 2) || "WS").toUpperCase();
+}
+
+export function AccountSettings() {
+  const [account, setAccount] = useState<AccountProfile | null>(null);
+  const [mode, setMode] = useState<"loading" | "ready" | "error">("loading");
+  const [bills, setBills] = useState<TrackerBill[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [today, setToday] = useState("");
+
+  // C-19 explicit deletion confirmations
+  const [confirmDataOpen, setConfirmDataOpen] = useState(false);
+  const [confirmDataText, setConfirmDataText] = useState("");
+  const [confirmAccountOpen, setConfirmAccountOpen] = useState(false);
+  const [confirmAccountText, setConfirmAccountText] = useState("");
+
+  const channel = useRef<BroadcastChannel | null>(null);
+
+  const redirectToLogin = useCallback((reason?: string) => {
+    setAccount(null);
+    window.location.replace(reason ? `/login/?reason=${reason}` : "/login/");
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    setMode("loading");
+    setError("");
+    try {
+      const meRes = await api("/me");
+      const me = (await meRes.json()) as Partial<AccountProfile>;
+      if (!me.id || !me.email) throw Error();
+      setAccount({
+        id: me.id,
+        email: me.email,
+        name: me.name || me.email.split("@")[0],
+        emailVerified: Boolean(me.emailVerified),
+        timezone: me.timezone || "Asia/Bangkok",
+        remindersEnabled: me.remindersEnabled ?? true,
+      });
+      const subRes = await api("/subscriptions");
+      const rows = await subRes.json();
+      setBills(Array.isArray(rows) ? rows.map(accountBill) : []);
+      setMode("ready");
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 401 || e.status === 404)) {
+        redirectToLogin();
+      } else {
+        setMode("error");
+      }
+    }
+  }, [redirectToLogin]);
+
+  useEffect(() => {
+    setToday(localToday());
+    void loadAll();
+    const bus =
+      typeof BroadcastChannel === "function"
+        ? new BroadcastChannel("whatsubb.session")
+        : null;
+    channel.current = bus;
+    return () => bus?.close();
+  }, [loadAll]);
+
+  async function logout() {
+    setBusy(true);
+    try {
+      await api("/auth/logout", "POST");
+      channel.current?.postMessage("changed");
+      redirectToLogin();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) redirectToLogin();
+      else {
+        setError("Couldn’t sign out. Try again.");
+        setBusy(false);
+      }
+    }
+  }
+
+  async function updateAccount(patch: { remindersEnabled?: boolean; timezone?: string }) {
+    if (!account) return;
+    const previous = account;
+    setAccount({
+      ...account,
+      ...(patch.timezone !== undefined ? { timezone: patch.timezone } : {}),
+      ...(patch.remindersEnabled !== undefined
+        ? { remindersEnabled: patch.remindersEnabled }
+        : {}),
+    });
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await api("/me", "PATCH", patch);
+      const updated = (await res.json()) as AccountProfile;
+      setAccount({
+        ...previous,
+        timezone: updated.timezone || previous.timezone,
+        remindersEnabled: updated.remindersEnabled ?? previous.remindersEnabled,
+      });
+      setNotice(
+        patch.remindersEnabled !== undefined
+          ? patch.remindersEnabled
+            ? "Email reminders turned on."
+            : "Email reminders paused."
+          : "Timezone updated.",
+      );
+    } catch (e) {
+      setAccount(previous);
+      if (e instanceof ApiError && e.status === 401) redirectToLogin("expired");
+      else setError("Couldn’t save account preferences.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleBillReminder(bill: TrackerBill, nextEnabled: boolean) {
+    const previousEnabled = bill.remindersEnabled ?? true;
+    setBills((items) =>
+      items.map((item) =>
+        item.id === bill.id ? { ...item, remindersEnabled: nextEnabled } : item,
+      ),
+    );
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await api(
+        `/subscriptions/${bill.id}/reminders`,
+        "PUT",
+        {
+          remindersEnabled: nextEnabled,
+          reminderOffsets: bill.reminderOffsets?.length ? bill.reminderOffsets : [3],
+        },
+        bill.version,
+      );
+      const updated = (await res.json()) as {
+        version: number;
+        remindersEnabled: boolean;
+        reminderOffsets: number[];
+      };
+      setBills((items) =>
+        items.map((item) =>
+          item.id === bill.id
+            ? {
+                ...item,
+                version: updated.version,
+                remindersEnabled: updated.remindersEnabled,
+                reminderOffsets: updated.reminderOffsets,
+              }
+            : item,
+        ),
+      );
+      setNotice(
+        nextEnabled
+          ? `Reminders turned on for ${bill.name}.`
+          : `Reminders turned off for ${bill.name}.`,
+      );
+    } catch (e) {
+      setBills((items) =>
+        items.map((item) =>
+          item.id === bill.id ? { ...item, remindersEnabled: previousEnabled } : item,
+        ),
+      );
+      if (e instanceof ApiError && e.status === 401) redirectToLogin("expired");
+      else if (e instanceof ApiError && e.status === 412) {
+        setError("That bill changed on another device. Reloading…");
+        void loadAll();
+      } else {
+        setError("Couldn’t update reminder settings.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteAllData() {
+    if (confirmDataText.trim() !== "DELETE DATA") return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await api("/me/data", "DELETE");
+      setBills([]);
+      setConfirmDataOpen(false);
+      setConfirmDataText("");
+      setNotice("All bills, payment history, and scheduled reminders were deleted.");
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) redirectToLogin("expired");
+      else setError("Couldn’t delete your data. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteAccount() {
+    if (confirmAccountText.trim() !== "DELETE ACCOUNT") return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("/me", "DELETE");
+      channel.current?.postMessage("changed");
+      redirectToLogin();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) redirectToLogin();
+      else {
+        setError("Couldn’t delete your account. Try again.");
+        setBusy(false);
+      }
+    }
+  }
+
+  const previewTarget = useMemo(() => {
+    const active = bills.filter(
+      (b) => !isBillClosed(b) && (b.remindersEnabled ?? true),
+    );
+    const dated = active
+      .map((bill) => {
+        const trial = isInTrial(bill, today) ? bill.trialEndDate : null;
+        const due = getNextDueDate(bill, today);
+        const date = trial ?? due;
+        return { bill, date, isTrial: Boolean(trial) };
+      })
+      .filter((entry): entry is { bill: TrackerBill; date: string; isTrial: boolean } =>
+        Boolean(entry.date),
+      )
+      .sort((a, b) => a.date.localeCompare(b.date));
+    return dated[0] ?? null;
+  }, [bills, today]);
+
+  if (mode === "loading") {
+    return (
+      <>
+        <header className="pulse-header">
+          <div className="pulse-header-inner">
+            <PulseBrand href="/app/" label="WhatSubb home" />
+          </div>
+        </header>
+        <main id="main" className="pulse-main" tabIndex={-1}>
+          <p role="status" className="pulse-loading-card">
+            Loading your account…
+          </p>
+        </main>
+      </>
+    );
+  }
+
+  if (mode === "error" || !account) {
+    return (
+      <>
+        <header className="pulse-header">
+          <div className="pulse-header-inner">
+            <PulseBrand href="/app/" label="WhatSubb home" />
+          </div>
+        </header>
+        <main id="main" className="pulse-main" tabIndex={-1}>
+          <p role="alert" className="pulse-banner pulse-banner-alert">
+            Couldn’t load your account.
+          </p>
+          <button
+            type="button"
+            className="pulse-btn pulse-btn-surface"
+            onClick={() => void loadAll()}
+          >
+            Try again
+          </button>
+        </main>
+      </>
+    );
+  }
+
+  const remindersOn = account.remindersEnabled ?? true;
+  const previewBillName = previewTarget?.bill.name ?? "Netflix";
+  const previewDueDate = previewTarget?.date ?? (today || "2026-12-20");
+  const previewIsTrial = previewTarget?.isTrial ?? false;
+  const previewAmount = previewTarget
+    ? formatMinorUnits(
+        getNextDueAmountInMinorUnits(previewTarget.bill, previewDueDate),
+        previewTarget.bill.currency,
+      )
+    : formatMinorUnits(34900, "THB");
+  const previewDays = previewTarget?.bill.reminderOffsets?.[0] ?? 3;
+  const previewSubject = previewIsTrial
+    ? `WhatSubb reminder: ${previewBillName} trial ends on ${previewDueDate}`
+    : `WhatSubb reminder: ${previewBillName} due on ${previewDueDate}`;
+  const timezoneOptions = TIMEZONES.includes(account.timezone as (typeof TIMEZONES)[number])
+    ? [...TIMEZONES]
+    : [account.timezone, ...TIMEZONES];
+
+  return (
+    <>
+      <AppHeader
+        account={account}
+        onLogout={() => void logout()}
+        busy={busy}
+        activeNav="account"
+      />
+      <main id="main" className="pulse-main" tabIndex={-1}>
+        <div className="pulse-page-head">
+          <div>
+            <h1>Account &amp; reminders</h1>
+            <p className="pulse-page-sub">Reminders, timezone &amp; data</p>
+          </div>
+        </div>
+
+        {notice && (
+          <p role="status" className="pulse-banner pulse-banner-notice">
+            {notice}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="pulse-banner pulse-banner-alert">
+            {error}
+          </p>
+        )}
+
+        <div className="pulse-settings-grid">
+          <div className="pulse-settings-col">
+            <section className="pulse-card" aria-label="Account profile">
+              <div className="pulse-profile-row">
+                <div className="pulse-profile-id">
+                  <span className="pulse-avatar pulse-avatar-lg" aria-hidden="true">
+                    {userInitials(account.name)}
+                  </span>
+                  <div>
+                    <strong>{account.name}</strong>
+                    <span>{account.email} · Synced across devices</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                  disabled={busy}
+                  onClick={() => void logout()}
+                >
+                  Sign out
+                </button>
+              </div>
+            </section>
+
+            <ReceiptForwardingSection
+              bills={bills}
+              onBillChanged={(savedRow) => {
+                if (!savedRow) return;
+                const mapped = accountBill(savedRow);
+                setBills((items) => {
+                  const exists = items.some((b) => b.id === mapped.id);
+                  return exists
+                    ? items.map((b) => (b.id === mapped.id ? mapped : b))
+                    : [...items, mapped];
+                });
+              }}
+            />
+
+            <section className="pulse-card" aria-labelledby="reminders-heading">
+              <h2 id="reminders-heading" className="pulse-section-title">
+                Email reminders
+              </h2>
+              <p className="pulse-section-sub" style={{ marginBottom: 10 }}>
+                Delivered at 09:00 local time before each bill or free trial ends.
+              </p>
+
+              <div className="pulse-switch-row">
+                <div className="pulse-switch-info">
+                  <strong>Master reminder switch</strong>
+                  <small>
+                    {remindersOn
+                      ? `Send reminders to ${account.email}`
+                      : "All reminder emails are currently paused."}
+                  </small>
+                </div>
+                <label className="pulse-toggle">
+                  <input
+                    type="checkbox"
+                    aria-label="Enable account email reminders"
+                    checked={remindersOn}
+                    disabled={busy}
+                    onChange={(event) =>
+                      void updateAccount({ remindersEnabled: event.target.checked })
+                    }
+                  />
+                  <span className="pulse-toggle-track" aria-hidden="true" />
+                </label>
+              </div>
+
+              <div className="pulse-switch-row" style={{ flexWrap: "wrap" }}>
+                <div className="pulse-switch-info">
+                  <strong>Timezone</strong>
+                  <small>Used to schedule 09:00 delivery</small>
+                </div>
+                <select
+                  aria-label="Account timezone"
+                  className="pulse-select"
+                  style={{ width: "auto", minWidth: 180, height: 40, fontSize: 13.5 }}
+                  value={account.timezone}
+                  disabled={busy}
+                  onChange={(event) => void updateAccount({ timezone: event.target.value })}
+                >
+                  {timezoneOptions.map((tz) => (
+                    <option key={tz} value={tz}>
+                      {tz}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {bills.length > 0 && (
+                <>
+                  <p className="pulse-eyebrow-label">Per-bill alerts</p>
+                  <ul className="pulse-bill-alert-list">
+                    {bills.map((bill) => {
+                      const enabled = bill.remindersEnabled ?? true;
+                      const offset = bill.reminderOffsets?.[0] ?? 3;
+                      return (
+                        <li key={bill.id} className="pulse-switch-row">
+                          <div className="pulse-bill-alert-info">
+                            <BillLogo name={bill.name} logo={bill.logo} size="sm" />
+                            <div className="pulse-switch-info">
+                              <strong>{bill.name}</strong>
+                              <small>
+                                {offset === 0
+                                  ? "On due date"
+                                  : `${offset} ${offset === 1 ? "day" : "days"} before`}
+                              </small>
+                            </div>
+                          </div>
+                          <label className="pulse-toggle">
+                            <input
+                              type="checkbox"
+                              aria-label={`Email reminders for ${bill.name}`}
+                              checked={enabled}
+                              disabled={busy}
+                              onChange={(event) =>
+                                void toggleBillReminder(bill, event.target.checked)
+                              }
+                            />
+                            <span className="pulse-toggle-track" aria-hidden="true" />
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </section>
+          </div>
+
+          <div className="pulse-settings-col">
+            <aside className="pulse-card-lime" aria-labelledby="email-preview-heading">
+              <div className="pulse-email-preview-head">
+                <span className="pulse-badge pulse-badge-lime">
+                  {remindersOn ? "Next scheduled email" : "Reminders paused"}
+                </span>
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--ink-green)" }}>
+                  09:00 · {account.timezone}
+                </span>
+              </div>
+              <h3 id="email-preview-heading" className="pulse-email-preview-subject">
+                {previewSubject}
+              </h3>
+              <p className="pulse-email-preview-body">
+                {previewAmount} due on {billDate(previewDueDate)}. Scheduled{" "}
+                {previewDays} {previewDays === 1 ? "day" : "days"} before at 09:00.
+              </p>
+              <div className="pulse-email-preview-meta">
+                <span>
+                  <strong>To:</strong> {account.email}
+                </span>
+              </div>
+            </aside>
+
+            <section className="pulse-card" aria-labelledby="deletion-heading">
+              <h2 id="deletion-heading" className="pulse-section-title">
+                Data &amp; account deletion
+              </h2>
+              <p className="pulse-section-sub">
+                Both actions are permanent and logged in the deletion audit trail.
+              </p>
+
+              <div className="pulse-danger-actions">
+                {!confirmDataOpen ? (
+                  <button
+                    type="button"
+                    className="pulse-btn pulse-btn-danger-outline pulse-btn-full"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirmDataOpen(true);
+                      setConfirmAccountOpen(false);
+                      setError("");
+                    }}
+                  >
+                    <TrashIcon size={16} aria-hidden="true" />
+                    Delete all data
+                  </button>
+                ) : (
+                  <div className="pulse-confirm-panel">
+                    <p>
+                      Permanently removes all {bills.length}{" "}
+                      {bills.length === 1 ? "bill" : "bills"}, payment history, and
+                      scheduled reminders. Your account stays open.
+                    </p>
+                    <label className="pulse-field">
+                      <span>Type DELETE DATA to confirm</span>
+                      <input
+                        className="pulse-input"
+                        type="text"
+                        value={confirmDataText}
+                        onChange={(event) => setConfirmDataText(event.target.value)}
+                        placeholder="DELETE DATA"
+                      />
+                    </label>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="pulse-btn pulse-btn-sm pulse-btn-danger-solid"
+                        disabled={busy || confirmDataText.trim() !== "DELETE DATA"}
+                        onClick={() => void deleteAllData()}
+                      >
+                        Confirm delete all data
+                      </button>
+                      <button
+                        type="button"
+                        className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                        onClick={() => {
+                          setConfirmDataOpen(false);
+                          setConfirmDataText("");
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {!confirmAccountOpen ? (
+                  <button
+                    type="button"
+                    className="pulse-btn pulse-btn-danger-outline pulse-btn-full"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirmAccountOpen(true);
+                      setConfirmDataOpen(false);
+                      setError("");
+                    }}
+                  >
+                    <WarningIcon size={16} aria-hidden="true" />
+                    Delete account
+                  </button>
+                ) : (
+                  <div className="pulse-confirm-panel">
+                    <p>
+                      Permanently deletes your WhatSubb account, bills, payment
+                      history, reminders, and active sessions.
+                    </p>
+                    <label className="pulse-field">
+                      <span>Type DELETE ACCOUNT to confirm</span>
+                      <input
+                        className="pulse-input"
+                        type="text"
+                        value={confirmAccountText}
+                        onChange={(event) => setConfirmAccountText(event.target.value)}
+                        placeholder="DELETE ACCOUNT"
+                      />
+                    </label>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="pulse-btn pulse-btn-sm pulse-btn-danger-solid"
+                        disabled={busy || confirmAccountText.trim() !== "DELETE ACCOUNT"}
+                        onClick={() => void deleteAccount()}
+                      >
+                        Confirm delete account
+                      </button>
+                      <button
+                        type="button"
+                        className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                        onClick={() => {
+                          setConfirmAccountOpen(false);
+                          setConfirmAccountText("");
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+    </>
+  );
+}

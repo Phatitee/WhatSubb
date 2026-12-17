@@ -13,29 +13,44 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   Res,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import type { Pool, PoolClient } from "pg";
 import {
+  DEFAULT_BILL_CATEGORY,
   customDatesTotalInMinorUnits,
+  isBillCategory,
   isBillingCycle,
   isValidBillingDate,
   isValidCustomDueDate,
+  isValidLogoRef,
   isValidMinorAmount,
   maxCustomDueDates,
   maxCycleInterval,
   maxInstallmentsTotal,
   maxVariableRecentAmounts,
+  type BillCategory,
   type BillingCycle,
   type CustomDueDate,
 } from "../../../lib/bills";
+import { recordDeletionAudit } from "./audit";
 import { Identity } from "./identity";
+import {
+  DEFAULT_REMINDER_OFFSETS,
+  loadReminderOffsetsMap,
+  replaceReminderOffsets,
+  syncSubscriptionReminders,
+  validateReminderOffsets,
+} from "./reminders";
 import { API_OPTIONS, type ApiOptions, fields, transaction } from "./shared";
 
-const columns = `id, name, amount_in_minor_units::float8 AS "amountInMinorUnits", currency, cycle,
+export const subscriptionColumns = `id, name, amount_in_minor_units::float8 AS "amountInMinorUnits", currency, cycle,
+  category, logo, reminders_enabled AS "remindersEnabled",
   next_billing_date::text AS "nextBillingDate", next_billing_date_source AS "nextBillingDateSource",
+  billing_anchor_day AS "billingAnchorDay",
   trial_end_date::text AS "trialEndDate",
   cycle_interval AS "cycleInterval",
   installments_total AS "installmentsTotal",
@@ -48,6 +63,10 @@ const keys = [
   "amountInMinorUnits",
   "currency",
   "cycle",
+  "category",
+  "logo",
+  "remindersEnabled",
+  "reminderOffsets",
   "nextBillingDate",
   "nextBillingDateSource",
   "trialEndDate",
@@ -66,14 +85,19 @@ const cycleSpecificKeys = [
   "customDates",
 ] as const;
 
-type SubscriptionRow = {
+export type SubscriptionRow = {
   id: string;
   name: string;
   amountInMinorUnits: number;
   currency: "THB" | "USD";
   cycle: BillingCycle;
+  category: BillCategory;
+  logo: string | null;
+  remindersEnabled: boolean;
+  reminderOffsets?: number[];
   nextBillingDate: string | null;
   nextBillingDateSource: string | null;
+  billingAnchorDay: number | null;
   trialEndDate: string | null;
   cycleInterval: number | null;
   installmentsTotal: number | null;
@@ -88,8 +112,13 @@ type ValidatedSubscription = {
   amountInMinorUnits: number;
   currency: "THB" | "USD";
   cycle: BillingCycle;
+  category: BillCategory;
+  logo: string | null;
+  remindersEnabled: boolean;
+  reminderOffsets: number[];
   nextBillingDate: string | null;
   nextBillingDateSource: string | null;
+  billingAnchorDay: number | null;
   trialEndDate: string | null;
   cycleInterval: number | null;
   installmentsTotal: number | null;
@@ -116,6 +145,18 @@ function rejectIfPresent(value: unknown, message: string) {
   }
 }
 
+export function resolveBillingAnchorDay(
+  billing: string | null,
+  cycle: BillingCycle,
+  current?: SubscriptionRow,
+): number | null {
+  if (!billing) return null;
+  if (current?.nextBillingDate === billing && current.cycle === cycle) {
+    return current.billingAnchorDay ?? Number(billing.slice(8, 10));
+  }
+  return Number(billing.slice(8, 10));
+}
+
 function validate(
   item: Record<string, unknown>,
   current?: SubscriptionRow,
@@ -133,6 +174,30 @@ function validate(
   if (!isBillingCycle(cycle))
     throw new BadRequestException("Invalid cycle");
 
+  const rawCategory = item.category ?? DEFAULT_BILL_CATEGORY;
+  if (!isBillCategory(rawCategory))
+    throw new BadRequestException("Invalid category");
+  const category = rawCategory;
+
+  let logo: string | null = null;
+  if (item.logo !== undefined && item.logo !== null) {
+    if (!isValidLogoRef(item.logo)) {
+      throw new BadRequestException("Invalid logo");
+    }
+    logo = item.logo;
+  }
+
+  const rawRemindersEnabled = item.remindersEnabled ?? true;
+  if (typeof rawRemindersEnabled !== "boolean") {
+    throw new BadRequestException("Invalid remindersEnabled");
+  }
+  const remindersEnabled = rawRemindersEnabled;
+
+  const reminderOffsets =
+    item.reminderOffsets !== undefined
+      ? validateReminderOffsets(item.reminderOffsets)
+      : (current?.reminderOffsets ?? [...DEFAULT_REMINDER_OFFSETS]);
+
   const billing = date(item.nextBillingDate);
   const source = item.nextBillingDateSource ?? null;
   if (
@@ -141,6 +206,7 @@ function validate(
       : source !== null
   )
     throw new BadRequestException("Invalid billing date source");
+  const billingAnchorDay = resolveBillingAnchorDay(billing, cycle, current);
 
   const trialEnd = date(item.trialEndDate);
   const datesChanged =
@@ -279,8 +345,13 @@ function validate(
     amountInMinorUnits,
     currency,
     cycle,
+    category,
+    logo,
+    remindersEnabled,
+    reminderOffsets,
     nextBillingDate: billing,
     nextBillingDateSource: source as string | null,
+    billingAnchorDay,
     trialEndDate: trialEnd,
     cycleInterval,
     installmentsTotal,
@@ -290,12 +361,13 @@ function validate(
   };
 }
 
-async function attachCustomDates(
+async function attachRelated(
   db: Pool | PoolClient,
   account: string,
   rows: SubscriptionRow[],
 ): Promise<SubscriptionRow[]> {
   if (!rows.length) return [];
+  const ids = rows.map((row) => row.id);
   const customIds = rows
     .filter((row) => row.cycle === "custom_dates")
     .map((row) => row.id);
@@ -324,11 +396,24 @@ async function attachCustomDates(
       bySubscription.set(entry.subscriptionId, list);
     }
   }
+  const offsetsMap = await loadReminderOffsetsMap(db, account, ids);
   return rows.map((row) => ({
     ...row,
+    reminderOffsets: offsetsMap.get(row.id)?.length
+      ? offsetsMap.get(row.id)!
+      : [...DEFAULT_REMINDER_OFFSETS],
     customDates:
       row.cycle === "custom_dates" ? (bySubscription.get(row.id) ?? []) : null,
   }));
+}
+
+export async function hydrateSubscriptionRow(
+  db: Pool | PoolClient,
+  account: string,
+  row: SubscriptionRow,
+): Promise<SubscriptionRow> {
+  const [hydrated] = await attachRelated(db, account, [row]);
+  return hydrated;
 }
 
 async function replaceCustomDates(
@@ -353,19 +438,18 @@ async function replaceCustomDates(
   }
 }
 
-async function owned(
+export async function loadOwnedSubscription(
   db: Pool | PoolClient,
   account: string,
   id: string,
   locked = false,
-) {
+): Promise<SubscriptionRow> {
   const result = await db.query<SubscriptionRow>(
-    `SELECT ${columns} FROM subscriptions WHERE account_id=$1 AND id=$2 ${locked ? "FOR UPDATE" : ""}`,
+    `SELECT ${subscriptionColumns} FROM subscriptions WHERE account_id=$1 AND id=$2 ${locked ? "FOR UPDATE" : ""}`,
     [account, id],
   );
   if (!result.rowCount) throw new NotFoundException();
-  const [hydrated] = await attachCustomDates(db, account, result.rows);
-  return hydrated;
+  return hydrateSubscriptionRow(db, account, result.rows[0]);
 }
 
 function matchVersion(header: string | undefined, version: number) {
@@ -387,13 +471,29 @@ export class TrackerController {
   ) {}
 
   @Get()
-  async list(@Req() req: Request) {
+  async list(
+    @Req() req: Request,
+    @Query("category") categoryFilter: string | undefined,
+  ) {
     const account = await this.identity.account(req);
+    if (categoryFilter !== undefined && categoryFilter !== "") {
+      if (!isBillCategory(categoryFilter)) {
+        throw new BadRequestException("Invalid category");
+      }
+      const { rows } = await this.options.pool.query<SubscriptionRow>(
+        `SELECT ${subscriptionColumns}
+         FROM subscriptions
+         WHERE account_id=$1 AND category=$2
+         ORDER BY created_at,id`,
+        [account.id, categoryFilter],
+      );
+      return attachRelated(this.options.pool, account.id, rows);
+    }
     const { rows } = await this.options.pool.query<SubscriptionRow>(
-      `SELECT ${columns} FROM subscriptions WHERE account_id=$1 ORDER BY created_at,id`,
+      `SELECT ${subscriptionColumns} FROM subscriptions WHERE account_id=$1 ORDER BY created_at,id`,
       [account.id],
     );
-    return attachCustomDates(this.options.pool, account.id, rows);
+    return attachRelated(this.options.pool, account.id, rows);
   }
 
   @Post()
@@ -404,19 +504,25 @@ export class TrackerController {
   ) {
     const account = await this.identity.account(req);
     const data = validate(fields(input, keys));
+    const now = this.identity.now();
     const created = await transaction(this.options.pool, async (db) => {
       const result = await db.query<SubscriptionRow>(
         `INSERT INTO subscriptions(
           account_id,name,amount_in_minor_units,currency,cycle,
+          category,logo,reminders_enabled,
           next_billing_date,next_billing_date_source,trial_end_date,
-          cycle_interval,installments_total,installments_paid,variable_recent_amounts
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${columns}`,
+          cycle_interval,installments_total,installments_paid,variable_recent_amounts,
+          billing_anchor_day
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING ${subscriptionColumns}`,
         [
           account.id,
           data.name,
           data.amountInMinorUnits,
           data.currency,
           data.cycle,
+          data.category,
+          data.logo,
+          data.remindersEnabled,
           data.nextBillingDate,
           data.nextBillingDateSource,
           data.trialEndDate,
@@ -424,13 +530,20 @@ export class TrackerController {
           data.installmentsTotal,
           data.installmentsPaid,
           data.variableRecentAmounts,
+          data.billingAnchorDay,
         ],
       );
       const row = result.rows[0];
       if (data.customDates) {
         await replaceCustomDates(db, account.id, row.id, data.customDates);
       }
-      return { ...row, customDates: data.customDates };
+      await replaceReminderOffsets(db, account.id, row.id, data.reminderOffsets);
+      await syncSubscriptionReminders(db, account.id, row.id, now);
+      return {
+        ...row,
+        reminderOffsets: data.reminderOffsets,
+        customDates: data.customDates,
+      };
     });
     return representation(res, created);
   }
@@ -442,7 +555,10 @@ export class TrackerController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const account = await this.identity.account(req);
-    return representation(res, await owned(this.options.pool, account.id, id));
+    return representation(
+      res,
+      await loadOwnedSubscription(this.options.pool, account.id, id),
+    );
   }
 
   @Patch(":id")
@@ -454,8 +570,9 @@ export class TrackerController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const account = await this.identity.account(req);
+    const now = this.identity.now();
     const result = await transaction(this.options.pool, async (db) => {
-      const current = await owned(db, account.id, id, true);
+      const current = await loadOwnedSubscription(db, account.id, id, true);
       matchVersion(version, current.version);
       const patch = fields(input, keys);
       if (!Object.keys(patch).length)
@@ -481,10 +598,12 @@ export class TrackerController {
         await db.query<SubscriptionRow>(
           `UPDATE subscriptions
            SET name=$3,amount_in_minor_units=$4,currency=$5,cycle=$6,
-               next_billing_date=$7,next_billing_date_source=$8,trial_end_date=$9,
-               cycle_interval=$10,installments_total=$11,installments_paid=$12,
-               variable_recent_amounts=$13,version=version+1,updated_at=now()
-           WHERE account_id=$1 AND id=$2 RETURNING ${columns}`,
+               category=$7,logo=$8,reminders_enabled=$9,
+               next_billing_date=$10,next_billing_date_source=$11,trial_end_date=$12,
+               cycle_interval=$13,installments_total=$14,installments_paid=$15,
+               variable_recent_amounts=$16,billing_anchor_day=$17,
+               version=version+1,updated_at=now()
+           WHERE account_id=$1 AND id=$2 RETURNING ${subscriptionColumns}`,
           [
             account.id,
             id,
@@ -492,6 +611,9 @@ export class TrackerController {
             data.amountInMinorUnits,
             data.currency,
             data.cycle,
+            data.category,
+            data.logo,
+            data.remindersEnabled,
             data.nextBillingDate,
             data.nextBillingDateSource,
             data.trialEndDate,
@@ -499,11 +621,20 @@ export class TrackerController {
             data.installmentsTotal,
             data.installmentsPaid,
             data.variableRecentAmounts,
+            data.billingAnchorDay,
           ],
         )
       ).rows[0];
       await replaceCustomDates(db, account.id, id, data.customDates);
-      return { ...updated, customDates: data.customDates };
+      if (patch.reminderOffsets !== undefined) {
+        await replaceReminderOffsets(db, account.id, id, data.reminderOffsets);
+      }
+      await syncSubscriptionReminders(db, account.id, id, now);
+      return {
+        ...updated,
+        reminderOffsets: data.reminderOffsets,
+        customDates: data.customDates,
+      };
     });
     return representation(res, result);
   }
@@ -516,13 +647,22 @@ export class TrackerController {
     @Headers("if-match") version: string | undefined,
   ) {
     const account = await this.identity.account(req);
+    const now = this.identity.now();
     await transaction(this.options.pool, async (db) => {
-      const current = await owned(db, account.id, id, true);
+      const current = await loadOwnedSubscription(db, account.id, id, true);
       matchVersion(version, current.version);
       await db.query(
         "DELETE FROM subscriptions WHERE account_id=$1 AND id=$2",
         [account.id, id],
       );
+      await recordDeletionAudit(db, {
+        scope: "subscription",
+        accountId: account.id,
+        resourceId: id,
+        itemsDeleted: 1,
+        now,
+        logger: this.options.auditLogger,
+      });
     });
   }
 }

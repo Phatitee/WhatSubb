@@ -1,5 +1,9 @@
 import { BadRequestException } from "@nestjs/common";
 import type { Pool, PoolClient } from "pg";
+import type { AuditLogger } from "./audit";
+import type { LogoServiceOptions } from "./logos";
+import type { SendEmail } from "./mail";
+import type { ReceiptOcrOptions } from "./receipts/receipt-service";
 
 export type CodePurpose = "verify_email" | "reset_password";
 
@@ -17,8 +21,12 @@ export interface ApiOptions {
   origin: string;
   trustedProxy?: string;
   sendCode: (email: string, code: string, purpose?: CodePurpose) => Promise<void>;
+  sendEmail?: SendEmail;
   now?: () => Date;
   google?: GoogleOAuthConfig;
+  auditLogger?: AuditLogger;
+  logoOptions?: LogoServiceOptions;
+  receiptOcr?: ReceiptOcrOptions;
 }
 export const API_OPTIONS = Symbol("ApiOptions");
 

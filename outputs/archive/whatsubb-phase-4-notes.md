@@ -1,6 +1,8 @@
+> [WhatSubb Roadmap](../whatsubb-roadmap.md) ใช้แทนแผนฉบับนี้แล้ว เอกสารนี้เก็บไว้อ้างอิงย้อนหลัง
+
 # WhatSubb Phase 4 · ข้อกำหนดเอกสารและ LLM OCR
 
-สถานะ ร่างข้อกำหนด · ปรับปรุง 15 ธันวาคม 2026 · ยังไม่ได้พัฒนา
+สถานะ พัฒนาแล้ว (C-28..C-32 พร้อม pluggable adapters และชุดทดสอบสังเคราะห์) · ปรับปรุง 17 ธันวาคม 2026
 
 เอกสารนี้ยึดตาม [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit) (C-28 ถึง C-32) ถ้าขัดกัน ให้ถือตาม Feature List ใช้บัญชีและสิทธิ์จาก [Phase 2](./whatsubb-phase-2-spec.md) และรายการกับรถจาก [Phase 1](./subscription-hub-phase-1-brd.md)
 

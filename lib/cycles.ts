@@ -22,6 +22,7 @@ export type CycleBill = {
   amountInMinorUnits: number;
   cycle: BillingCycle;
   nextBillingDate: string;
+  billingAnchorDay?: number;
   trialEndDate?: string;
   cycleInterval?: number;
   installmentsTotal?: number;
@@ -51,7 +52,9 @@ export function maxDayForMonth(month: number): number {
 }
 
 export function daysInMonth(year: number, month: number): number {
-  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const end = new Date(0);
+  end.setUTCFullYear(year, month, 0);
+  return end.getUTCDate();
 }
 
 export function isValidIsoDate(value: string): boolean {
@@ -77,11 +80,117 @@ function formatIsoDate(year: number, month: number, day: number): string {
 }
 
 export function daysUntil(today: string, targetDate: string): number {
-  const [ty, tm, td] = parseIsoDate(today);
-  const [gy, gm, gd] = parseIsoDate(targetDate);
   return Math.round(
-    (Date.UTC(gy, gm - 1, gd) - Date.UTC(ty, tm - 1, td)) / 86_400_000,
+    (Date.parse(targetDate + "T00:00:00Z") - Date.parse(today + "T00:00:00Z")) / 86_400_000,
   );
+}
+
+export function shiftCalendarDays(isoDate: string, days: number): string {
+  const date = new Date(isoDate + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() + days);
+  return formatIsoDate(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+}
+
+export function shiftCalendarMonths(isoDate: string, months: number): string {
+  const [year, month, day] = parseIsoDate(isoDate);
+  const monthIndex = year * 12 + month - 1 + months;
+  const targetYear = Math.floor(monthIndex / 12);
+  const targetMonth = monthIndex - targetYear * 12 + 1;
+  return resolveCustomDateInYear(targetYear, targetMonth, day);
+}
+
+export function monthsBetween(start: string, end: string): number {
+  const [startYear, startMonth] = parseIsoDate(start);
+  const [endYear, endMonth] = parseIsoDate(end);
+  return (endYear - startYear) * 12 + endMonth - startMonth;
+}
+
+export function addDaysIso(isoDate: string, days: number): string {
+  const [year, month, day] = parseIsoDate(isoDate);
+  const shifted = new Date(Date.UTC(year, month - 1, day + days));
+  return formatIsoDate(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth() + 1,
+    shifted.getUTCDate(),
+  );
+}
+
+export function addMonthsClamped(
+  isoDate: string,
+  months: number,
+  anchorDay: number = parseIsoDate(isoDate)[2],
+): string {
+  const [year, month] = parseIsoDate(isoDate);
+  const zeroBasedMonth = year * 12 + (month - 1) + months;
+  const targetYear = Math.floor(zeroBasedMonth / 12);
+  const targetMonth = ((zeroBasedMonth % 12) + 12) % 12 + 1;
+  const clampedDay = Math.min(anchorDay, daysInMonth(targetYear, targetMonth));
+  return formatIsoDate(targetYear, targetMonth, clampedDay);
+}
+
+export function shiftOnAnchorDay(
+  bill: Pick<CycleBill, "billingAnchorDay">,
+  isoDate: string,
+  months: number,
+): string {
+  const [year, month, day] = parseIsoDate(isoDate);
+  const anchor = bill.billingAnchorDay;
+  const consistent = anchor !== undefined && Math.min(anchor, daysInMonth(year, month)) === day;
+  return addMonthsClamped(isoDate, months, consistent ? anchor : day);
+}
+
+export function advanceDueDate(
+  bill: Pick<
+    CycleBill,
+    | "cycle"
+    | "billingAnchorDay"
+    | "cycleInterval"
+    | "installmentsTotal"
+    | "installmentsPaid"
+    | "customDates"
+  >,
+  scheduledDueDate: string,
+): string | null {
+  if (!isValidIsoDate(scheduledDueDate)) return null;
+  switch (bill.cycle) {
+    case "monthly":
+    case "variable":
+      return shiftOnAnchorDay(bill, scheduledDueDate, 1);
+    case "annual":
+      return shiftOnAnchorDay(bill, scheduledDueDate, 12);
+    case "weekly":
+      return addDaysIso(scheduledDueDate, 7);
+    case "every_n_months":
+      return shiftOnAnchorDay(bill, scheduledDueDate, bill.cycleInterval ?? 1);
+    case "every_n_years":
+      return shiftOnAnchorDay(bill, scheduledDueDate, 12 * (bill.cycleInterval ?? 1));
+    case "installments": {
+      const nextPaid = (bill.installmentsPaid ?? 0) + 1;
+      if (bill.installmentsTotal !== undefined && nextPaid >= bill.installmentsTotal) {
+        return null;
+      }
+      return shiftOnAnchorDay(bill, scheduledDueDate, 1);
+    }
+    case "custom_dates":
+      return (
+        nextCustomOccurrence(bill.customDates ?? [], addDaysIso(scheduledDueDate, 1))
+          ?.date ?? null
+      );
+    case "one_time":
+      return null;
+  }
+}
+
+export function formatMinorUnits(
+  amountInMinorUnits: number,
+  currency: "THB" | "USD",
+): string {
+  const negative = amountInMinorUnits < 0;
+  const abs = Math.abs(Math.trunc(amountInMinorUnits));
+  const major = Math.floor(abs / 100);
+  const minor = String(abs % 100).padStart(2, "0");
+  const grouped = major.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${negative ? "-" : ""}${grouped}.${minor} ${currency}`;
 }
 
 export function resolveCustomDateInYear(year: number, month: number, day: number): string {
@@ -194,7 +303,7 @@ export function monthlyAverageMinorUnits(bill: CycleBill): number {
   return roundHalfUpMinorUnits(fraction.num, fraction.den);
 }
 
-function nextCustomOccurrence(
+export function nextCustomOccurrence(
   dates: readonly CustomDueDate[],
   referenceDate: string,
 ): { date: string; amountInMinorUnits: number } | null {
@@ -224,14 +333,15 @@ function nextCustomOccurrence(
   };
 }
 
-function firstChargeReference(bill: CycleBill, today: string): string {
+function customDatesReference(bill: CycleBill, today: string): string {
+  if (bill.nextBillingDate) return bill.nextBillingDate;
   return bill.trialEndDate && bill.trialEndDate > today ? bill.trialEndDate : today;
 }
 
 export function getNextDueDate(bill: CycleBill, today: string): string | null {
   if (isBillClosed(bill)) return null;
   if (bill.cycle === "custom_dates") {
-    return nextCustomOccurrence(bill.customDates ?? [], firstChargeReference(bill, today))?.date ?? null;
+    return nextCustomOccurrence(bill.customDates ?? [], customDatesReference(bill, today))?.date ?? null;
   }
   if (bill.trialEndDate && bill.nextBillingDate && bill.nextBillingDate < bill.trialEndDate) {
     return null;
@@ -240,12 +350,15 @@ export function getNextDueDate(bill: CycleBill, today: string): string | null {
 }
 
 export function getNextDueAmountInMinorUnits(bill: CycleBill, today: string): number {
+  if (bill.cycle !== "custom_dates") return occurrenceAmountInMinorUnits(bill, today);
+  const due = getNextDueDate(bill, today);
+  return due ? occurrenceAmountInMinorUnits(bill, due) : 0;
+}
+
+export function occurrenceAmountInMinorUnits(bill: CycleBill, date: string): number {
   if (isBillClosed(bill)) return 0;
   if (bill.cycle === "custom_dates") {
-    return (
-      nextCustomOccurrence(bill.customDates ?? [], firstChargeReference(bill, today))
-        ?.amountInMinorUnits ?? 0
-    );
+    return nextCustomOccurrence(bill.customDates ?? [], date)?.amountInMinorUnits ?? 0;
   }
   if (bill.cycle === "variable") {
     return monthlyAverageMinorUnits(bill);

@@ -14,11 +14,16 @@
     "db:migrate": "node-pg-migrate up --migrations-dir apps/api/db/migrations",
     "test:integration": "vitest run --config vitest.integration.config.mts",
     "api:start": "tsx apps/api/src/main.ts",
+    "reminders:run": "tsx apps/api/src/reminder-worker.ts --once",
+    "reminders:worker": "tsx apps/api/src/reminder-worker.ts",
+    "eval:receipts": "tsx scripts/eval-receipts.ts",
     "test:account": "vitest run --config vitest.account.config.mts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1192.0",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/noto-sans-thai": "^5.3.0",
+    "@fontsource/plus-jakarta-sans": "^5.3.1",
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
     "@nestjs/platform-express": "^12.6.3",

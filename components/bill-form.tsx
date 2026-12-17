@@ -1,7 +1,10 @@
 "use client";
 import { useState, type FormEvent, type RefObject } from "react";
 import { PlusIcon, TrashIcon } from "@phosphor-icons/react";
+import { BUNDLED_LOGOS } from "../lib/bill-logos";
 import {
+  BILL_CATEGORIES,
+  DEFAULT_BILL_CATEGORY,
   customDatesTotalInMinorUnits,
   isValidMinorAmount,
   isValidStoredBill,
@@ -11,39 +14,65 @@ import {
   maxDayForMonth,
   maxInstallmentsTotal,
   money,
+  normalizePublicDomain,
   roundHalfUpMinorUnits,
   trialEndsAfterBilling,
   type Bill,
+  type BillCategory,
   type BillingCycle,
   type CustomDueDate,
 } from "../lib/bills";
+import { billCategoryLabel } from "../lib/dashboard";
 import type { TrackerBill } from "../lib/tracker-api";
+import { BillLogo } from "./bill-dashboard";
 
 const CYCLE_OPTIONS: { value: BillingCycle; label: string }[] = [
-  { value: "monthly", label: "รายเดือน" },
-  { value: "annual", label: "รายปี" },
-  { value: "weekly", label: "รายสัปดาห์" },
-  { value: "every_n_months", label: "ทุก N เดือน" },
-  { value: "every_n_years", label: "ทุก N ปี" },
-  { value: "installments", label: "ผ่อน N งวด" },
-  { value: "variable", label: "ยอดผันแปร (ประมาณการ)" },
-  { value: "custom_dates", label: "กำหนดวันเอง" },
-  { value: "one_time", label: "จ่ายครั้งเดียว" },
+  { value: "monthly", label: "Monthly" },
+  { value: "annual", label: "Yearly" },
+  { value: "weekly", label: "Weekly" },
+  { value: "every_n_months", label: "Every N months" },
+  { value: "every_n_years", label: "Every N years" },
+  { value: "installments", label: "Installments (N payments)" },
+  { value: "variable", label: "Variable (estimate)" },
+  { value: "custom_dates", label: "Custom dates" },
+  { value: "one_time", label: "One-time" },
 ];
 
-const THAI_MONTHS = [
-  "ม.ค.",
-  "ก.พ.",
-  "มี.ค.",
-  "เม.ย.",
-  "พ.ค.",
-  "มิ.ย.",
-  "ก.ค.",
-  "ส.ค.",
-  "ก.ย.",
-  "ต.ค.",
-  "พ.ย.",
-  "ธ.ค.",
+const QUICK_TEMPLATES: {
+  name: string;
+  amount: string;
+  currency: Bill["currency"];
+  category: BillCategory;
+  cycle: BillingCycle;
+  logo?: string;
+}[] = [
+  { name: "YouTube Premium", amount: "159", currency: "THB", category: "subscription", cycle: "monthly", logo: "si:youtube" },
+  { name: "Netflix", amount: "349", currency: "THB", category: "subscription", cycle: "monthly", logo: "si:netflix" },
+  { name: "Spotify Premium", amount: "149", currency: "THB", category: "subscription", cycle: "monthly", logo: "si:spotify" },
+  { name: "Electricity (MEA)", amount: "1800", currency: "THB", category: "home_utilities", cycle: "variable" },
+  { name: "AIS Fibre Internet", amount: "599", currency: "THB", category: "home_utilities", cycle: "monthly" },
+  { name: "Car Insurance", amount: "12500", currency: "THB", category: "vehicle", cycle: "annual" },
+];
+
+const REMINDER_OFFSET_OPTIONS = [
+  { value: 1, label: "1 day before" },
+  { value: 3, label: "3 days before" },
+  { value: 7, label: "7 days before" },
+] as const;
+
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
 ];
 
 type CustomDateDraft = {
@@ -92,6 +121,13 @@ function initialCustomDrafts(editing: TrackerBill | null): CustomDateDraft[] {
   ];
 }
 
+function initialLogoMode(logo?: string | null): string {
+  if (!logo) return "auto";
+  if (logo.startsWith("domain:")) return "domain";
+  if (logo.startsWith("si:")) return logo;
+  return "auto";
+}
+
 export function BillForm({
   editing,
   busy,
@@ -112,6 +148,9 @@ export function BillForm({
   onSubmit: (item: Bill) => Promise<void>;
 }) {
   const [name, setName] = useState(editing?.name ?? "");
+  const [category, setCategory] = useState<BillCategory>(
+    editing?.category ?? DEFAULT_BILL_CATEGORY,
+  );
   const [currency, setCurrency] = useState<Bill["currency"]>(
     editing?.currency ?? "THB",
   );
@@ -139,6 +178,44 @@ export function BillForm({
     initialCustomDrafts(editing),
   );
   const [nextRowId, setNextRowId] = useState(2);
+
+  // C-20 reminders
+  const [remindersEnabled, setRemindersEnabled] = useState(
+    editing?.remindersEnabled ?? true,
+  );
+  const [reminderDays, setReminderDays] = useState<number>(
+    editing?.reminderOffsets?.[0] ?? 3,
+  );
+
+  // Tier-1 / Tier-2 logo picker
+  const [logoMode, setLogoMode] = useState<string>(() =>
+    initialLogoMode(editing?.logo),
+  );
+  const [logoDomain, setLogoDomain] = useState<string>(
+    editing?.logo?.startsWith("domain:") ? editing.logo.slice(7) : "",
+  );
+
+  const normalizedDomain = logoDomain.trim()
+    ? normalizePublicDomain(logoDomain.trim(), { allowTestTld: true })
+    : null;
+  const previewLogo: string | null =
+    logoMode === "auto"
+      ? null
+      : logoMode === "domain"
+        ? normalizedDomain
+          ? `domain:${normalizedDomain}`
+          : null
+        : logoMode;
+
+  function applyTemplate(tpl: (typeof QUICK_TEMPLATES)[number]) {
+    setName(tpl.name);
+    setAmount(tpl.amount);
+    setCurrency(tpl.currency);
+    setCategory(tpl.category);
+    setCycle(tpl.cycle);
+    setLogoMode(tpl.logo ?? "auto");
+    onError("");
+  }
 
   function handleCycleChange(nextCycle: BillingCycle) {
     setCycle(nextCycle);
@@ -203,11 +280,28 @@ export function BillForm({
     event.preventDefault();
     const trimmedName = name.trim();
     if (!trimmedName || trimmedName.length > 120) {
-      onError("กรุณากรอกชื่อบริการให้ถูกต้อง");
+      onError("Enter a bill name up to 120 characters.");
       return;
     }
 
-    const effectiveNextBillingDate = cycle === "custom_dates" ? "" : nextBillingDate;
+    let resolvedLogo: string | null = null;
+    if (logoMode === "domain") {
+      const cleanHost = normalizePublicDomain(logoDomain.trim(), { allowTestTld: true });
+      if (!cleanHost) {
+        onError("Enter a valid public website domain (for example, mea.or.th).");
+        return;
+      }
+      resolvedLogo = `domain:${cleanHost}`;
+    } else if (logoMode.startsWith("si:")) {
+      resolvedLogo = logoMode;
+    }
+
+    const effectiveNextBillingDate =
+      cycle !== "custom_dates"
+        ? nextBillingDate
+        : editing?.cycle === "custom_dates"
+          ? editing.nextBillingDate
+          : "";
     const effectiveTrialEndDate = cycle === "one_time" ? "" : trialEndDate;
 
     const datesChanged =
@@ -221,7 +315,7 @@ export function BillForm({
         nextBillingDate: effectiveNextBillingDate,
       })
     ) {
-      onError("วันสิ้นสุดทดลองใช้ต้องไม่หลังวันเริ่มเก็บเงินจริง");
+      onError("Trial end date cannot be after the next billing date.");
       return;
     }
 
@@ -239,7 +333,7 @@ export function BillForm({
           day > maxDayForMonth(row.month) ||
           minor === null
         ) {
-          onError("กรุณาตรวจวันและยอดของกำหนดวันจ่ายเองให้ครบถ้วน");
+          onError("Check every custom payment date and amount.");
           return;
         }
         parsedDates.push({
@@ -250,7 +344,7 @@ export function BillForm({
       }
       const total = customDatesTotalInMinorUnits(parsedDates);
       if (!isValidMinorAmount(total)) {
-        onError("ยอดรวมกำหนดวันเองต้องไม่เกินวงเงินที่กำหนด");
+        onError("Total custom dates amount exceeds the allowed limit.");
         return;
       }
       amountInMinorUnits = total;
@@ -261,14 +355,14 @@ export function BillForm({
         if (!raw.trim()) continue;
         const minor = parseAmountToMinorUnits(raw);
         if (minor === null) {
-          onError("กรุณาตรวจยอดรอบล่าสุดให้ถูกต้อง");
+          onError("Check the recent bill amounts.");
           return;
         }
         filledRecent.push(minor);
       }
       const enteredAmount = amount.trim() ? parseAmountToMinorUnits(amount) : null;
       if (amount.trim() && enteredAmount === null) {
-        onError("กรุณาตรวจชื่อบริการ ยอดเงิน และวันที่ก่อนบันทึก");
+        onError("Check the bill name, amount, and dates before saving.");
         return;
       }
       if (filledRecent.length > 0) {
@@ -290,7 +384,7 @@ export function BillForm({
           interval < 2 ||
           interval > maxCycleInterval
         ) {
-          onError(`กรุณากรอกจำนวนรอบระหว่าง 2 ถึง ${maxCycleInterval}`);
+          onError(`Enter a cycle interval between 2 and ${maxCycleInterval}.`);
           return;
         }
         extra = { cycleInterval: interval };
@@ -305,7 +399,7 @@ export function BillForm({
           paid < 0 ||
           paid > total
         ) {
-          onError("กรุณาตรวจจำนวนงวดทั้งหมดและงวดที่จ่ายแล้วให้ถูกต้อง");
+          onError("Check total installments and paid installments.");
           return;
         }
         extra = { installmentsTotal: total, installmentsPaid: paid };
@@ -313,7 +407,7 @@ export function BillForm({
     }
 
     if (amountInMinorUnits === null) {
-      onError("กรุณาตรวจชื่อบริการ ยอดเงิน และวันที่ก่อนบันทึก");
+      onError("Check the bill name, amount, and dates before saving.");
       return;
     }
 
@@ -323,13 +417,17 @@ export function BillForm({
       amountInMinorUnits,
       currency,
       cycle,
+      category,
+      logo: resolvedLogo,
+      remindersEnabled,
+      reminderOffsets: [reminderDays],
       nextBillingDate: effectiveNextBillingDate,
       ...(effectiveTrialEndDate ? { trialEndDate: effectiveTrialEndDate } : {}),
       ...extra,
     };
 
     if (!isValidStoredBill(item)) {
-      onError("กรุณาตรวจชื่อบริการ ยอดเงิน และวันที่ก่อนบันทึก");
+      onError("Check the bill name, amount, and dates before saving.");
       return;
     }
 
@@ -337,165 +435,227 @@ export function BillForm({
   }
 
   return (
-    <form className="manual" onSubmit={handleSubmit}>
-      <h3>{editing ? "แก้ไขบริการ" : "เพิ่มบริการ"}</h3>
-      <label>
-        ชื่อบริการ
-        <input
-          name="name"
-          ref={nameInput}
-          maxLength={120}
-          required
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-      </label>
-      <label>
-        รอบบิล
-        <select
-          name="cycle"
-          value={cycle}
-          onChange={(event) => handleCycleChange(event.target.value as BillingCycle)}
-        >
-          {CYCLE_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
+    <form className="pulse-form-card" onSubmit={handleSubmit}>
+      <div className="pulse-form-head">
+        <h2>{editing ? "Edit recurring bill" : "Add recurring bill"}</h2>
+        <p>
+          {editing
+            ? "Update billing amount, schedule, or reminder timing."
+            : "Pick a quick template or fill in your own billing details."}
+        </p>
+      </div>
+
+      {!editing && (
+        <div className="pulse-template-row" role="group" aria-label="Quick bill templates">
+          {QUICK_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.name}
+              type="button"
+              className="pulse-tpl-chip"
+              onClick={() => applyTemplate(tpl)}
+            >
+              <BillLogo name={tpl.name} logo={tpl.logo} size="xs" />
+              <span>{tpl.name}</span>
+            </button>
           ))}
-        </select>
-      </label>
-      {cycle !== "custom_dates" && (
-        <label>
-          {cycle === "installments"
-            ? "ยอดต่อรอบ (ต่องวด)"
-            : cycle === "variable"
-              ? "ยอดต่อรอบ (ประมาณการ)"
-              : cycle === "one_time"
-                ? "ยอดต่อรอบ (จ่ายครั้งเดียว)"
-                : "ยอดต่อรอบ"}
-          <input
-            name="amount"
-            type="number"
-            min=".01"
-            max={maxBillAmount}
-            step=".01"
-            required={cycle !== "variable" || parsedRecentPreview.length === 0}
-            value={amount}
-            onChange={(event) => setAmount(event.target.value)}
-          />
-        </label>
+        </div>
       )}
-      <label>
-        สกุลเงิน
-        <select
-          name="currency"
-          value={currency}
-          onChange={(event) => setCurrency(event.target.value as Bill["currency"])}
-        >
-          <option value="THB">THB</option>
-          <option value="USD">USD</option>
-        </select>
-      </label>
 
-      {(cycle === "every_n_months" || cycle === "every_n_years") && (
-        <label>
-          {cycle === "every_n_months" ? "ทุกกี่เดือน (N)" : "ทุกกี่ปี (N)"}
+      <div className="pulse-form-grid pulse-form-grid-2">
+        <label className="pulse-field pulse-form-span-2">
+          <span>Bill name</span>
           <input
-            name="cycleInterval"
-            type="number"
-            min={2}
-            max={maxCycleInterval}
-            step={1}
+            className="pulse-input"
+            name="name"
+            ref={nameInput}
+            placeholder="e.g. YouTube Premium, Home Rent"
+            maxLength={120}
             required
-            value={cycleInterval}
-            onChange={(event) => setCycleInterval(event.target.value)}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
           />
         </label>
-      )}
 
-      {cycle === "installments" && (
-        <>
-          <label>
-            จำนวนงวดทั้งหมด
+        {cycle !== "custom_dates" && (
+          <label className="pulse-field">
+            <span>
+              {cycle === "installments"
+                ? "Amount per bill (per installment)"
+                : cycle === "variable"
+                  ? "Amount per bill (estimate)"
+                  : cycle === "one_time"
+                    ? "Amount per bill (one-time)"
+                    : "Amount per bill"}
+            </span>
             <input
-              name="installmentsTotal"
+              className="pulse-input pulse-tabular"
+              name="amount"
+              type="number"
+              placeholder="159.00"
+              min=".01"
+              max={maxBillAmount}
+              step=".01"
+              required={cycle !== "variable" || parsedRecentPreview.length === 0}
+              value={amount}
+              onChange={(event) => setAmount(event.target.value)}
+            />
+          </label>
+        )}
+
+        <label className="pulse-field">
+          <span>Currency</span>
+          <select
+            className="pulse-select"
+            name="currency"
+            value={currency}
+            onChange={(event) => setCurrency(event.target.value as Bill["currency"])}
+          >
+            <option value="THB">THB (฿)</option>
+            <option value="USD">USD ($)</option>
+          </select>
+        </label>
+
+        <label className="pulse-field">
+          <span>Category</span>
+          <select
+            className="pulse-select"
+            name="category"
+            value={category}
+            onChange={(event) => setCategory(event.target.value as BillCategory)}
+          >
+            {BILL_CATEGORIES.map((slug) => (
+              <option key={slug} value={slug}>
+                {billCategoryLabel(slug)}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="pulse-field">
+          <span>Billing cycle</span>
+          <select
+            className="pulse-select"
+            name="cycle"
+            value={cycle}
+            onChange={(event) => handleCycleChange(event.target.value as BillingCycle)}
+          >
+            {CYCLE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {(cycle === "every_n_months" || cycle === "every_n_years") && (
+          <label className="pulse-field pulse-form-span-2">
+            <span>
+              {cycle === "every_n_months"
+                ? "Every how many months (N)"
+                : "Every how many years (N)"}
+            </span>
+            <input
+              className="pulse-input pulse-tabular"
+              name="cycleInterval"
               type="number"
               min={2}
-              max={maxInstallmentsTotal}
+              max={maxCycleInterval}
               step={1}
               required
-              value={installmentsTotal}
-              onChange={(event) => setInstallmentsTotal(event.target.value)}
+              value={cycleInterval}
+              onChange={(event) => setCycleInterval(event.target.value)}
             />
           </label>
-          <label>
-            จ่ายแล้วกี่งวด
-            <input
-              name="installmentsPaid"
-              type="number"
-              min={0}
-              max={Math.max(0, Number(installmentsTotal) || maxInstallmentsTotal)}
-              step={1}
-              required
-              value={installmentsPaid}
-              onChange={(event) => setInstallmentsPaid(event.target.value)}
-            />
-          </label>
-        </>
-      )}
+        )}
 
-      {cycle === "variable" && (
-        <fieldset className="formSection">
-          <legend>ยอด 3 รอบล่าสุด (ไม่บังคับ · ระบบจะเฉลี่ยเป็นประมาณการ)</legend>
-          <div className="variableGrid">
-            {([0, 1, 2] as const).map((idx) => (
-              <label key={idx}>
-                รอบล่าสุดที่ {idx + 1}
-                <input
-                  name={`variableRecent${idx + 1}`}
-                  type="number"
-                  min=".01"
-                  max={maxBillAmount}
-                  step=".01"
-                  value={recentAmounts[idx]}
-                  onChange={(event) => updateRecent(idx, event.target.value)}
-                />
-              </label>
-            ))}
-          </div>
-          {variablePreviewAvg !== null && (
-            <small className="formHint">
-              ประมาณการจาก {parsedRecentPreview.length} รอบล่าสุด:{" "}
-              {money(variablePreviewAvg / 100, currency)}/เดือน
-            </small>
-          )}
-        </fieldset>
-      )}
+        {cycle === "installments" && (
+          <>
+            <label className="pulse-field">
+              <span>Total installments</span>
+              <input
+                className="pulse-input pulse-tabular"
+                name="installmentsTotal"
+                type="number"
+                min={2}
+                max={maxInstallmentsTotal}
+                step={1}
+                required
+                value={installmentsTotal}
+                onChange={(event) => setInstallmentsTotal(event.target.value)}
+              />
+            </label>
+            <label className="pulse-field">
+              <span>Installments paid</span>
+              <input
+                className="pulse-input pulse-tabular"
+                name="installmentsPaid"
+                type="number"
+                min={0}
+                max={Math.max(0, Number(installmentsTotal) || maxInstallmentsTotal)}
+                step={1}
+                required
+                value={installmentsPaid}
+                onChange={(event) => setInstallmentsPaid(event.target.value)}
+              />
+            </label>
+          </>
+        )}
 
-      {cycle === "custom_dates" && (
-        <fieldset className="formSection">
-          <legend>กำหนดวันจ่ายและยอดต่อปี</legend>
-          <div className="customDatesList">
+        {cycle === "variable" && (
+          <fieldset className="pulse-fieldset pulse-form-span-2">
+            <legend>Last 3 bills (optional · averaged as your estimate)</legend>
+            <div className="pulse-variable-grid">
+              {([0, 1, 2] as const).map((idx) => (
+                <label key={idx} className="pulse-field">
+                  <span>Recent bill {idx + 1}</span>
+                  <input
+                    className="pulse-input pulse-tabular"
+                    name={`variableRecent${idx + 1}`}
+                    type="number"
+                    min=".01"
+                    max={maxBillAmount}
+                    step=".01"
+                    value={recentAmounts[idx]}
+                    onChange={(event) => updateRecent(idx, event.target.value)}
+                  />
+                </label>
+              ))}
+            </div>
+            {variablePreviewAvg !== null && (
+              <small className="pulse-field-hint">
+                Estimate from {parsedRecentPreview.length} recent{" "}
+                {parsedRecentPreview.length === 1 ? "bill" : "bills"}:{" "}
+                {money(variablePreviewAvg / 100, currency)}/mo
+              </small>
+            )}
+          </fieldset>
+        )}
+
+        {cycle === "custom_dates" && (
+          <fieldset className="pulse-fieldset pulse-form-span-2">
+            <legend>Custom yearly dates &amp; amounts</legend>
             {customRows.map((row, idx) => (
-              <div key={row.id} className="customDateRow">
-                <label>
-                  เดือน (รายการ {idx + 1})
+              <div key={row.id} className="pulse-custom-date-row">
+                <label className="pulse-field">
+                  <span>Month (entry {idx + 1})</span>
                   <select
+                    className="pulse-select"
                     value={row.month}
                     onChange={(event) =>
                       updateCustomRow(row.id, { month: Number(event.target.value) })
                     }
                   >
-                    {THAI_MONTHS.map((label, monthIndex) => (
+                    {MONTHS.map((label, monthIndex) => (
                       <option key={label} value={monthIndex + 1}>
                         {label}
                       </option>
                     ))}
                   </select>
                 </label>
-                <label>
-                  วันที่ (รายการ {idx + 1})
+                <label className="pulse-field">
+                  <span>Day (entry {idx + 1})</span>
                   <input
+                    className="pulse-input pulse-tabular"
                     type="number"
                     min={1}
                     max={maxDayForMonth(row.month)}
@@ -507,9 +667,10 @@ export function BillForm({
                     }
                   />
                 </label>
-                <label>
-                  ยอด (รายการ {idx + 1})
+                <label className="pulse-field">
+                  <span>Amount (entry {idx + 1})</span>
                   <input
+                    className="pulse-input pulse-tabular"
                     type="number"
                     min=".01"
                     max={maxBillAmount}
@@ -524,88 +685,161 @@ export function BillForm({
                 {customRows.length > 1 && (
                   <button
                     type="button"
-                    className="iconButton"
-                    aria-label={`ลบวันจ่ายรายการ ${idx + 1}`}
+                    className="pulse-btn-icon"
+                    aria-label={`Remove custom date ${idx + 1}`}
                     onClick={() => removeCustomRow(row.id)}
                   >
-                    <TrashIcon />
+                    <TrashIcon size={16} aria-hidden="true" />
                   </button>
                 )}
               </div>
             ))}
-          </div>
-          <div className="customDatesFooter">
-            <button
-              type="button"
-              className="secondary"
-              disabled={customRows.length >= maxCustomDueDates}
-              onClick={addCustomRow}
-            >
-              <PlusIcon />
-              เพิ่มวันจ่าย
-            </button>
-            {customPreviewSum > 0 && (
-              <small className="formHint">
-                รวมทั้งปี {money(customPreviewSum / 100, currency)} · เฉลี่ย{" "}
-                {money(
-                  roundHalfUpMinorUnits(BigInt(customPreviewSum), BigInt(12)) / 100,
-                  currency,
-                )}
-                /เดือน
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                disabled={customRows.length >= maxCustomDueDates}
+                onClick={addCustomRow}
+              >
+                <PlusIcon size={15} aria-hidden="true" />
+                Add date
+              </button>
+              {customPreviewSum > 0 && (
+                <small className="pulse-field-hint pulse-tabular">
+                  Yearly total {money(customPreviewSum / 100, currency)} · avg{" "}
+                  {money(
+                    roundHalfUpMinorUnits(BigInt(customPreviewSum), BigInt(12)) / 100,
+                    currency,
+                  )}
+                  /mo
+                </small>
+              )}
+            </div>
+          </fieldset>
+        )}
+
+        {cycle !== "custom_dates" && (
+          <label className="pulse-field">
+            <span>Next billing date (optional)</span>
+            <input
+              className="pulse-input"
+              name="nextBillingDate"
+              type="date"
+              value={nextBillingDate}
+              onChange={(event) => setNextBillingDate(event.target.value)}
+            />
+            {trialEndDate && (
+              <small className="pulse-field-hint">
+                Enter the first real charge date after the trial ends.
               </small>
             )}
-          </div>
-        </fieldset>
-      )}
+          </label>
+        )}
 
-      {cycle !== "custom_dates" && (
-        <label>
-          วันเรียกเก็บครั้งถัดไป (ไม่บังคับ)
-          <input
-            name="nextBillingDate"
-            type="date"
-            value={nextBillingDate}
-            onChange={(event) => setNextBillingDate(event.target.value)}
-          />
-          {trialEndDate && (
-            <small className="formHint">
-              กรอกวันเริ่มเก็บเงินจริงหลังหมดช่วงทดลองใช้
+        {cycle !== "one_time" && (
+          <label className="pulse-field">
+            <span>Trial end date (optional)</span>
+            <input
+              className="pulse-input"
+              name="trialEndDate"
+              type="date"
+              value={trialEndDate}
+              onChange={(event) => setTrialEndDate(event.target.value)}
+            />
+            <small className="pulse-field-hint">
+              We alert you before the first real charge.
             </small>
-          )}
-        </label>
-      )}
+          </label>
+        )}
 
-      {cycle !== "one_time" && (
-        <label>
-          วันสิ้นสุดทดลองใช้ (ไม่บังคับ)
-          <input
-            name="trialEndDate"
-            type="date"
-            value={trialEndDate}
-            onChange={(event) => setTrialEndDate(event.target.value)}
-          />
-          <small className="formHint">
-            เก็บแยกจากวันเริ่มเก็บเงินจริง เพื่อเตือนก่อนเริ่มตัดเงิน
-          </small>
-        </label>
-      )}
+        <div className="pulse-form-reminders pulse-form-span-2">
+          <label className="pulse-check-label">
+            <input
+              type="checkbox"
+              checked={remindersEnabled}
+              onChange={(event) => setRemindersEnabled(event.target.checked)}
+            />
+            <span>Email reminder before due date</span>
+          </label>
+          {remindersEnabled && (
+            <label className="pulse-field">
+              <span>Send reminder</span>
+              <select
+                className="pulse-select"
+                name="reminderDays"
+                value={reminderDays}
+                onChange={(event) => setReminderDays(Number(event.target.value))}
+              >
+                {REMINDER_OFFSET_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+
+        <details className="pulse-logo-details pulse-form-span-2" open={Boolean(editing?.logo)}>
+          <summary>
+            <BillLogo name={name || "Bill"} logo={previewLogo} size="sm" />
+            <span>Change logo</span>
+          </summary>
+          <div className="pulse-logo-controls">
+            <label className="pulse-field">
+              <span>Logo source</span>
+              <select
+                className="pulse-select"
+                name="logoMode"
+                value={logoMode}
+                onChange={(event) => setLogoMode(event.target.value)}
+              >
+                <option value="auto">Automatic (match name or initials)</option>
+                {BUNDLED_LOGOS.map((brand) => (
+                  <option key={brand.slug} value={`si:${brand.slug}`}>
+                    {brand.label}
+                  </option>
+                ))}
+                <option value="domain">Website domain (fetched via WhatSubb)</option>
+              </select>
+            </label>
+            {logoMode === "domain" && (
+              <label className="pulse-field">
+                <span>Provider website domain</span>
+                <input
+                  className="pulse-input"
+                  name="logoDomain"
+                  type="text"
+                  placeholder="mea.or.th"
+                  value={logoDomain}
+                  onChange={(event) => setLogoDomain(event.target.value)}
+                />
+                <small className="pulse-field-hint">
+                  Fetched privately through WhatSubb and cached. Falls back to initials if unavailable.
+                </small>
+              </label>
+            )}
+          </div>
+        </details>
+      </div>
 
       {error && (
-        <p role="alert" className="message formError">
+        <p role="alert" className="pulse-banner pulse-banner-alert" style={{ marginTop: 14, marginBottom: 0 }}>
           {error}
         </p>
       )}
-      <div className="actions">
-        <button disabled={busy || stale} className="primary">
-          บันทึกบริการ
-        </button>
+
+      <div className="pulse-form-actions">
         <button
           type="button"
           disabled={busy}
-          className="secondary"
+          className="pulse-btn pulse-btn-surface"
           onClick={onCancel}
         >
-          ยกเลิก
+          Cancel
+        </button>
+        <button type="submit" disabled={busy || stale} className="pulse-btn pulse-btn-accent">
+          Save bill
         </button>
       </div>
     </form>

@@ -88,6 +88,12 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881605000_auth_code_pending_credentials" },
       { name: "1795881606000_pending_signup_token" },
       { name: "1795881607000_oauth_state_consent" },
+      { name: "1795881608000_categories_and_logos" },
+      { name: "1795881609000_payments" },
+      { name: "1795881610000_reminders" },
+      { name: "1795881611000_deletion_audit_logs" },
+      { name: "1795881612000_billing_anchor_day" },
+      { name: "1795881613000_receipt_ocr" },
     ]);
   });
 
@@ -111,7 +117,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
 
       await migrate("upgrade_test");
       const { rows } = await upgradeClient.query(
-        `SELECT name, amount_in_minor_units, cycle, cycle_interval, installments_total, installments_paid, variable_recent_amounts, version
+        `SELECT name, amount_in_minor_units, cycle, category, logo, reminders_enabled,
+                cycle_interval, installments_total, installments_paid, variable_recent_amounts, version
          FROM subscriptions WHERE account_id = $1 ORDER BY name`,
         [id],
       );
@@ -120,6 +127,9 @@ describe("Phase 2 PostgreSQL migrations", () => {
           name: "Saved annual",
           amount_in_minor_units: "9999999900",
           cycle: "annual",
+          category: "other",
+          logo: null,
+          reminders_enabled: true,
           cycle_interval: null,
           installments_total: null,
           installments_paid: null,
@@ -130,6 +140,9 @@ describe("Phase 2 PostgreSQL migrations", () => {
           name: "Saved monthly",
           amount_in_minor_units: "34900",
           cycle: "monthly",
+          category: "other",
+          logo: null,
+          reminders_enabled: true,
           cycle_interval: null,
           installments_total: null,
           installments_paid: null,
@@ -137,9 +150,14 @@ describe("Phase 2 PostgreSQL migrations", () => {
           version: 1,
         },
       ]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(8);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(14);
+      const { rows: offsetRows } = await upgradeClient.query(
+        "SELECT days_before FROM reminder_offsets WHERE account_id = $1 ORDER BY subscription_id",
+        [id],
+      );
+      expect(offsetRows).toEqual([{ days_before: 3 }, { days_before: 3 }]);
       const { rows: acctRows } = await upgradeClient.query(
-        "SELECT display_name, password_hash, email_verified, google_sub FROM accounts WHERE id = $1",
+        "SELECT display_name, password_hash, email_verified, google_sub, reminders_enabled, reminder_send_hour FROM accounts WHERE id = $1",
         [id],
       );
       expect(acctRows).toEqual([{
@@ -147,6 +165,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
         password_hash: null,
         email_verified: false,
         google_sub: null,
+        reminders_enabled: true,
+        reminder_send_hour: 9,
       }]);
     } finally {
       await upgradeClient.end();
@@ -173,14 +193,19 @@ describe("Phase 2 PostgreSQL migrations", () => {
       );
 
       await migrate("legacy_trial_test");
-      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(8);
+      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(14);
       const { rows } = await legacyClient.query(
-        `SELECT name, next_billing_date::text, trial_end_date::text
+        `SELECT name, next_billing_date::text, trial_end_date::text, billing_anchor_day
          FROM subscriptions WHERE account_id = $1`,
         [account],
       );
       expect(rows).toEqual([
-        { name: "Legacy trial", next_billing_date: "2026-12-10", trial_end_date: "2026-12-20" },
+        {
+          name: "Legacy trial",
+          next_billing_date: "2026-12-10",
+          trial_end_date: "2026-12-20",
+          billing_anchor_day: 10,
+        },
       ]);
 
       await expect(legacyClient.query(
@@ -419,5 +444,147 @@ describe("Phase 2 PostgreSQL migrations", () => {
       "UPDATE accounts SET google_sub = 'g-sub-1' WHERE id = $1",
       [other],
     )).rejects.toMatchObject({ code: "23505" });
+  });
+
+  it("enforces categories, logos, payments, reminders, logo_cache, and audit log constraints", async () => {
+    const first = await addAccount("l1-schema-a@example.test");
+    const second = await addAccount("l1-schema-b@example.test");
+    const sub = await addSubscription(first, "Netflix");
+
+    await expect(client.query(
+      "UPDATE subscriptions SET category = 'invalid_cat' WHERE id = $1",
+      [sub],
+    )).rejects.toMatchObject({ code: "23514" });
+
+    await expect(client.query(
+      "UPDATE subscriptions SET logo = 'https://evil.com/x.png' WHERE id = $1",
+      [sub],
+    )).rejects.toMatchObject({ code: "23514" });
+
+    await client.query(
+      "UPDATE subscriptions SET category = 'subscription', logo = 'si:netflix' WHERE id = $1",
+      [sub],
+    );
+    await client.query(
+      "UPDATE subscriptions SET logo = 'domain:netflix.com' WHERE id = $1",
+      [sub],
+    );
+
+    // Payments: cross-account FK rejected, duplicate occurrence rejected
+    await expect(client.query(
+      `INSERT INTO payments (account_id, subscription_id, scheduled_due_date, paid_on, amount_in_minor_units, currency)
+       VALUES ($1, $2, DATE '2028-01-31', DATE '2028-01-30', 34900, 'THB')`,
+      [second, sub],
+    )).rejects.toMatchObject({ code: "23503" });
+
+    await client.query(
+      `INSERT INTO payments (account_id, subscription_id, scheduled_due_date, paid_on, amount_in_minor_units, currency)
+       VALUES ($1, $2, DATE '2028-01-31', DATE '2028-01-30', 34900, 'THB')`,
+      [first, sub],
+    );
+    await expect(client.query(
+      `INSERT INTO payments (account_id, subscription_id, scheduled_due_date, paid_on, amount_in_minor_units, currency)
+       VALUES ($1, $2, DATE '2028-01-31', DATE '2028-01-31', 34900, 'THB')`,
+      [first, sub],
+    )).rejects.toMatchObject({ code: "23505" });
+
+    // Reminder jobs: cross-account FK rejected, duplicate window rejected
+    await expect(client.query(
+      `INSERT INTO reminder_jobs
+         (account_id, subscription_id, target_kind, target_date, days_before, scheduled_for, idempotency_key)
+       VALUES ($1, $2, 'due_date', DATE '2028-02-29', 3, timestamptz '2028-02-26T02:00:00Z', 'k-bad')`,
+      [second, sub],
+    )).rejects.toMatchObject({ code: "23503" });
+
+    // logo_cache rejects >200 KB body
+    await expect(client.query(
+      `INSERT INTO logo_cache (domain, status, content_type, body, expires_at)
+       VALUES ('huge.com', 'ok', 'image/png', $1, now() + interval '1 day')`,
+      [Buffer.alloc(204801)],
+    )).rejects.toMatchObject({ code: "23514" });
+
+    // deletion_audit_logs survives account deletion and requires valid sha256 hashes
+    await client.query(
+      `INSERT INTO deletion_audit_logs (scope, account_hash, items_deleted)
+       VALUES ('account', $1, 1)`,
+      ["b".repeat(64)],
+    );
+    await client.query("DELETE FROM accounts WHERE id = $1", [first]);
+    expect((await client.query("SELECT 1 FROM payments WHERE subscription_id = $1", [sub])).rowCount).toBe(0);
+    expect((await client.query("SELECT 1 FROM deletion_audit_logs WHERE account_hash = $1", ["b".repeat(64)])).rowCount).toBe(1);
+  });
+
+  it("enforces receipt OCR account isolation, uniqueness, and cascade constraints (C-28..C-32)", async () => {
+    const first = await addAccount("ocr-schema-a@example.test");
+    const second = await addAccount("ocr-schema-b@example.test");
+    const subFirst = await addSubscription(first, "Spotify");
+
+    // Only one active receipt_address per account
+    const token1 = "a".repeat(40);
+    const token2 = "b".repeat(40);
+    await client.query(
+      "INSERT INTO receipt_addresses (account_id, token, active) VALUES ($1, $2, true)",
+      [first, token1],
+    );
+    await expect(client.query(
+      "INSERT INTO receipt_addresses (account_id, token, active) VALUES ($1, $2, true)",
+      [first, token2],
+    )).rejects.toMatchObject({ code: "23505" });
+
+    // Cross-account document -> subscription FK is rejected
+    await expect(client.query(
+      `INSERT INTO documents (account_id, subscription_id, source, original_filename, mime_type, size_bytes, sha256, storage_key)
+       VALUES ($1, $2, 'upload', 'receipt.pdf', 'application/pdf', 1024, $3, 'k-cross')`,
+      [second, subFirst, "c".repeat(64)],
+    )).rejects.toMatchObject({ code: "23503" });
+
+    // Unsupported MIME type rejected at DB constraint level
+    await expect(client.query(
+      `INSERT INTO documents (account_id, source, original_filename, mime_type, size_bytes, sha256, storage_key)
+       VALUES ($1, 'upload', 'evil.exe', 'application/octet-stream', 512, $2, 'k-mime')`,
+      [first, "d".repeat(64)],
+    )).rejects.toMatchObject({ code: "23514" });
+
+    // Valid document + candidate + cross-account decision rejected
+    const docRes = await client.query<{ id: string }>(
+      `INSERT INTO documents (account_id, subscription_id, source, original_filename, mime_type, size_bytes, sha256, storage_key)
+       VALUES ($1, $2, 'upload', 'ok.pdf', 'application/pdf', 1024, $3, 'k-valid-1')
+       RETURNING id`,
+      [first, subFirst, "e".repeat(64)],
+    );
+    const docId = docRes.rows[0].id;
+
+    const candRes = await client.query<{ id: string }>(
+      `INSERT INTO receipt_candidates (account_id, document_id, extracted_name, extracted_amount_minor, extracted_currency)
+       VALUES ($1, $2, 'Spotify', 13900, 'THB')
+       RETURNING id`,
+      [first, docId],
+    );
+    const candId = candRes.rows[0].id;
+
+    await expect(client.query(
+      `INSERT INTO candidate_decisions (account_id, candidate_id, action, edited_fields, total_fields_reviewed)
+       VALUES ($1, $2, 'skip', '{}', 0)`,
+      [second, candId],
+    )).rejects.toMatchObject({ code: "23503" });
+
+    // Duplicate provider_event_id rejected
+    await client.query(
+      `INSERT INTO inbound_deliveries
+         (account_id, provider, provider_event_id, sender_hash, status, raw_expires_at)
+       VALUES ($1, 'cloudflare', 'evt-dup-1', $2, 'processed', now() + interval '1 day')`,
+      [first, "f".repeat(64)],
+    );
+    await expect(client.query(
+      `INSERT INTO inbound_deliveries
+         (account_id, provider, provider_event_id, sender_hash, status, raw_expires_at)
+       VALUES ($1, 'cloudflare', 'evt-dup-1', $2, 'processed', now() + interval '1 day')`,
+      [first, "f".repeat(64)],
+    )).rejects.toMatchObject({ code: "23505" });
+
+    // Deleting account cascades all receipt tables
+    await client.query("DELETE FROM accounts WHERE id = $1", [first]);
+    expect((await client.query("SELECT 1 FROM documents WHERE id = $1", [docId])).rowCount).toBe(0);
+    expect((await client.query("SELECT 1 FROM receipt_candidates WHERE id = $1", [candId])).rowCount).toBe(0);
   });
 });

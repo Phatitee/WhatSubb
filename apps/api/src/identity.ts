@@ -8,6 +8,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   HttpCode,
@@ -24,11 +25,13 @@ import {
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import type { PoolClient } from "pg";
+import { recordDeletionAudit } from "./audit";
 import {
   dummyVerifyPassword,
   hashPassword,
   verifyPassword,
 } from "./password";
+import { syncAccountReminders } from "./reminders";
 import {
   API_OPTIONS,
   type ApiOptions,
@@ -222,6 +225,7 @@ export interface AccountInfo {
   name: string;
   emailVerified: boolean;
   timezone: string;
+  remindersEnabled: boolean;
 }
 
 function formatAccount(row: {
@@ -230,6 +234,7 @@ function formatAccount(row: {
   display_name: string | null;
   email_verified: boolean;
   timezone: string;
+  reminders_enabled: boolean;
 }): AccountInfo {
   return {
     id: row.id,
@@ -237,6 +242,7 @@ function formatAccount(row: {
     name: row.display_name ?? row.email.split("@")[0],
     emailVerified: Boolean(row.email_verified),
     timezone: row.timezone,
+    remindersEnabled: Boolean(row.reminders_enabled),
   };
 }
 
@@ -752,14 +758,119 @@ export class Identity {
       display_name: string | null;
       email_verified: boolean;
       timezone: string;
+      reminders_enabled: boolean;
     }>(
-      `SELECT a.id, a.email, a.display_name, a.email_verified, a.timezone
+      `SELECT a.id, a.email, a.display_name, a.email_verified, a.timezone, a.reminders_enabled
        FROM accounts a JOIN sessions s ON s.account_id = a.id
        WHERE s.digest = $1 AND s.expires_at > $2`,
       [sessionHash(req), now],
     );
     if (!result.rowCount) throw new UnauthorizedException();
     return formatAccount(result.rows[0]);
+  }
+
+  async deleteAccountData(accountId: string): Promise<number> {
+    const now = this.now();
+    const { deletedCount, storageKeys } = await transaction(this.options.pool, async (db) => {
+      const docKeysRes = await db.query<{ storage_key: string }>(
+        "SELECT storage_key FROM documents WHERE account_id = $1",
+        [accountId],
+      );
+      await db.query(
+        "DELETE FROM documents WHERE account_id = $1",
+        [accountId],
+      );
+      await db.query(
+        "DELETE FROM inbound_deliveries WHERE account_id = $1",
+        [accountId],
+      );
+      const subs = await db.query(
+        "DELETE FROM subscriptions WHERE account_id = $1",
+        [accountId],
+      );
+      await db.query(
+        "DELETE FROM legacy_import_batches WHERE account_id = $1",
+        [accountId],
+      );
+      await db.query(
+        "DELETE FROM reminder_jobs WHERE account_id = $1",
+        [accountId],
+      );
+      const deletedCount = subs.rowCount ?? 0;
+      await recordDeletionAudit(db, {
+        scope: "account_data",
+        accountId,
+        itemsDeleted: deletedCount,
+        now,
+        logger: this.options.auditLogger,
+      });
+      return {
+        deletedCount,
+        storageKeys: docKeysRes.rows.map((r) => r.storage_key),
+      };
+    });
+    const storage = this.options.receiptOcr?.storage;
+    if (storage && storageKeys.length) {
+      for (const key of storageKeys) {
+        await storage.delete(key).catch(() => {});
+      }
+    }
+    return deletedCount;
+  }
+
+  async deleteAccount(accountId: string): Promise<void> {
+    const now = this.now();
+    const storageKeys = await transaction(this.options.pool, async (db) => {
+      const existing = await db.query<{ id: string; email: string }>(
+        "SELECT id, email FROM accounts WHERE id = $1 FOR UPDATE",
+        [accountId],
+      );
+      if (!existing.rowCount) return [] as string[];
+      const email = existing.rows[0].email.toLowerCase();
+
+      const docKeysRes = await db.query<{ storage_key: string }>(
+        "SELECT storage_key FROM documents WHERE account_id = $1",
+        [accountId],
+      );
+
+      const countRes = await db.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM subscriptions WHERE account_id = $1",
+        [accountId],
+      );
+      const itemsDeleted = countRes.rows[0]?.count ?? 0;
+
+      await db.query("DELETE FROM sessions WHERE account_id = $1", [accountId]);
+      await db.query("DELETE FROM reminder_jobs WHERE account_id = $1", [accountId]);
+      await db.query("DELETE FROM auth_codes WHERE lower(email) = $1", [email]);
+      await db.query("DELETE FROM login_tokens WHERE lower(email) = $1", [email]);
+
+      for (const prefix of [
+        "signup:email:",
+        "code:email:",
+        "login_fail:email:",
+        "code_fail:email:",
+      ]) {
+        await clearLimit(db, prefix + email);
+      }
+
+      await db.query("DELETE FROM accounts WHERE id = $1", [accountId]);
+
+      await recordDeletionAudit(db, {
+        scope: "account",
+        accountId,
+        itemsDeleted,
+        now,
+        logger: this.options.auditLogger,
+      });
+
+      return docKeysRes.rows.map((r) => r.storage_key);
+    });
+    const storage = this.options.receiptOcr?.storage;
+    if (storage && storageKeys.length) {
+      for (const key of storageKeys) {
+        await storage.delete(key).catch(() => {});
+      }
+    }
   }
 }
 
@@ -1019,25 +1130,72 @@ export class IdentityController {
   @Patch("me")
   async updateMe(@Req() req: Request, @Body() input: unknown) {
     const account = await this.identity.account(req);
-    const { timezone } = fields(input, ["timezone"]);
-    if (typeof timezone !== "string" || !timezone || timezone.length > 100)
-      throw new BadRequestException();
-    try {
-      new Intl.DateTimeFormat("en", { timeZone: timezone });
-    } catch {
-      throw new BadRequestException();
+    const body = fields(input, ["timezone", "remindersEnabled"]);
+    if (!Object.keys(body).length) throw new BadRequestException("Empty patch");
+
+    let nextTimezone = account.timezone;
+    if (body.timezone !== undefined) {
+      if (
+        typeof body.timezone !== "string" ||
+        !body.timezone ||
+        body.timezone.length > 100
+      )
+        throw new BadRequestException();
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: body.timezone });
+      } catch {
+        throw new BadRequestException();
+      }
+      nextTimezone = body.timezone;
     }
-    const updated = await this.options.pool.query<{
-      id: string;
-      email: string;
-      display_name: string | null;
-      email_verified: boolean;
-      timezone: string;
-    }>(
-      `UPDATE accounts SET timezone = $1 WHERE id = $2
-       RETURNING id, email, display_name, email_verified, timezone`,
-      [timezone, account.id],
-    );
-    return formatAccount(updated.rows[0]);
+
+    let nextRemindersEnabled = account.remindersEnabled;
+    if (body.remindersEnabled !== undefined) {
+      if (typeof body.remindersEnabled !== "boolean") {
+        throw new BadRequestException();
+      }
+      nextRemindersEnabled = body.remindersEnabled;
+    }
+
+    const now = this.identity.now();
+    const updatedRow = await transaction(this.options.pool, async (db) => {
+      const updated = await db.query<{
+        id: string;
+        email: string;
+        display_name: string | null;
+        email_verified: boolean;
+        timezone: string;
+        reminders_enabled: boolean;
+      }>(
+        `UPDATE accounts
+         SET timezone = $1, reminders_enabled = $2
+         WHERE id = $3
+         RETURNING id, email, display_name, email_verified, timezone, reminders_enabled`,
+        [nextTimezone, nextRemindersEnabled, account.id],
+      );
+      await syncAccountReminders(db, account.id, now);
+      return updated.rows[0];
+    });
+    return formatAccount(updatedRow);
+  }
+
+  @Delete("me/data")
+  @HttpCode(204)
+  async deleteMyData(@Req() req: Request) {
+    const account = await this.identity.account(req);
+    await this.identity.deleteAccountData(account.id);
+  }
+
+  @Delete("me")
+  @HttpCode(204)
+  async deleteMe(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const account = await this.identity.account(req);
+    await this.identity.deleteAccount(account.id);
+    res.clearCookie(cookieName, cookieOptions);
+    res.clearCookie(pendingCookieName, cookieOptions);
+    res.clearCookie(oauthCookieName, cookieOptions);
   }
 }

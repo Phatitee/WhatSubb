@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  ArrowRightIcon,
   EyeIcon,
   EyeSlashIcon,
 } from "@phosphor-icons/react";
 import { api, ApiError } from "../lib/tracker-api";
 import { GuestRedirect } from "./guest-redirect";
+import { PulseBrand } from "./pulse-brand";
 
 type AuthMode = "signin" | "signup" | "verify" | "forgot";
 type ForgotStep = "email" | "code" | "password";
@@ -68,19 +68,17 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     }
     const reason = params.get("reason");
     if (reason === "expired") {
-      setStatus("เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง");
+      setStatus("Your session expired. Sign in again to continue.");
     }
     const oauthError = params.get("error");
     if (oauthError === "google_cancelled") {
-      setError("ยกเลิกการเข้าสู่ระบบด้วย Google");
+      setError("Google sign-in was cancelled.");
     } else if (oauthError === "google_unavailable") {
-      setError("ยังไม่เปิดใช้งานการเข้าสู่ระบบด้วย Google ในขณะนี้");
+      setError("Google sign-in is not available right now.");
     } else if (oauthError === "google_failed") {
-      setError("เข้าสู่ระบบด้วย Google ไม่สำเร็จ กรุณาลองอีกครั้ง");
+      setError("Google sign-in didn’t complete. Please try again.");
     } else if (oauthError === "consent_required") {
-      setError(
-        "กรุณายอมรับข้อกำหนดการใช้งานและนโยบายความเป็นส่วนตัวก่อนสมัครด้วย Google",
-      );
+      setError("Accept the Terms of Service and Privacy Policy before continuing with Google.");
     }
   }, []);
 
@@ -115,16 +113,14 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
       ) {
         setEmail(enteredEmail);
         setEmailLocked(true);
-        setStatus(
-          "บัญชียังไม่ยืนยันอีเมล ส่งรหัสยืนยัน 6 หลักใหม่ไปที่อีเมลของคุณแล้ว",
-        );
+        setStatus("Your email isn’t verified yet. We sent a fresh 6-digit code to your inbox.");
         switchMode("verify", true);
       } else if (e instanceof ApiError && e.status === 429) {
-        setError("พยายามเข้าสู่ระบบหลายครั้งเกินไป กรุณารอ 15 นาทีแล้วลองใหม่");
+        setError("Too many sign-in attempts. Wait 15 minutes and try again.");
       } else if (e instanceof ApiError && e.status === 401) {
-        setError("อีเมลหรือรหัสผ่านไม่ถูกต้อง");
+        setError("Incorrect email or password.");
       } else {
-        setError("เข้าสู่ระบบไม่สำเร็จ กรุณาลองอีกครั้ง");
+        setError("Couldn’t sign in. Please try again.");
       }
     } finally {
       setBusy(false);
@@ -139,15 +135,15 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     const password = String(data.get("password") ?? "");
     const consent = data.get("consent") === "on";
     if (!name) {
-      setError("กรุณากรอกชื่อที่แสดง");
+      setError("Enter your display name.");
       return;
     }
     if (password.length < 8) {
-      setError("รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร");
+      setError("Password must be at least 8 characters.");
       return;
     }
     if (!consent) {
-      setError("กรุณายอมรับข้อกำหนดการใช้งานและนโยบายความเป็นส่วนตัว");
+      setError("Accept the Terms of Service and Privacy Policy to continue.");
       return;
     }
     setBusy(true);
@@ -162,15 +158,15 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
       });
       setEmail(enteredEmail);
       setEmailLocked(true);
-      setStatus(`ส่งรหัสยืนยัน 6 หลักไปที่ ${enteredEmail} แล้ว กรุณาตรวจอีเมล`);
+      setStatus(`We sent a 6-digit verification code to ${enteredEmail}.`);
       switchMode("verify", true);
     } catch (e) {
       if (e instanceof ApiError && e.status === 429) {
-        setError("ส่งคำขอบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่");
+        setError("Too many requests. Please wait a moment and try again.");
       } else if (e instanceof ApiError && e.status === 400) {
-        setError("กรุณาตรวจสอบข้อมูลที่กรอกอีกครั้ง");
+        setError("Check your details and try again.");
       } else {
-        setError("สร้างบัญชีไม่สำเร็จ กรุณาลองอีกครั้ง");
+        setError("Couldn’t create your account. Please try again.");
       }
     } finally {
       setBusy(false);
@@ -185,9 +181,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     ) {
       setStatus("");
       setPendingExpired(true);
-      setError(
-        "หน้าต่างยืนยันอีเมลหมดอายุแล้ว กรุณาเข้าสู่ระบบหรือสมัครสมาชิกใหม่อีกครั้ง",
-      );
+      setError("Verification window expired. Sign in or sign up again to get a new code.");
       return true;
     }
     return false;
@@ -208,11 +202,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
       if (isPendingExpired(e)) {
         return;
       } else if (e instanceof ApiError && e.status === 429) {
-        setError("ลองยืนยันบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่");
+        setError("Too many attempts. Please wait a moment and try again.");
       } else if (e instanceof ApiError && e.status === 401) {
-        setError("รหัสไม่ถูกต้องหรือหมดอายุ กรุณาตรวจสอบหรือขอรหัสใหม่");
+        setError("That code is invalid or expired. Check it or request a new one.");
       } else {
-        setError("ยืนยันอีเมลไม่สำเร็จ กรุณาลองอีกครั้ง");
+        setError("Couldn’t verify your email. Please try again.");
       }
     } finally {
       setBusy(false);
@@ -222,7 +216,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
   async function handleResendVerify() {
     const targetEmail = email.trim().toLowerCase();
     if (!targetEmail) {
-      setError("กรุณากรอกอีเมลก่อนขอรหัสใหม่");
+      setError("Enter your email before requesting a new code.");
       return;
     }
     setBusy(true);
@@ -230,14 +224,14 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     setStatus("");
     try {
       await api("/auth/resend-verification", "POST", { email: targetEmail });
-      setStatus("ส่งรหัสยืนยัน 6 หลักใหม่ไปที่อีเมลของคุณแล้ว");
+      setStatus("We sent a fresh 6-digit code to your inbox.");
     } catch (e) {
       if (isPendingExpired(e)) {
         return;
       } else if (e instanceof ApiError && e.status === 429) {
-        setError("ขอรหัสบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่");
+        setError("Too many code requests. Please wait a moment.");
       } else {
-        setError("ส่งรหัสใหม่ไม่สำเร็จ กรุณาลองอีกครั้ง");
+        setError("Couldn’t send a new code. Please try again.");
       }
     } finally {
       setBusy(false);
@@ -256,12 +250,12 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
       setEmail(enteredEmail);
       setResetCode("");
       setForgotStep("code");
-      setStatus("หากมีบัญชีที่ใช้อีเมลนี้ ระบบได้ส่งรหัส 6 หลักไปแล้ว");
+      setStatus("If an account exists for that email, we sent a 6-digit code.");
     } catch (e) {
       if (e instanceof ApiError && e.status === 429) {
-        setError("ขอรหัสบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่");
+        setError("Too many requests. Please wait a moment and try again.");
       } else {
-        setError("ส่งรหัสไม่สำเร็จ กรุณาลองอีกครั้ง");
+        setError("Couldn’t send a reset code. Please try again.");
       }
     } finally {
       setBusy(false);
@@ -279,14 +273,14 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
       setResetCode(code);
       setShowPassword(false);
       setForgotStep("password");
-      setStatus("รหัสถูกต้อง ตั้งรหัสผ่านใหม่เพื่อเข้าสู่ระบบ");
+      setStatus("Code verified. Choose a new password to sign in.");
     } catch (e) {
       if (e instanceof ApiError && e.status === 429) {
-        setError("ลองตรวจสอบบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่");
+        setError("Too many attempts. Please wait a moment and try again.");
       } else if (e instanceof ApiError && e.status === 401) {
-        setError("รหัสไม่ถูกต้องหรือหมดอายุ กรุณาตรวจสอบหรือขอรหัสใหม่");
+        setError("That code is invalid or expired. Check it or request a new one.");
       } else {
-        setError("ตรวจสอบรหัสไม่สำเร็จ กรุณาลองอีกครั้ง");
+        setError("Couldn’t check your code. Please try again.");
       }
     } finally {
       setBusy(false);
@@ -298,7 +292,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     const data = new FormData(event.currentTarget);
     const password = String(data.get("password") ?? "");
     if (password.length < 8) {
-      setError("รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร");
+      setError("Password must be at least 8 characters.");
       return;
     }
     setBusy(true);
@@ -314,11 +308,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         setForgotStep("code");
-        setError("รหัสหมดอายุหรือถูกใช้แล้ว กรุณาขอรหัสใหม่");
+        setError("Code expired or already used. Request a new code.");
       } else if (e instanceof ApiError && e.status === 429) {
-        setError("พยายามบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่");
+        setError("Too many attempts. Please wait a moment and try again.");
       } else {
-        setError("ตั้งรหัสผ่านใหม่ไม่สำเร็จ กรุณาลองอีกครั้ง");
+        setError("Couldn’t save your new password. Please try again.");
       }
     } finally {
       setBusy(false);
@@ -328,127 +322,370 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
   return (
     <>
       <GuestRedirect />
-      <div className="authShell">
-        <div className="authPanel">
-          {mode === "signin" && (
-            <>
-              <header className="authHeading">
-                <h1>เข้าสู่ระบบ</h1>
-                <p>เปิดดูรายการบิลสมาชิกและวันเรียกเก็บของคุณ</p>
-              </header>
-              {status && (
-                <p role="status" className="message authNotice">
-                  {status}
-                </p>
-              )}
-              {error && (
-                <p role="alert" className="message authError">
-                  {error}
-                </p>
-              )}
-              <form className="authForm" onSubmit={handleSignIn}>
-                <div className="authField">
-                  <label htmlFor="signin-email">อีเมล</label>
+      <div className="pulse-auth-card">
+        <div className="pulse-auth-brand">
+          <PulseBrand href="/" label="WhatSubb home" />
+        </div>
+
+        {mode === "signin" && (
+          <>
+            <header className="pulse-auth-heading">
+              <h1>Know every bill before it hits</h1>
+              <p>Sign in with your email or Google. Syncs across mobile and desktop.</p>
+            </header>
+            {status && (
+              <p role="status" className="pulse-banner pulse-banner-notice">
+                {status}
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="pulse-banner pulse-banner-alert">
+                {error}
+              </p>
+            )}
+            <a className="pulse-google-btn" href="/api/v1/auth/google">
+              <GoogleMark />
+              Continue with Google
+            </a>
+            <div className="pulse-divider-or" role="separator">
+              <span>or sign in with email</span>
+            </div>
+            <form className="pulse-auth-form" onSubmit={handleSignIn}>
+              <div className="pulse-field">
+                <label htmlFor="signin-email">Email address</label>
+                <input
+                  id="signin-email"
+                  className="pulse-input"
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  defaultValue={email}
+                  required
+                />
+              </div>
+              <div className="pulse-field">
+                <label htmlFor="signin-password">Password</label>
+                <div className="pulse-password-wrap">
                   <input
-                    id="signin-email"
-                    name="email"
-                    type="email"
-                    autoComplete="email"
-                    defaultValue={email}
+                    id="signin-password"
+                    className="pulse-input"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
                     required
                   />
-                </div>
-                <div className="authField">
-                  <label htmlFor="signin-password">รหัสผ่าน</label>
-                  <div className="passwordControl">
-                    <input
-                      id="signin-password"
-                      name="password"
-                      type={showPassword ? "text" : "password"}
-                      autoComplete="current-password"
-                      required
-                    />
-                    <button
-                      type="button"
-                      className="passwordToggle"
-                      aria-label={showPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
-                      aria-pressed={showPassword}
-                      onClick={() => setShowPassword((value) => !value)}
-                    >
-                      {showPassword ? (
-                        <EyeSlashIcon size={20} aria-hidden="true" />
-                      ) : (
-                        <EyeIcon size={20} aria-hidden="true" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-                <button type="submit" className="primary authSubmit" disabled={busy}>
-                  เข้าสู่ระบบ
-                  <ArrowRightIcon weight="bold" aria-hidden="true" />
-                </button>
-              </form>
-              <div className="authDivider" role="separator">
-                <span>หรือ</span>
-              </div>
-              <a className="googleButton" href="/api/v1/auth/google">
-                <GoogleMark />
-                เข้าสู่ระบบด้วย Google
-              </a>
-              <div className="authLinks">
-                <button
-                  type="button"
-                  className="textLink"
-                  onClick={() => switchMode("forgot")}
-                >
-                  ลืมรหัสผ่าน?
-                </button>
-                <p className="authSwitch">
-                  ยังไม่มีบัญชี?{" "}
                   <button
                     type="button"
-                    className="textLink"
-                    onClick={() => switchMode("signup")}
+                    className="pulse-password-toggle"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    onClick={() => setShowPassword((value) => !value)}
                   >
-                    สมัครสมาชิก
+                    {showPassword ? (
+                      <EyeSlashIcon size={20} aria-hidden="true" />
+                    ) : (
+                      <EyeIcon size={20} aria-hidden="true" />
+                    )}
                   </button>
-                </p>
+                </div>
               </div>
-            </>
-          )}
+              <button
+                type="submit"
+                className="pulse-btn pulse-btn-accent pulse-btn-full"
+                disabled={busy}
+              >
+                Sign in
+              </button>
+            </form>
+            <div className="pulse-auth-links">
+              <button
+                type="button"
+                className="pulse-text-link"
+                onClick={() => switchMode("forgot")}
+              >
+                Forgot password?
+              </button>
+              <p style={{ margin: 0 }}>
+                New to WhatSubb?{" "}
+                <button
+                  type="button"
+                  className="pulse-text-link"
+                  onClick={() => switchMode("signup")}
+                >
+                  Create account
+                </button>
+              </p>
+            </div>
+          </>
+        )}
 
-          {mode === "signup" && (
-            <>
-              <header className="authHeading">
-                <h1>สร้างบัญชีใหม่</h1>
-                <p>เริ่มรวมบิลสมาชิกและดูยอดเฉลี่ยต่อเดือนในที่เดียว</p>
-              </header>
-              {status && (
-                <p role="status" className="message authNotice">
-                  {status}
-                </p>
-              )}
-              {error && (
-                <p role="alert" className="message authError">
-                  {error}
-                </p>
-              )}
-              <form className="authForm" onSubmit={handleSignUp}>
-                <div className="authField">
-                  <label htmlFor="signup-name">ชื่อที่แสดง</label>
+        {mode === "signup" && (
+          <>
+            <header className="pulse-auth-heading">
+              <h1>Create your account</h1>
+              <p>Track recurring bills, free trials, and monthly averages in one place.</p>
+            </header>
+            {status && (
+              <p role="status" className="pulse-banner pulse-banner-notice">
+                {status}
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="pulse-banner pulse-banner-alert">
+                {error}
+              </p>
+            )}
+            <form className="pulse-auth-form" onSubmit={handleSignUp}>
+              <div className="pulse-field">
+                <label htmlFor="signup-name">Display name</label>
+                <input
+                  id="signup-name"
+                  className="pulse-input"
+                  name="name"
+                  type="text"
+                  autoComplete="name"
+                  placeholder="Your name"
+                  maxLength={120}
+                  required
+                />
+              </div>
+              <div className="pulse-field">
+                <label htmlFor="signup-email">Email address</label>
+                <input
+                  id="signup-email"
+                  className="pulse-input"
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  defaultValue={email}
+                  required
+                />
+              </div>
+              <div className="pulse-field">
+                <label htmlFor="signup-password">Password</label>
+                <div className="pulse-password-wrap">
                   <input
-                    id="signup-name"
-                    name="name"
-                    type="text"
-                    autoComplete="name"
-                    maxLength={120}
+                    id="signup-password"
+                    className="pulse-input"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    minLength={8}
+                    maxLength={256}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="pulse-password-toggle"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    onClick={() => setShowPassword((value) => !value)}
+                  >
+                    {showPassword ? (
+                      <EyeSlashIcon size={20} aria-hidden="true" />
+                    ) : (
+                      <EyeIcon size={20} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+                <small className="pulse-field-hint">At least 8 characters</small>
+              </div>
+              <label className="pulse-consent-row">
+                <input
+                  type="checkbox"
+                  name="consent"
+                  required
+                  checked={signupConsent}
+                  onChange={(e) => setSignupConsent(e.target.checked)}
+                />
+                <span>
+                  I agree to the{" "}
+                  <a href="/terms/" target="_blank" rel="noopener noreferrer">
+                    Terms of Service
+                  </a>{" "}
+                  and{" "}
+                  <a href="/privacy/" target="_blank" rel="noopener noreferrer">
+                    Privacy Policy
+                  </a>
+                </span>
+              </label>
+              <button
+                type="submit"
+                className="pulse-btn pulse-btn-accent pulse-btn-full"
+                disabled={busy}
+              >
+                Create account
+              </button>
+            </form>
+            <div className="pulse-divider-or" role="separator">
+              <span>or</span>
+            </div>
+            <button
+              type="button"
+              className="pulse-google-btn"
+              disabled={!signupConsent}
+              onClick={() =>
+                window.location.assign("/api/v1/auth/google?consent=true")
+              }
+            >
+              <GoogleMark />
+              Sign up with Google
+            </button>
+            <div className="pulse-auth-links">
+              <p style={{ margin: 0 }}>
+                Already have an account?{" "}
+                <button
+                  type="button"
+                  className="pulse-text-link"
+                  onClick={() => switchMode("signin")}
+                >
+                  Sign in
+                </button>
+              </p>
+            </div>
+          </>
+        )}
+
+        {mode === "verify" && (
+          <>
+            <header className="pulse-auth-heading">
+              <h1>Verify your email</h1>
+              <p>
+                Enter the 6-digit code sent to{" "}
+                <strong>{emailLocked ? email : "your email"}</strong> within 10 minutes.
+              </p>
+            </header>
+            {status && (
+              <p role="status" className="pulse-banner pulse-banner-notice">
+                {status}
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="pulse-banner pulse-banner-alert">
+                {error}
+              </p>
+            )}
+            <form className="pulse-auth-form" onSubmit={handleVerifyEmail}>
+              {!emailLocked && (
+                <div className="pulse-field">
+                  <label htmlFor="verify-email">Email address</label>
+                  <input
+                    id="verify-email"
+                    className="pulse-input"
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
                     required
                   />
                 </div>
-                <div className="authField">
-                  <label htmlFor="signup-email">อีเมล</label>
+              )}
+              <div className="pulse-field">
+                <label htmlFor="verify-code">6-digit verification code</label>
+                <input
+                  id="verify-code"
+                  className="pulse-input pulse-code-input"
+                  name="code"
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  autoComplete="one-time-code"
+                  placeholder="000000"
+                  required
+                />
+              </div>
+              <button
+                type="submit"
+                className="pulse-btn pulse-btn-accent pulse-btn-full"
+                disabled={busy}
+              >
+                Verify and sign in
+              </button>
+            </form>
+            <div className="pulse-auth-links">
+              {pendingExpired ? (
+                <>
+                  <button
+                    type="button"
+                    className="pulse-text-link"
+                    onClick={() => switchMode("signin")}
+                  >
+                    Sign in
+                  </button>
+                  <button
+                    type="button"
+                    className="pulse-text-link"
+                    onClick={() => switchMode("signup")}
+                  >
+                    Create account
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="pulse-text-link"
+                    disabled={busy}
+                    onClick={() => void handleResendVerify()}
+                  >
+                    Resend code
+                  </button>
+                  <button
+                    type="button"
+                    className="pulse-text-link"
+                    onClick={() => switchMode("signin")}
+                  >
+                    Back to sign in
+                  </button>
+                </>
+              )}
+            </div>
+          </>
+        )}
+
+        {mode === "forgot" && (
+          <>
+            <header className="pulse-auth-heading">
+              <span className="pulse-auth-step">
+                Step {forgotStep === "email" ? 1 : forgotStep === "code" ? 2 : 3} of 3
+              </span>
+              <h1>Reset your password</h1>
+              {forgotStep === "email" && (
+                <p>Enter your email address and we’ll send a 6-digit verification code.</p>
+              )}
+              {forgotStep === "code" && (
+                <p>
+                  Enter the 6-digit code sent to <strong>{email}</strong>.
+                </p>
+              )}
+              {forgotStep === "password" && (
+                <p>
+                  Choose a new password for <strong>{email}</strong>. Other signed-in devices will be signed out.
+                </p>
+              )}
+            </header>
+            {status && (
+              <p role="status" className="pulse-banner pulse-banner-notice">
+                {status}
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="pulse-banner pulse-banner-alert">
+                {error}
+              </p>
+            )}
+
+            {forgotStep === "email" && (
+              <form className="pulse-auth-form" onSubmit={handleForgotEmail}>
+                <div className="pulse-field">
+                  <label htmlFor="forgot-email">Email address</label>
                   <input
-                    id="signup-email"
+                    id="forgot-email"
+                    className="pulse-input"
                     name="email"
                     type="email"
                     autoComplete="email"
@@ -456,11 +693,63 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                     required
                   />
                 </div>
-                <div className="authField">
-                  <label htmlFor="signup-password">รหัสผ่าน</label>
-                  <div className="passwordControl">
+                <button
+                  type="submit"
+                  className="pulse-btn pulse-btn-accent pulse-btn-full"
+                  disabled={busy}
+                >
+                  Send 6-digit code
+                </button>
+              </form>
+            )}
+
+            {forgotStep === "code" && (
+              <form className="pulse-auth-form" onSubmit={handleForgotCode}>
+                <div className="pulse-field">
+                  <label htmlFor="forgot-code">6-digit verification code</label>
+                  <input
+                    id="forgot-code"
+                    className="pulse-input pulse-code-input"
+                    name="code"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    autoComplete="one-time-code"
+                    placeholder="000000"
+                    required
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="pulse-btn pulse-btn-accent pulse-btn-full"
+                  disabled={busy}
+                >
+                  Continue
+                </button>
+                <button
+                  type="button"
+                  className="pulse-btn pulse-btn-surface pulse-btn-full"
+                  disabled={busy}
+                  onClick={() => {
+                    setForgotStep("email");
+                    setError("");
+                    setStatus("");
+                  }}
+                >
+                  Change email or resend
+                </button>
+              </form>
+            )}
+
+            {forgotStep === "password" && (
+              <form className="pulse-auth-form" onSubmit={handleForgotReset}>
+                <div className="pulse-field">
+                  <label htmlFor="reset-password">New password</label>
+                  <div className="pulse-password-wrap">
                     <input
-                      id="signup-password"
+                      id="reset-password"
+                      className="pulse-input"
                       name="password"
                       type={showPassword ? "text" : "password"}
                       autoComplete="new-password"
@@ -470,8 +759,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                     />
                     <button
                       type="button"
-                      className="passwordToggle"
-                      aria-label={showPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
+                      className="pulse-password-toggle"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
                       aria-pressed={showPassword}
                       onClick={() => setShowPassword((value) => !value)}
                     >
@@ -482,315 +771,29 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                       )}
                     </button>
                   </div>
-                  <small className="fieldHint">อย่างน้อย 8 ตัวอักษร</small>
+                  <small className="pulse-field-hint">At least 8 characters</small>
                 </div>
-                <label className="consentRow">
-                  <input
-                    type="checkbox"
-                    name="consent"
-                    required
-                    checked={signupConsent}
-                    onChange={(e) => setSignupConsent(e.target.checked)}
-                  />
-                  <span>
-                    ฉันยินยอมให้เก็บรวบรวมและใช้ข้อมูลส่วนบุคคลตาม{" "}
-                    <a href="/terms/" target="_blank" rel="noopener noreferrer">
-                      ข้อกำหนดการใช้งาน
-                    </a>{" "}
-                    และ{" "}
-                    <a
-                      href="/privacy/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      นโยบายความเป็นส่วนตัว
-                    </a>
-                  </span>
-                </label>
-                <button type="submit" className="primary authSubmit" disabled={busy}>
-                  สร้างบัญชี
-                  <ArrowRightIcon weight="bold" aria-hidden="true" />
+                <button
+                  type="submit"
+                  className="pulse-btn pulse-btn-accent pulse-btn-full"
+                  disabled={busy}
+                >
+                  Save new password and sign in
                 </button>
               </form>
-              <div className="authDivider" role="separator">
-                <span>หรือ</span>
-              </div>
+            )}
+
+            <div className="pulse-auth-links">
               <button
                 type="button"
-                className="googleButton"
-                disabled={!signupConsent}
-                onClick={() =>
-                  window.location.assign("/api/v1/auth/google?consent=true")
-                }
+                className="pulse-text-link"
+                onClick={() => switchMode("signin")}
               >
-                <GoogleMark />
-                สมัครด้วย Google
+                Back to sign in
               </button>
-              <div className="authLinks">
-                <p className="authSwitch">
-                  มีบัญชีอยู่แล้ว?{" "}
-                  <button
-                    type="button"
-                    className="textLink"
-                    onClick={() => switchMode("signin")}
-                  >
-                    เข้าสู่ระบบ
-                  </button>
-                </p>
-              </div>
-            </>
-          )}
-
-          {mode === "verify" && (
-            <>
-              <header className="authHeading">
-                <h1>ยืนยันอีเมล</h1>
-                <p>
-                  กรอกรหัส 6 หลักที่ส่งไปที่{" "}
-                  <strong>{emailLocked ? email : "อีเมลของคุณ"}</strong> ภายใน 10 นาที
-                </p>
-              </header>
-              {status && (
-                <p role="status" className="message authNotice">
-                  {status}
-                </p>
-              )}
-              {error && (
-                <p role="alert" className="message authError">
-                  {error}
-                </p>
-              )}
-              <form className="authForm" onSubmit={handleVerifyEmail}>
-                {!emailLocked && (
-                  <div className="authField">
-                    <label htmlFor="verify-email">อีเมล</label>
-                    <input
-                      id="verify-email"
-                      name="email"
-                      type="email"
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      required
-                    />
-                  </div>
-                )}
-                <div className="authField">
-                  <label htmlFor="verify-code">รหัสยืนยัน 6 หลัก</label>
-                  <input
-                    id="verify-code"
-                    name="code"
-                    type="text"
-                    inputMode="numeric"
-                    pattern="[0-9]{6}"
-                    maxLength={6}
-                    autoComplete="one-time-code"
-                    placeholder="000000"
-                    className="codeInput"
-                    required
-                  />
-                </div>
-                <button type="submit" className="primary authSubmit" disabled={busy}>
-                  ยืนยันและเข้าสู่ระบบ
-                  <ArrowRightIcon weight="bold" aria-hidden="true" />
-                </button>
-              </form>
-              <div className="authLinks">
-                {pendingExpired ? (
-                  <>
-                    <button
-                      type="button"
-                      className="textLink"
-                      onClick={() => switchMode("signin")}
-                    >
-                      เข้าสู่ระบบ
-                    </button>
-                    <button
-                      type="button"
-                      className="textLink"
-                      onClick={() => switchMode("signup")}
-                    >
-                      สมัครสมาชิก
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="textLink"
-                      disabled={busy}
-                      onClick={() => void handleResendVerify()}
-                    >
-                      ส่งรหัสใหม่
-                    </button>
-                    <button
-                      type="button"
-                      className="textLink"
-                      onClick={() => switchMode("signin")}
-                    >
-                      กลับไปหน้าเข้าสู่ระบบ
-                    </button>
-                  </>
-                )}
-              </div>
-            </>
-          )}
-
-          {mode === "forgot" && (
-            <>
-              <header className="authHeading">
-                <span className="stepCounter">
-                  ขั้นตอนที่ {forgotStep === "email" ? 1 : forgotStep === "code" ? 2 : 3} จาก 3
-                </span>
-                <h1>ตั้งรหัสผ่านใหม่</h1>
-                {forgotStep === "email" && (
-                  <p>
-                    กรอกอีเมลเพื่อรับรหัส 6 หลัก
-                    หากเคยเข้าสู่ระบบด้วยรหัสอีเมลมาก่อน สามารถตั้งรหัสผ่านที่นี่ได้เช่นกัน
-                  </p>
-                )}
-                {forgotStep === "code" && (
-                  <p>
-                    กรอกรหัส 6 หลักที่ส่งไปที่ <strong>{email}</strong>
-                  </p>
-                )}
-                {forgotStep === "password" && (
-                  <p>
-                    ตั้งรหัสผ่านใหม่สำหรับ <strong>{email}</strong>{" "}
-                    ระบบจะออกจากระบบในอุปกรณ์อื่นทั้งหมด
-                  </p>
-                )}
-              </header>
-              {status && (
-                <p role="status" className="message authNotice">
-                  {status}
-                </p>
-              )}
-              {error && (
-                <p role="alert" className="message authError">
-                  {error}
-                </p>
-              )}
-
-              {forgotStep === "email" && (
-                <form className="authForm" onSubmit={handleForgotEmail}>
-                  <div className="authField">
-                    <label htmlFor="forgot-email">อีเมล</label>
-                    <input
-                      id="forgot-email"
-                      name="email"
-                      type="email"
-                      autoComplete="email"
-                      defaultValue={email}
-                      required
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="primary authSubmit"
-                    disabled={busy}
-                  >
-                    ส่งรหัส 6 หลัก
-                    <ArrowRightIcon weight="bold" aria-hidden="true" />
-                  </button>
-                </form>
-              )}
-
-              {forgotStep === "code" && (
-                <form className="authForm" onSubmit={handleForgotCode}>
-                  <div className="authField">
-                    <label htmlFor="forgot-code">รหัสยืนยัน 6 หลัก</label>
-                    <input
-                      id="forgot-code"
-                      name="code"
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]{6}"
-                      maxLength={6}
-                      autoComplete="one-time-code"
-                      placeholder="000000"
-                      className="codeInput"
-                      required
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="primary authSubmit"
-                    disabled={busy}
-                  >
-                    ถัดไป
-                    <ArrowRightIcon weight="bold" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary authSecondary"
-                    disabled={busy}
-                    onClick={() => {
-                      setForgotStep("email");
-                      setError("");
-                      setStatus("");
-                    }}
-                  >
-                    เปลี่ยนอีเมลหรือขอรหัสใหม่
-                  </button>
-                </form>
-              )}
-
-              {forgotStep === "password" && (
-                <form className="authForm" onSubmit={handleForgotReset}>
-                  <div className="authField">
-                    <label htmlFor="reset-password">รหัสผ่านใหม่</label>
-                    <div className="passwordControl">
-                      <input
-                        id="reset-password"
-                        name="password"
-                        type={showPassword ? "text" : "password"}
-                        autoComplete="new-password"
-                        minLength={8}
-                        maxLength={256}
-                        required
-                      />
-                      <button
-                        type="button"
-                        className="passwordToggle"
-                        aria-label={
-                          showPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"
-                        }
-                        aria-pressed={showPassword}
-                        onClick={() => setShowPassword((value) => !value)}
-                      >
-                        {showPassword ? (
-                          <EyeSlashIcon size={20} aria-hidden="true" />
-                        ) : (
-                          <EyeIcon size={20} aria-hidden="true" />
-                        )}
-                      </button>
-                    </div>
-                    <small className="fieldHint">อย่างน้อย 8 ตัวอักษร</small>
-                  </div>
-                  <button
-                    type="submit"
-                    className="primary authSubmit"
-                    disabled={busy}
-                  >
-                    บันทึกรหัสผ่านใหม่และเข้าสู่ระบบ
-                    <ArrowRightIcon weight="bold" aria-hidden="true" />
-                  </button>
-                </form>
-              )}
-
-              <div className="authLinks">
-                <button
-                  type="button"
-                  className="textLink"
-                  onClick={() => switchMode("signin")}
-                >
-                  กลับไปหน้าเข้าสู่ระบบ
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+            </div>
+          </>
+        )}
       </div>
     </>
   );

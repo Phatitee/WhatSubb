@@ -1,4 +1,9 @@
-import { isValidStoredBill, type Bill, type CustomDueDate } from "./bills";
+import {
+  isValidStoredBill,
+  type Bill,
+  type BillCategory,
+  type CustomDueDate,
+} from "./bills";
 
 export class ApiError extends Error {
   constructor(
@@ -15,6 +20,17 @@ export interface AccountProfile {
   name: string;
   emailVerified: boolean;
   timezone: string;
+  remindersEnabled?: boolean;
+}
+
+export interface PaymentRecord {
+  id: string;
+  subscriptionId: string;
+  scheduledDueDate: string | null;
+  paidOn: string;
+  amountInMinorUnits: number;
+  currency: "THB" | "USD";
+  createdAt: string;
 }
 
 export async function api(
@@ -22,6 +38,7 @@ export async function api(
   method = "GET",
   body?: object,
   version?: number,
+  extraHeaders?: Record<string, string>,
 ) {
   const response = await fetch("/api/v1" + path, {
     method,
@@ -30,6 +47,7 @@ export async function api(
     headers: {
       ...(body && { "Content-Type": "application/json" }),
       ...(version !== undefined && { "If-Match": '"' + version + '"' }),
+      ...extraHeaders,
     },
     body: body && JSON.stringify(body),
   });
@@ -52,8 +70,13 @@ export type ApiSubscriptionRow = {
   amountInMinorUnits: number;
   currency: Bill["currency"];
   cycle: Bill["cycle"];
+  category?: BillCategory;
+  logo?: string | null;
+  remindersEnabled?: boolean;
+  reminderOffsets?: number[];
   nextBillingDate?: string | null;
   nextBillingDateSource?: string | null;
+  billingAnchorDay?: number | null;
   trialEndDate?: string | null;
   cycleInterval?: number | null;
   installmentsTotal?: number | null;
@@ -76,6 +99,15 @@ export function accountBill(row: ApiSubscriptionRow): TrackerBill {
     currency: row.currency,
     cycle: row.cycle,
     nextBillingDate: row.nextBillingDate ?? "",
+    ...(row.category !== undefined ? { category: row.category } : {}),
+    ...(row.logo !== undefined ? { logo: row.logo } : {}),
+    ...(row.remindersEnabled !== undefined
+      ? { remindersEnabled: row.remindersEnabled }
+      : {}),
+    ...(row.reminderOffsets !== undefined
+      ? { reminderOffsets: row.reminderOffsets }
+      : {}),
+    ...(row.billingAnchorDay != null ? { billingAnchorDay: row.billingAnchorDay } : {}),
     ...(row.trialEndDate ? { trialEndDate: row.trialEndDate } : {}),
     ...(row.cycleInterval != null ? { cycleInterval: row.cycleInterval } : {}),
     ...(row.installmentsTotal != null
