@@ -171,4 +171,13 @@ describe("OCR adapter & C-32 synthetic evaluation harness", () => {
       }),
     ).toThrow(/cannot be called when NODE_ENV=test/);
   });
+
+  it("refuses the live provider in CI even when credentials are present", () => {
+    expect(() => ocrExtractorFromEnv({
+      CI: "true",
+      NODE_ENV: "production",
+      RECEIPT_OCR_PROVIDER: "gemini",
+      GEMINI_API_KEY: "dummy-key",
+    })).toThrow(/cannot be called in CI/);
+  });
 });

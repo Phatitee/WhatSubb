@@ -52,6 +52,7 @@ import { API_OPTIONS, type ApiOptions, transaction } from "../shared";
 import {
   hydrateSubscriptionRow,
   loadOwnedSubscription,
+  resolveBillingAnchorDay,
   subscriptionColumns,
   type SubscriptionRow,
 } from "../tracker";
@@ -1945,8 +1946,9 @@ export class ReceiptOcrService {
             account_id, name, amount_in_minor_units, currency, cycle,
             category, logo, reminders_enabled,
             next_billing_date, next_billing_date_source, trial_end_date,
-            cycle_interval, installments_total, installments_paid, variable_recent_amounts
-          ) VALUES ($1,$2,$3,$4,$5,$6,NULL,true,$7,$8,$9,$10,$11,$12,$13)
+            cycle_interval, installments_total, installments_paid, variable_recent_amounts,
+            billing_anchor_day
+          ) VALUES ($1,$2,$3,$4,$5,$6,NULL,true,$7,$8,$9,$10,$11,$12,$13,$14)
           RETURNING ${subscriptionColumns}`,
           [
             accountId,
@@ -1962,6 +1964,7 @@ export class ReceiptOcrService {
             data.installmentsTotal,
             data.installmentsPaid,
             data.variableRecentAmounts,
+            resolveBillingAnchorDay(data.nextBillingDate, data.cycle),
           ],
         );
         const created = createdRes.rows[0];
@@ -2012,8 +2015,9 @@ export class ReceiptOcrService {
                installments_total = $12,
                installments_paid = $13,
                variable_recent_amounts = $14,
+               billing_anchor_day = $15,
                version = version + 1,
-               updated_at = $15
+               updated_at = $16
            WHERE account_id = $1 AND id = $2
            RETURNING ${subscriptionColumns}`,
           [
@@ -2031,6 +2035,7 @@ export class ReceiptOcrService {
             data.installmentsTotal,
             data.installmentsPaid,
             data.variableRecentAmounts,
+            resolveBillingAnchorDay(data.nextBillingDate, data.cycle, current),
             now,
           ],
         );

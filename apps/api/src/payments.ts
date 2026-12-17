@@ -19,12 +19,12 @@ import type { Request, Response } from "express";
 import type { PoolClient } from "pg";
 import {
   advanceDueDate,
-  getNextDueAmountInMinorUnits,
   getNextDueDate,
   isBillClosed,
   isValidBillingDate,
   isValidMinorAmount,
   maxVariableRecentAmounts,
+  occurrenceAmountInMinorUnits,
 } from "../../../lib/bills";
 import { Identity } from "./identity";
 import { syncSubscriptionReminders, todayInTimeZone } from "./reminders";
@@ -256,6 +256,7 @@ export class PaymentsController {
         amountInMinorUnits: current.amountInMinorUnits,
         cycle: current.cycle,
         nextBillingDate: current.nextBillingDate ?? "",
+        billingAnchorDay: current.billingAnchorDay ?? undefined,
         trialEndDate: current.trialEndDate ?? undefined,
         cycleInterval: current.cycleInterval ?? undefined,
         installmentsTotal: current.installmentsTotal ?? undefined,
@@ -266,7 +267,7 @@ export class PaymentsController {
 
       const derivedDueDate =
         current.cycle === "custom_dates"
-          ? (current.nextBillingDate ?? getNextDueDate(cycleBill, todayLocal))
+          ? getNextDueDate(cycleBill, todayLocal)
           : current.nextBillingDate;
 
       const scheduledDueDate = requestedDueDate ?? derivedDueDate;
@@ -325,9 +326,8 @@ export class PaymentsController {
       }
 
       const defaultAmount =
-        current.cycle === "custom_dates"
-          ? getNextDueAmountInMinorUnits(cycleBill, scheduledDueDate ?? todayLocal) ||
-            current.amountInMinorUnits
+        current.cycle === "custom_dates" && scheduledDueDate
+          ? occurrenceAmountInMinorUnits(cycleBill, scheduledDueDate)
           : current.amountInMinorUnits;
       const amountInMinorUnits =
         (body.amountInMinorUnits as number | undefined) ?? defaultAmount;

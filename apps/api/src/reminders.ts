@@ -5,6 +5,7 @@ import {
   getNextDueAmountInMinorUnits,
   getNextDueDate,
   isBillClosed,
+  nextCustomOccurrence,
   type BillingCycle,
   type CustomDueDate,
 } from "../../../lib/cycles";
@@ -182,7 +183,13 @@ export async function syncSubscriptionReminders(
   accountId: string,
   subscriptionId: string,
   now: Date,
+  mode: "mutation" | "worker" = "mutation",
 ): Promise<void> {
+  // Serialize reconciliation with changes to this bill and its reminder settings.
+  await db.query(
+    "SELECT id FROM subscriptions WHERE account_id = $1 AND id = $2 FOR NO KEY UPDATE",
+    [accountId, subscriptionId],
+  );
   const { rows } = await db.query<{
     timezone: string;
     account_reminders_enabled: boolean;
@@ -216,6 +223,7 @@ export async function syncSubscriptionReminders(
   );
   if (!rows.length) return;
   const row = rows[0];
+  if (mode === "worker" && row.cycle !== "custom_dates") return;
 
   const desired: {
     targetKind: "due_date" | "trial_end";
@@ -251,6 +259,12 @@ export async function syncSubscriptionReminders(
         : [...DEFAULT_REMINDER_OFFSETS];
 
       const todayLocal = todayInTimeZone(now, row.timezone);
+      const sendHour = Number(row.reminder_send_hour);
+      const todaySend = localDateTimeToUtc(todayLocal, sendHour, 0, row.timezone);
+      const firstSendDate =
+        todaySend < now || (mode === "worker" && todaySend.getTime() === now.getTime())
+          ? addDaysIso(todayLocal, 1)
+          : todayLocal;
       const targets: { targetKind: "due_date" | "trial_end"; targetDate: string }[] =
         [];
       const nextDue = getNextDueDate(cycleBill, todayLocal);
@@ -263,10 +277,22 @@ export async function syncSubscriptionReminders(
 
       for (const target of targets) {
         for (const daysBefore of offsets) {
-          const sendDate = addDaysIso(target.targetDate, -daysBefore);
+          let targetDate = target.targetDate;
+          if (customDates && target.targetKind === "due_date") {
+            // Each lead time can reach a different custom charge. Start at the
+            // first charge whose reminder can still be sent at the local hour.
+            const earliest = addDaysIso(firstSendDate, daysBefore);
+            const occurrence = nextCustomOccurrence(
+              customDates,
+              earliest > targetDate ? earliest : targetDate,
+            );
+            if (!occurrence) continue;
+            targetDate = occurrence.date;
+          }
+          const sendDate = addDaysIso(targetDate, -daysBefore);
           const scheduledFor = localDateTimeToUtc(
             sendDate,
-            Number(row.reminder_send_hour),
+            sendHour,
             0,
             row.timezone,
           );
@@ -275,14 +301,14 @@ export async function syncSubscriptionReminders(
           }
           desired.push({
             targetKind: target.targetKind,
-            targetDate: target.targetDate,
+            targetDate,
             daysBefore,
             scheduledFor,
             idempotencyKey: reminderIdempotencyKey(
               accountId,
               subscriptionId,
               target.targetKind,
-              target.targetDate,
+              targetDate,
               daysBefore,
             ),
           });
@@ -291,15 +317,18 @@ export async function syncSubscriptionReminders(
     }
   }
 
-  const desiredKeys = desired.map((item) => item.idempotencyKey);
-  await db.query(
-    `UPDATE reminder_jobs
-     SET status = 'cancelled', updated_at = $3
-     WHERE account_id = $1 AND subscription_id = $2
-       AND status = 'pending'
-       AND NOT (idempotency_key = ANY($4::text[]))`,
-    [accountId, subscriptionId, now, desiredKeys],
-  );
+  // A worker batch can leave other due offsets unclaimed. Let those jobs
+  // reach dispatch validation rather than cancelling them during a refill.
+  if (mode === "mutation") {
+    await db.query(
+      `UPDATE reminder_jobs
+       SET status = 'cancelled', updated_at = $3
+       WHERE account_id = $1 AND subscription_id = $2
+         AND status = 'pending'
+         AND NOT (idempotency_key = ANY($4::text[]))`,
+      [accountId, subscriptionId, now, desired.map((item) => item.idempotencyKey)],
+    );
+  }
 
   for (const job of desired) {
     await db.query(
@@ -361,15 +390,30 @@ export async function processDueReminders(
   const leaseUntil = new Date(now.getTime() + leaseSeconds * 1000);
 
   // Ambiguous expired leases must not be blindly resent.
-  await pool.query(
-    `UPDATE reminder_jobs
-     SET status = 'unknown',
-         lease_until = NULL,
-         last_error = coalesce(last_error, 'dispatch_lease_expired'),
-         updated_at = $1
-     WHERE status = 'dispatching' AND lease_until <= $1`,
+  const { rows: expiredCustomBills } = await pool.query<{
+    account_id: string;
+    subscription_id: string;
+  }>(
+    `WITH expired AS (
+       UPDATE reminder_jobs
+       SET status = 'unknown',
+           lease_until = NULL,
+           last_error = coalesce(last_error, 'dispatch_lease_expired'),
+           updated_at = $1
+       WHERE status = 'dispatching' AND lease_until <= $1
+       RETURNING account_id, subscription_id
+     )
+     SELECT DISTINCT e.account_id, e.subscription_id
+     FROM expired e
+     JOIN subscriptions s ON s.account_id = e.account_id AND s.id = e.subscription_id
+     WHERE s.cycle = 'custom_dates'`,
     [now],
   );
+  for (const bill of expiredCustomBills) {
+    await transaction(pool, (db) =>
+      syncSubscriptionReminders(db, bill.account_id, bill.subscription_id, now, "worker"),
+    );
+  }
 
   const claimed = await transaction(pool, async (db) => {
     const { rows } = await db.query<{
@@ -450,6 +494,36 @@ export async function processDueReminders(
     );
 
     const row = state.rows[0];
+    const finish = async (
+      status: "sent" | "cancelled" | "failed" | "unknown",
+      providerMessageId: string | null = null,
+      error: string | null = null,
+    ) => {
+      const record = (db: Pool | PoolClient) =>
+        db.query(
+          `UPDATE reminder_jobs
+           SET status = $2,
+               sent_at = CASE WHEN $2 = 'sent' THEN $3::timestamptz ELSE NULL END,
+               lease_until = NULL,
+               provider_message_id = $4,
+               last_error = $5,
+               updated_at = $3
+           WHERE id = $1 AND status = 'dispatching'`,
+          [job.id, status, now, providerMessageId, error],
+        );
+
+      if (row?.cycle === "custom_dates") {
+        // Commit the dispatch result and the next reminder together.
+        await transaction(pool, async (db) => {
+          await syncSubscriptionReminders(db, job.account_id, job.subscription_id, now, "worker");
+          await record(db);
+        });
+      } else {
+        await record(pool);
+      }
+      summary[status]++;
+    };
+
     let stillValid = false;
     let amountInMinorUnits = 0;
 
@@ -473,11 +547,17 @@ export async function processDueReminders(
         const todayLocal = todayInTimeZone(now, row.timezone);
         if (job.target_kind === "due_date") {
           const currentDue = getNextDueDate(cycleBill, todayLocal);
-          stillValid = currentDue === job.target_date;
-          amountInMinorUnits = getNextDueAmountInMinorUnits(
-            cycleBill,
-            todayLocal,
-          );
+          if (customDates) {
+            const occurrence = nextCustomOccurrence(customDates, job.target_date);
+            stillValid = currentDue !== null &&
+              job.target_date >= currentDue &&
+              job.target_date >= todayLocal &&
+              occurrence?.date === job.target_date;
+            amountInMinorUnits = occurrence?.amountInMinorUnits ?? 0;
+          } else {
+            stillValid = currentDue === job.target_date;
+            amountInMinorUnits = getNextDueAmountInMinorUnits(cycleBill, todayLocal);
+          }
         } else {
           stillValid = row.trial_end_date === job.target_date;
           amountInMinorUnits = row.amount_in_minor_units;
@@ -486,16 +566,11 @@ export async function processDueReminders(
     }
 
     if (!stillValid || !row) {
-      await pool.query(
-        `UPDATE reminder_jobs
-         SET status = 'cancelled', lease_until = NULL, updated_at = $2
-         WHERE id = $1 AND status = 'dispatching'`,
-        [job.id, now],
-      );
-      summary.cancelled++;
+      await finish("cancelled");
       continue;
     }
 
+    let messageId: string | null;
     try {
       const result = await sendEmail(
         formatReminderEmail({
@@ -509,18 +584,7 @@ export async function processDueReminders(
           idempotencyKey: job.idempotency_key,
         }),
       );
-      await pool.query(
-        `UPDATE reminder_jobs
-         SET status = 'sent',
-             sent_at = $2,
-             provider_message_id = $3,
-             lease_until = NULL,
-             last_error = NULL,
-             updated_at = $2
-         WHERE id = $1 AND status = 'dispatching'`,
-        [job.id, now, result?.messageId ?? null],
-      );
-      summary.sent++;
+      messageId = result?.messageId ?? null;
     } catch (error) {
       const errName = error instanceof Error ? error.name : "";
       const errMsg = (error instanceof Error ? error.message : String(error)).slice(
@@ -531,19 +595,10 @@ export async function processDueReminders(
         errName === "TimeoutError" ||
         errName === "AbortError" ||
         /timeout|aborted|ECONNRESET/i.test(errMsg);
-      const nextStatus = isAmbiguousTimeout ? "unknown" : "failed";
-      await pool.query(
-        `UPDATE reminder_jobs
-         SET status = $2,
-             lease_until = NULL,
-             last_error = $3,
-             updated_at = $4
-         WHERE id = $1 AND status = 'dispatching'`,
-        [job.id, nextStatus, errMsg, now],
-      );
-      if (nextStatus === "unknown") summary.unknown++;
-      else summary.failed++;
+      await finish(isAmbiguousTimeout ? "unknown" : "failed", null, errMsg);
+      continue;
     }
+    await finish("sent", messageId);
   }
 
   return summary;

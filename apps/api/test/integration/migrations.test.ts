@@ -92,7 +92,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881609000_payments" },
       { name: "1795881610000_reminders" },
       { name: "1795881611000_deletion_audit_logs" },
-      { name: "1795881612000_receipt_ocr" },
+      { name: "1795881612000_billing_anchor_day" },
+      { name: "1795881613000_receipt_ocr" },
     ]);
   });
 
@@ -149,7 +150,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
           version: 1,
         },
       ]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(13);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(14);
       const { rows: offsetRows } = await upgradeClient.query(
         "SELECT days_before FROM reminder_offsets WHERE account_id = $1 ORDER BY subscription_id",
         [id],
@@ -192,14 +193,19 @@ describe("Phase 2 PostgreSQL migrations", () => {
       );
 
       await migrate("legacy_trial_test");
-      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(13);
+      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(14);
       const { rows } = await legacyClient.query(
-        `SELECT name, next_billing_date::text, trial_end_date::text
+        `SELECT name, next_billing_date::text, trial_end_date::text, billing_anchor_day
          FROM subscriptions WHERE account_id = $1`,
         [account],
       );
       expect(rows).toEqual([
-        { name: "Legacy trial", next_billing_date: "2026-12-10", trial_end_date: "2026-12-20" },
+        {
+          name: "Legacy trial",
+          next_billing_date: "2026-12-10",
+          trial_end_date: "2026-12-20",
+          billing_anchor_day: 10,
+        },
       ]);
 
       await expect(legacyClient.query(

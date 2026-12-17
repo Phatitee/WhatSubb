@@ -1,8 +1,4 @@
-import {
-  DeterministicFakeOcrExtractor,
-  GeminiVisionOcrExtractor,
-  type OcrExtractor,
-} from "../apps/api/src/receipts/ocr-adapter";
+import { ocrExtractorFromEnv, type OcrExtractor } from "../apps/api/src/receipts/ocr-adapter";
 import {
   buildSyntheticDocumentBytes,
   SYNTHETIC_RECEIPT_EVAL_SET,
@@ -24,26 +20,10 @@ function pct(value: number | null): string {
 
 function selectExtractor(args: string[]): OcrExtractor {
   const providerArg = args.find((a) => a.startsWith("--provider="))?.split("=")[1];
-  const provider = (providerArg ?? process.env.RECEIPT_OCR_PROVIDER ?? "fake")
-    .trim()
-    .toLowerCase();
-
-  if (provider === "fake") {
-    return new DeterministicFakeOcrExtractor();
-  }
-  if (provider === "gemini") {
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!apiKey) {
-      throw new Error(
-        "GEMINI_API_KEY is required when running eval with --provider=gemini",
-      );
-    }
-    return new GeminiVisionOcrExtractor({
-      apiKey,
-      modelId: process.env.RECEIPT_OCR_MODEL || "gemini-2.5-flash",
-    });
-  }
-  throw new Error(`Unsupported eval provider: ${provider}`);
+  return ocrExtractorFromEnv({
+    ...process.env,
+    RECEIPT_OCR_PROVIDER: providerArg ?? process.env.RECEIPT_OCR_PROVIDER,
+  });
 }
 
 export async function runReceiptEvaluation(extractor: OcrExtractor) {
@@ -51,11 +31,13 @@ export async function runReceiptEvaluation(extractor: OcrExtractor) {
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
 
-  for (const fixture of SYNTHETIC_RECEIPT_EVAL_SET) {
-    const { bytes, mimeType } = buildSyntheticDocumentBytes(
-      fixture.format,
-      fixture.syntheticText,
+  const documents = extractor.providerName === "gemini"
+    ? await (await import("../eval/receipts/render")).renderSyntheticReceipts(SYNTHETIC_RECEIPT_EVAL_SET)
+    : SYNTHETIC_RECEIPT_EVAL_SET.map(({ format, syntheticText }) =>
+      buildSyntheticDocumentBytes(format, syntheticText),
     );
+  for (const [index, fixture] of SYNTHETIC_RECEIPT_EVAL_SET.entries()) {
+    const { bytes, mimeType } = documents[index];
     const fileCheck = validateDocumentBytes(bytes);
     if (!fileCheck.ok) {
       throw new Error(`Fixture ${fixture.id} failed file validation: ${fileCheck.reason}`);
@@ -164,7 +146,7 @@ async function main() {
   }
   console.log("");
   console.log(
-    "Live user fix-rate metric: tracked per account in candidate_decisions and exposed via GET /api/v1/receipts/metrics.",
+    `Reference fix rate: ${pct(report.referenceFixRate)} of reviewable fields need correction. Actual user corrections are reported by GET /api/v1/receipts/metrics.`,
   );
 }
 

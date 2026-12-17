@@ -314,6 +314,7 @@ describe("C-32 receipt evaluation & user fix-rate metrics", () => {
     expect(report.hallucinationCount).toBe(1);
     expect(report.correctEmptyRate).toBe(0.75); // 3 correct empty / 4 total empty
     expect(report.overallAccuracy).toBe(0.9375); // 15 / 16
+    expect(report.referenceFixRate).toBe(0.0714); // 1 edit across 14 reviewable fields
     expect(report.byLanguage.th.overallAccuracy).toBe(1);
     expect(report.byLanguage.en.overallAccuracy).toBe(0.875);
   });

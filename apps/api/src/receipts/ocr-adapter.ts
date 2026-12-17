@@ -510,7 +510,7 @@ export interface GeminiOcrConfig {
 
 /**
  * Production vision-capable OCR provider using Gemini 2.5 Flash (native JPEG, PNG, and PDF).
- * Never invoked in tests or CI unless RECEIPT_OCR_PROVIDER=gemini and GEMINI_API_KEY are set.
+ * The environment factory disables the live provider in tests and CI.
  * Estimated cost: ~$0.0004–$0.001 per single-page receipt/PDF (paid Gemini API tier with non-training terms).
  */
 export class GeminiVisionOcrExtractor implements OcrExtractor {
@@ -615,6 +615,9 @@ export function ocrExtractorFromEnv(
   if (provider === "gemini") {
     if (env.NODE_ENV === "test") {
       throw new Error("Real Gemini OCR provider cannot be called when NODE_ENV=test");
+    }
+    if (env.CI && env.CI !== "false" && env.CI !== "0") {
+      throw new Error("Real Gemini OCR provider cannot be called in CI");
     }
     const apiKey = env.GEMINI_API_KEY?.trim();
     if (!apiKey) {

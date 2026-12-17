@@ -157,4 +157,14 @@ test("the landing example, login, and app stay within a narrow dark viewport", a
   expect(await billRow.evaluate((row) => row.scrollWidth)).toBeLessThanOrEqual(
     await billRow.evaluate((row) => row.clientWidth),
   );
+
+  // Bill cards keep their inner padding: logo and delete button never touch the card edges
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 640 });
+    const cardRect = (await billRow.boundingBox())!;
+    const logoRect = (await billRow.locator(".pulse-logo").first().boundingBox())!;
+    const deleteRect = (await billRow.getByRole("button", { name: /^Delete / }).boundingBox())!;
+    expect(logoRect.x - cardRect.x).toBeGreaterThanOrEqual(12);
+    expect(cardRect.x + cardRect.width - (deleteRect.x + deleteRect.width)).toBeGreaterThanOrEqual(12);
+  }
 });

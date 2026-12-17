@@ -1,3 +1,5 @@
+> [WhatSubb Roadmap](../whatsubb-roadmap.md) ใช้แทนแผนฉบับนี้แล้ว เอกสารนี้เก็บไว้อ้างอิงย้อนหลัง
+
 # WhatSubb · สถาปัตยกรรม Phase 2
 **บัญชี ใช้หลายเครื่อง ย้ายข้อมูล ลบข้อมูล และอีเมลเตือน**
 
@@ -45,7 +47,7 @@ flowchart LR
 |---|---|
 | `accounts` | อีเมล (unique ไม่สนตัวพิมพ์), `email_verified_at`, `email_verified`, `display_name`, `password_hash` (scrypt), `google_sub` (unique), `consent_accepted_at`, `timezone` ค่าเริ่มต้น `Asia/Bangkok` |
 | `auth_codes`, `oauth_states` | รหัส 6 หลักแบบ digest สำหรับยืนยันอีเมลและรีเซ็ตรหัสผ่าน อายุ 10 นาที รหัสยืนยันผูกรหัสผ่านและชื่อที่รอยืนยันกับ token ใน cookie ของเบราว์เซอร์ที่สมัคร และ state ของ Google OAuth ซึ่งเก็บ `consent_accepted` ว่าผู้ใช้ยอมรับข้อกำหนดก่อนกดสมัครด้วย Google หรือไม่ |
-| `subscriptions` | ชื่อ, `amount_in_minor_units`, `currency` THB/USD, `cycle` ทุกแบบของ C-03 พร้อม `cycle_interval`, `installments_total`, `installments_paid`, `variable_recent_amounts`, `category` (C-05 ค่าเริ่มต้น `other`), `logo` (`si:<slug>` / `domain:<host>` / `null`), `reminders_enabled`, `next_billing_date` และที่มาของวัน, `trial_end_date` (trigger ปฏิเสธการบันทึกที่ทำให้หลัง `next_billing_date` แถวเดิมที่ผิดกติกายังเก็บไว้), `version` |
+| `subscriptions` | ชื่อ, `amount_in_minor_units`, `currency` THB/USD, `cycle` ทุกแบบของ C-03 พร้อม `cycle_interval`, `installments_total`, `installments_paid`, `variable_recent_amounts`, `category` (C-05 ค่าเริ่มต้น `other`), `logo` (`si:<slug>` / `domain:<host>` / `null`), `reminders_enabled`, `next_billing_date` และที่มาของวัน, `billing_anchor_day` (วันที่ตั้งต้นของรอบ ใช้เลื่อนรอบโดยไม่เลื่อนวันหลังเดือนที่สั้นกว่า), `trial_end_date` (trigger ปฏิเสธการบันทึกที่ทำให้หลัง `next_billing_date` แถวเดิมที่ผิดกติกายังเก็บไว้), `version` |
 | `subscription_custom_dates` | เดือน วัน และยอดของรอบ `custom_dates` ลบตามรายการ |
 | `payments` | ประวัติยืนยันจ่ายต่อรายการ (C-08) เก็บ `scheduled_due_date`, `paid_on`, `amount_in_minor_units`, `currency`, `idempotency_key` และ snapshot สถานะก่อนจ่ายสำหรับ undo พร้อม unique key ต่อรอบ |
 | `reminder_offsets`, `reminder_jobs` | ช่วงเตือนต่อรายการ (ค่าเริ่มต้น 3 วัน รองรับหลายช่วงสำหรับ C-21) และคิวงานเตือนแบบ idempotent ต่อ `(account_id, subscription_id, target_kind, target_date, days_before)` พร้อม lease |
@@ -84,7 +86,7 @@ migration ใหม่ต้องเพิ่มคอลัมน์ก่อ�
 | `GET/POST /subscriptions/:id/payments`, `POST /subscriptions/:id/payments/undo`, `DELETE /subscriptions/:id/payments/:paymentId` | ประวัติการจ่าย ยืนยันจ่ายแบบ idempotent ต่อรอบ เลื่อนวันครบกำหนดจากรอบเดิม ยกเลิกการจ่ายล่าสุด และซิงก์งานเตือนในธุรกรรมเดียว | C-08, C-15 |
 | `GET/POST /cars`, `PATCH/DELETE /cars/:id` | รถและการสร้างรายการ ตรอ. อัตโนมัติ | C-10 ถึง C-14 |
 | `POST /imports/legacy/preview`, `POST /imports/legacy` | ตรวจข้อมูลฝั่ง server ทั้งสองครั้ง idempotency key ซ้ำแต่เนื้อหาต่างตอบ conflict คืนผลรายแถว | C-18 |
-| `GET/PUT /subscriptions/:id/reminders` | ดูงานเตือน ตั้งช่วงเตือนหลายช่วงหรือปิดเตือนรายการ | C-20, C-21 |
+| `GET/PUT /subscriptions/:id/reminders` | ดูงานเตือน ตั้งช่วงเตือนหลายช่วงหรือปิดเตือนรายการ (`PUT` รับ `{ remindersEnabled?, reminderOffsets? }`) | C-20, C-21 |
 | `GET /logos?domain=<host>` | ดึงและแคชโลโก้ฝั่ง server ผ่าน HTTPS เท่านั้น ป้องกัน SSRF ล้าง SVG เฉพาะผู้ใช้ที่เข้าสู่ระบบและจำกัดอัตรา | Logos |
 | `POST /reminders/unsubscribe` | ใช้ token เฉพาะวัตถุประสงค์ ไม่เปิดเผยข้อมูลบัญชี | C-21 |
 | `DELETE /subscriptions/:id`, `DELETE /me/data`, `DELETE /me` | ลบรายการ ลบข้อมูลทั้งหมดของบัญชี หรือลบบัญชีพร้อมปิดทุก session หยุดงานเตือน และบันทึก audit log แบบไม่มี PII | C-19 |

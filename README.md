@@ -1,104 +1,106 @@
 # WhatSubb
 
-WhatSubb ช่วยรวมรายการสมัครสมาชิก ดูค่าใช้จ่ายเฉลี่ยต่อเดือนแยกตามสกุลเงิน และเห็นบิลที่ใกล้ถึงกำหนด เวอร์ชันปัจจุบันเป็น Next.js static web ที่รองรับมือถือและเดสก์ท็อป WhatSubb เป็นเว็บอย่างเดียว ไม่มีแอปมือถือแยก ขอบเขตงานทั้งหมดอยู่ใน [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit)
+WhatSubb tracks subscriptions and recurring bills. The Schedule shows upcoming charges, monthly averages by currency, and a 12-month forecast. Bills is where you add, edit, and record payments. Calendar shows the full month, and Account holds reminder and data settings. The web app works on mobile and desktop.
 
-## เริ่มใช้งาน
+## Run locally
 
-ใช้ Node.js 22 ตาม [GitHub Actions](.github/workflows/quality.yml) แล้วรันจากราก repository
+Use Node.js 22 and a local PostgreSQL database. Run from the repository root.
 
 ```bash
 npm ci
-npm run dev
+export DATABASE_URL=postgresql://127.0.0.1:5432/whatsubb
+export WEB_ORIGIN=http://127.0.0.1:3001
+export MAIL_FROM=noreply@whatsubb.local
+export MAIL_OUTBOX_DIR=/tmp/whatsubb-outbox
+
+npm run db:migrate
+npm run build
+SERVE_WEB=1 npm run api:start
 ```
 
-เปิด `http://localhost:3000` สำหรับหน้าแรก (`/`) หรือ `http://localhost:3000/login/` สำหรับสมัครสมาชิกและเข้าสู่ระบบ เมื่อเข้าสู่ระบบแล้วจะไปที่ `/app/` ส่วน `/tracker/` จะส่งต่อไปที่ `/app/` อัตโนมัติ มีหน้าร่าง `/terms/` และ `/privacy/` สำหรับดู static build ใช้ `npm run build` แล้ว `npm start`
+Set `DATABASE_URL` to your development database. Open [the local sign-in page](http://127.0.0.1:3001/login/) to create an account. The six-digit verification code appears in the local outbox. After sign-in, the app opens at `/app/`. The legacy `/tracker/` URL redirects there.
 
-## รัน API บัญชีและ Tracker
+Run `npm run dev` for the Next.js development server on port 3000. To use signed-in routes with hot reload, proxy `/api/v1/` to the API from the same origin and set `WEB_ORIGIN` to that origin. The API binds to `127.0.0.1:3001` by default. Use `API_HOST` and `API_PORT` to change the bind address. If a reverse proxy rewrites forwarding headers, set `TRUSTED_PROXY` to its IP address or CIDR.
 
-ใช้ PostgreSQL และอีเมล ตั้ง `DATABASE_URL`, `MAIL_FROM`, `WEB_ORIGIN` และเลือกวิธีส่งอีเมลอย่างใดอย่างหนึ่ง:
-- โหมดเครื่องท้องถิ่น / dry-run (ไม่ส่งอีเมลจริง): ตั้ง `MAIL_OUTBOX_DIR=/path/to/outbox` เพื่อเขียนอีเมลเป็นไฟล์ `.json` และ `outbox.jsonl`
-- Production (Brevo HTTP API): ตั้ง `BREVO_API_KEY`
-- SMTP sandbox (เช่น Mailpit): ตั้ง `SMTP_URL`
+### Email and sign-in
 
-หากต้องการเปิดเข้าสู่ระบบด้วย Google ให้ตั้ง `GOOGLE_CLIENT_ID` และ `GOOGLE_CLIENT_SECRET` (Redirect URI ใช้ `<WEB_ORIGIN>/api/v1/auth/google/callback`) จากนั้นรัน `npm run db:migrate` และ `npm run api:start` โดยปริยาย API ฟังที่ `127.0.0.1:3001/api/v1` เปลี่ยนได้ด้วย `API_HOST` และ `API_PORT` เมื่อวางหลัง reverse proxy ให้ส่ง `/api/v1/` จาก origin เดียวกันผ่าน HTTPS หากต้องจำกัดคำขอตาม IP ของผู้ใช้ ให้ตั้ง `TRUSTED_PROXY` เป็น IP/CIDR ของ proxy ที่เขียน forwarded headers ใหม่
-
-สำหรับทดลองในเครื่อง ให้รัน `npm run build` แล้วใช้ `SERVE_WEB=1 WEB_ORIGIN=http://127.0.0.1:3001 MAIL_FROM=noreply@whatsubb.local MAIL_OUTBOX_DIR=/tmp/whatsubb-outbox npm run api:start` หลังตั้งค่า PostgreSQL ข้างต้น เปิด `http://127.0.0.1:3001/` เพื่อดูหน้าแรก หรือ `http://127.0.0.1:3001/login/` เพื่อสมัครสมาชิก อ่านรหัส 6 หลักจากไฟล์ใน `MAIL_OUTBOX_DIR` แล้วเข้าสู่ระบบไปที่ `/app/`
-
-### เส้นทาง API (`/api/v1`)
-
-- **Auth & Account (C-16, C-19)**: `POST /auth/signup`, `POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/login`, `POST /auth/forgot-password`, `POST /auth/verify-reset-code`, `POST /auth/reset-password`, `GET /auth/google`, `GET /auth/google/callback`, `POST /auth/logout`, `GET /me`, `PATCH /me` (`timezone`, `remindersEnabled`), `DELETE /me/data` (ลบข้อมูลรายการทั้งหมดโดยคงบัญชี), `DELETE /me` (ลบบัญชี ปิดทุก session หยุดงานเตือน และปล่อยอีเมลให้สมัครใหม่ได้) ทุกคำขอที่เปลี่ยนข้อมูลต้องมี header `Origin` ตรงกับ `WEB_ORIGIN`
-- **Subscriptions & Categories (C-01–C-05)**: `GET /subscriptions` (รองรับกรอง `?category=<slug>` จาก `subscription`, `vehicle`, `home_utilities`, `insurance_health`, `education`, `installment`, `other` ค่าเริ่มต้น `other`), `POST /subscriptions`, `GET /subscriptions/:id`, `PATCH /subscriptions/:id`, `DELETE /subscriptions/:id` (แก้และลบต้องส่ง `If-Match` จาก `ETag` ล่าสุด ขาดได้ 428 รุ่นเก่าได้ 412 ไม่พบในบัญชีได้ 404) รองรับฟิลด์ `logo` (`si:<slug>`, `domain:<host>` หรือ `null`) และ `remindersEnabled` / `reminderOffsets`
-- **Confirm Paid & History (C-08)**: `GET /subscriptions/:id/payments`, `POST /subscriptions/:id/payments` (บันทึก `{ paidOn, amountInMinorUnits?, dueDate? }` แบบ idempotent ต่อรอบและเลื่อนวันครบกำหนดจากรอบเดิมพร้อม end-of-month clamp เช่น `2028-01-31` → `2028-02-29`), `POST /subscriptions/:id/payments/undo`, `DELETE /subscriptions/:id/payments/:paymentId` (ยกเลิกการจ่ายล่าสุดและคืนสถานะเดิม)
-- **Reminders (C-20, C-21-ready)**: `GET /subscriptions/:id/reminders`, `PUT /subscriptions/:id/reminders` (`{ enabled?, offsets? }` ค่าเริ่มต้น `[3]` วันก่อนครบกำหนด เวลา 09:00 น. ตามเขตเวลาของบัญชี)
-- **Logo Proxy**: `GET /logos?domain=<host>` (เฉพาะผู้ใช้ที่เข้าสู่ระบบ จำกัดอัตราคำขอ ดึงผ่าน HTTPS เท่านั้น บล็อก private/loopback/link-local IP ตอนเชื่อมต่อและทุก redirect สูงสุด 3 ครั้ง timeout 3 วินาที ขนาดไม่เกิน 200 KB เฉพาะรูปภาพและล้าง SVG แคชใน PostgreSQL พร้อม cache headers)
-- **Receipt Attachments, Email Forwarding & OCR (C-28..C-32)**: `GET /documents`, `POST /documents` (รับ JPEG/PNG/PDF ตรวจ magic bytes สูงสุด 10 MB และปฏิเสธ PDF เข้ารหัส/มี JavaScript), `GET /documents/:id`, `GET /documents/:id/content` (เฉพาะเจ้าของ พร้อม `nosniff` และ CSP sandbox), `POST /documents/:id/extract`, `DELETE /documents/:id`, `GET /receipt-address`, `POST /receipt-address/rotate`, `POST /receipt-address/disable`, `POST /receipt-address/enable`, `POST /receipt-ocr/consent`, `POST /inbound/email` (ตรวจลายเซ็น HMAC-SHA256 `X-WhatSubb-Signature` + `X-WhatSubb-Timestamp` รองรับ Cloudflare Email Worker และ Brevo ตรวจผู้ส่งที่ยืนยันแล้ว + SPF/DKIM/DMARC และกันซ้ำด้วย event/message-id/sha256), `GET /inbound/deliveries`, `GET /candidates`, `GET /candidates/:id`, `POST /candidates/:id/decision` (`create` / `update` / `skip` ในธุรกรรมเดียว), `GET /receipts/metrics`
-
-### การตั้งค่า Receipt OCR และอีเมลขาเข้า (C-28..C-32)
-
-- ที่เก็บไฟล์: `RECEIPT_STORAGE_DRIVER=local` (ค่าเริ่มต้น เก็บที่ `RECEIPT_STORAGE_DIR` หรือ `.data/receipts`), `memory`, หรือ `s3` สำหรับ S3/R2
-- รับอีเมลขาเข้า: ตั้ง `INBOUND_WEBHOOK_SECRET` และ `INBOUND_EMAIL_DOMAIN` (ใช้ Cloudflare Email Routing + Email Worker ส่ง payload เซ็นลายเซ็นมาที่ `POST /api/v1/inbound/email` หรือ `?provider=brevo`)
-- LLM OCR: ค่าเริ่มต้นใช้ `RECEIPT_OCR_PROVIDER=fake` สำหรับ dev/CI เมื่อต้องการเปิดใช้โมเดลจริงให้ตั้ง `RECEIPT_OCR_PROVIDER=gemini`, `GEMINI_API_KEY` และ `RECEIPT_OCR_MODEL=gemini-2.5-flash` (ไม่ถูกเรียกในเทสต์หรือ CI) ดูรายละเอียดและต้นทุนใน [Architecture Phase 4](outputs/whatsubb-phase-4-architecture.md)
-
-### การรันงานส่งอีเมลเตือน (C-20)
-
-- รันครั้งเดียว (เหมาะกับ **Render Cron Job** เช่นทุก 15 นาที `*/15 * * * *`): `npm run reminders:run`
-- รันแบบ worker ต่อเนื่อง (เหมาะกับ **Render Background Worker** ตั้งรอบด้วย `REMINDER_POLL_MS` ค่าเริ่มต้น `60000`): `npm run reminders:worker`
-- หรือเปิด scheduler ในโปรเซส API (เหมาะกับ dev/free tier): ตั้ง `REMINDER_SCHEDULER_ENABLED=1` ตอนรัน `npm run api:start`
-- บน Render ใช้ environment variables ชุดเดียวกับ `whatsubb-api` (`DATABASE_URL`, `WEB_ORIGIN`, `MAIL_FROM`, `BREVO_API_KEY`) สำหรับทดสอบในเครื่องให้ตั้ง `MAIL_OUTBOX_DIR` เพื่อไม่ส่งอีเมลจริง
-
-## Deploy production (branch `main`)
-
-`main` คือ production ส่วน `develop` ไม่ deploy เมื่อ push ขึ้น `main` แล้ว Quality ผ่าน ระบบจะ deploy สองส่วนดังนี้
-
-| ส่วน | ที่ deploy | ไฟล์ที่ควบคุม |
-|---|---|---|
-| เว็บ (static export) | Cloudflare Pages | `.github/workflows/deploy-web.yml` |
-| `/api/*` บนโดเมนเว็บ | Pages Function ส่งต่อไปที่ API เพื่อให้เว็บกับ API อยู่ origin เดียวกัน | `functions/api/[[path]].js` |
-| API และ PostgreSQL | Render (deploy อัตโนมัติจาก `main` หลัง GitHub checks ผ่าน ก่อนเริ่ม API จะรัน migration) | `render.yaml` |
-
-ตั้งค่าครั้งแรก
-
-1. Cloudflare: สร้างโปรเจกต์ Pages ชื่อ `whatsubb` แบบ Direct Upload ใน dashboard ไปที่ Settings → Variables ตั้ง `API_ORIGIN` เช่น `https://whatsubb-api.onrender.com`
-2. GitHub: ใน Settings → Secrets and variables → Actions ใส่ secret `CLOUDFLARE_API_TOKEN` (ใช้สิทธิ์ Cloudflare Pages: Edit) และ `CLOUDFLARE_ACCOUNT_ID` ใส่ variable `PRODUCTION_WEB_URL` และใส่ `CLOUDFLARE_PAGES_PROJECT` เฉพาะเมื่อโปรเจกต์ไม่ได้ชื่อ `whatsubb`
-3. Render: ใช้ New → Blueprint แล้วเลือก repo นี้ ใส่ `WEB_ORIGIN` เป็น URL ของเว็บ production ใส่ `MAIL_FROM`, `BREVO_API_KEY` (แพ็กเกจฟรีของ Render บล็อกพอร์ต SMTP ขาออก production จึงส่งอีเมลผ่าน Brevo HTTP API), `GOOGLE_CLIENT_ID` และ `GOOGLE_CLIENT_SECRET` โดยตั้ง Authorized redirect URI ใน Google Cloud เป็น `<WEB_ORIGIN>/api/v1/auth/google/callback`
-4. รัน workflow "Deploy web (production)" ด้วยมือได้จากแท็บ Actions เมื่อต้องการ deploy ซ้ำ
-
-ข้อจำกัดของแพ็กเกจฟรีของ Render
-
-- API หลับเมื่อไม่มีคนใช้ คำขอแรกหลังหลับจะช้า
-- PostgreSQL ฟรีหมดอายุภายใน 30 วัน ก่อนเก็บข้อมูลจริงต้องเปลี่ยน `plan` ใน `render.yaml` เป็นแพ็กเกจเสียเงิน
-
-## สถานะของระบบ
-
-| Phase | สถานะและขอบเขต |
+| Setting | Use |
 |---|---|
-| 1 · Manual Tracker | มีเว็บใช้งานได้ เพิ่มรายการเองหลังเข้าสู่ระบบ รองรับ THB/USD และรอบรายเดือนหรือรายปี |
-| 2 · บัญชีและอีเมล | มี NestJS API สำหรับยืนยันอีเมล จัดการ session และ CRUD รายการตามบัญชีบน PostgreSQL มีหน้าแรก สมัครและเข้าสู่ระบบด้วยรหัสผ่านหรือ Google หน้า Tracker (`/app/`) ใช้ได้เฉพาะเมื่อเข้าสู่ระบบ |
-| 3 · Dashboard | อยู่ในแผนสำหรับเว็บ ครอบคลุมบิลใกล้ถึงกำหนด การทบทวน ประวัติยอดจ่าย และผลจำลองถ้าไม่ต่อ |
-| 4 · AI, Gmail และราคา | ข้อเสนอสำหรับอ่านอีเมล ให้ผู้ใช้ตรวจข้อมูลก่อนบันทึก และเทียบข้อเสนอราคา การเชื่อม Gmail สาธารณะขึ้นกับการตรวจตามสิทธิ์ที่ใช้จริง |
+| `MAIL_FROM` | Sender address |
+| `MAIL_OUTBOX_DIR` | Local JSON outbox for verification, password resets, and reminders |
+| `SMTP_URL` | SMTP connection, for example to a local Mailpit sandbox |
+| `BREVO_API_KEY` | Brevo HTTP email delivery |
+| `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` | Optional Google sign-in. Set the redirect URI to `<WEB_ORIGIN>/api/v1/auth/google/callback` |
 
-## เอกสารและทางเริ่มงาน
+### API routes
 
-| เมื่อจะทำอะไร | เปิดเอกสาร |
+All routes below are under `/api/v1`. Requests that change data must send an `Origin` that matches `WEB_ORIGIN`.
+
+- **Authentication and account (C-16, C-19)**. Email sign-up, verification, sign-in, and password reset use `/auth/`. `GET /me` returns the account profile and `PATCH /me` updates preferences. `DELETE /me/data` clears tracked data, and `DELETE /me` deletes the account.
+- **Bills and categories (C-01–C-05)**. Use `GET/POST /subscriptions` and `GET/PATCH/DELETE /subscriptions/:id`. List requests accept a `category` filter. Edits and deletes use the latest `ETag` in `If-Match`. The API returns 428 for a missing header, 412 for a stale version, and 404 for a bill outside the account.
+- **Payments (C-08)**. Use `GET/POST /subscriptions/:id/payments` to list or record payments. `POST /subscriptions/:id/payments/undo` or `DELETE /subscriptions/:id/payments/:paymentId` undoes the latest payment. Advancing a bill preserves its anchor day when a month is shorter.
+- **Reminders (C-20, C-21)**. Use `GET/PUT /subscriptions/:id/reminders` to view or set `remindersEnabled` and `reminderOffsets`. The default reminder is three days before the charge at 09:00 in the account's time zone.
+- **Bill logos**. Bills support `si:<slug>`, `domain:<host>`, or a default logo. The signed-in `GET /logos?domain=<host>` route fetches and caches approved image types over HTTPS.
+- **Receipt attachments and review (C-28–C-32)**. Use `/documents` to upload, view, extract, or delete JPEG, PNG, and PDF files up to 10 MB. Use `/receipt-address` to manage the account's forwarding address and `/inbound/deliveries` to see delivery status. Review the extracted fields under `/candidates` and confirm a create, update, or skip decision. `/receipts/metrics` reports corrections made during review.
+
+### Receipt forwarding and OCR
+
+| Setting | Use |
 |---|---|
-| ดูขอบเขตฟีเจอร์ (C-xx, O-xx) และสูตรคำนวณ | [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit) |
-| เข้าใจข้อกำหนดหรือทบทวนสถาปัตยกรรม | [สารบัญ BRD และ Architecture Phase 1–4](outputs/whatsubb-phase-documents.md) |
-| เลือกงานตามลำดับ ดูสิ่งที่ต้องส่งมอบ | [Task Breakdown Phase 1–3](outputs/whatsubb-task-breakdown-phase-1-3.md) |
-| ดูเทสต์ที่รันได้ ผลล่าสุด และงานค้างก่อนเปิด pilot | [แผนทดสอบและส่งมอบ](outputs/whatsubb-quality-testing-plan.md) |
-| ให้ coding agent เริ่มหรือกลับมาทำต่อ | [AGENTS.md](AGENTS.md) และสกิลใน [`.claude/skills/`](.claude/skills) |
+| `RECEIPT_STORAGE_DRIVER` and `RECEIPT_STORAGE_DIR` | Files are stored on local disk by default under `.data/receipts`. The `memory` driver is available for testing. The storage interface supports adding an S3 or R2 adapter. |
+| `INBOUND_WEBHOOK_SECRET` and `INBOUND_EMAIL_DOMAIN` | Set the signing secret and receiving domain for `POST /api/v1/inbound/email`. A Cloudflare Email Worker can send a signed payload, and `?provider=brevo` selects the Brevo payload mapping. |
+| `RECEIPT_OCR_PROVIDER`, `GEMINI_API_KEY`, and `RECEIPT_OCR_MODEL` | The default `fake` provider runs locally and in CI. Set `RECEIPT_OCR_PROVIDER=gemini` and supply an API key to enable live extraction. The default Gemini model is `gemini-2.5-flash`. |
 
-โค้ดเว็บอยู่ใน [`app/`](app), [`components/`](components) และ [`lib/`](lib) ส่วน [`apps/api/`](apps/api) มี migrations และ integration tests สำหรับฐานข้อมูล Phase 2
+See the provider setup, webhook signing contract, and model costs in the [receipt OCR architecture](outputs/archive/whatsubb-phase-4-architecture.md).
 
-## รันเทสต์
+A live eval uses installed Chromium to render the synthetic documents. With `GEMINI_API_KEY` configured, run `npm run eval:receipts -- --provider=gemini`. This sends synthetic documents to Gemini and incurs API charges.
 
-| คำสั่ง | ขอบเขต |
+### Run the reminder worker
+
+- Run once with `npm run reminders:run`, for example from a cron job.
+- Run continuously with `npm run reminders:worker`. The polling interval defaults to 60 seconds and can be changed with `REMINDER_POLL_MS`.
+- Set `REMINDER_SCHEDULER_ENABLED=1` when starting the API to run the scheduler in the same process.
+
+The worker uses the same database and mail settings as the API. Set `MAIL_OUTBOX_DIR` for local testing.
+
+## Deploy to production
+
+Deployments come from `main` after the Quality checks pass. The web build goes to Cloudflare Pages, the API runs on Render, and the Pages Function forwards `/api/*` to the API.
+
+| Component | Configuration |
 |---|---|
-| `npm test` | Vitest และ Cucumber |
-| `npm run test:bdd` | Cucumber ที่รันได้ปัจจุบันอยู่ใน [`tests/bdd/tracker.feature`](tests/bdd/tracker.feature) และ [`tests/bdd/auth.feature`](tests/bdd/auth.feature) |
-| `npm run test:types` | ตรวจ TypeScript ใช้หลัง build เมื่อต้องตรวจชนิดข้อมูลที่ Next.js สร้าง |
-| `npm run test:e2e` | Playwright ทดสอบ static build ทั้งเดสก์ท็อปและมือถือจำลอง เตรียมด้วย `npx playwright install chromium` และ `npm run build` |
-| `npm run test:account` | ตรวจ Tracker สอง session ด้วย Chromium, NestJS และ PostgreSQL จริง ต้องมี Docker, Chromium และ static build |
-| `npm run test:integration` | เทสต์ PostgreSQL 16 แบบแยกฐานข้อมูลผ่าน Testcontainers ต้องเปิด Docker ไม่ต้องตั้ง `DATABASE_URL` สำหรับคำสั่งนี้ |
-| `npm run eval:receipts` | รันชุดประเมิน OCR เอกสารสังเคราะห์ไทย/อังกฤษ (C-32) รายงานความถูกต้องรายช่อง อัตราช่องว่างที่ถูกต้อง และจำนวน hallucination (ใช้ fake โดยปริยาย) |
+| Static web export | [Cloudflare Pages workflow](.github/workflows/deploy-web.yml) |
+| Same-origin API proxy | [Pages Function](<functions/api/[[path]].js>) |
+| API, database, and migrations | [Render Blueprint](render.yaml) |
 
-สำหรับ apply migrations กับฐานข้อมูลพัฒนาที่สร้างไว้แล้ว ให้ตั้ง `DATABASE_URL` ของฐานนั้นแล้วรัน `npm run db:migrate` ดูแบบจำลองและข้อบังคับใน [Architecture Phase 2](outputs/whatsubb-phase-2-architecture.md) ส่วน coverage ที่วางไว้สำหรับ Cucumber Phase 2–4 ดูใน [แผนทดสอบ](outputs/whatsubb-quality-testing-plan.md)
+1. Set `API_ORIGIN` in the Cloudflare Pages project to the deployed API origin.
+2. Set the GitHub Actions secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, plus the variable `PRODUCTION_WEB_URL`. Set `CLOUDFLARE_PAGES_PROJECT` if the Pages project name differs from `whatsubb`.
+3. Set `WEB_ORIGIN`, `MAIL_FROM`, and `BREVO_API_KEY` on Render. For Google sign-in, set the client credentials and register the callback URL for the production web origin.
+4. To rerun a web deployment, use **Deploy web (production)** in GitHub Actions.
+
+## Tests
+
+Run `npx playwright install chromium` and `npm run build` before the browser suites. Start Docker before the PostgreSQL suites.
+
+| Command | Coverage |
+|---|---|
+| `npm run test:unit` | Billing rules, money, dashboard calculations, and shared logic |
+| `npm run test:bdd` | Executable tracker, authentication, and receipt OCR scenarios |
+| `npm run eval:receipts -- --provider=fake` | Field accuracy, correct-empty rate, and simulated correction rate for synthetic Thai and English documents |
+| `npm run test:types` | TypeScript checks |
+| `npm run build` | Static production build |
+| `npm run test:e2e` | Desktop and mobile Chromium flows against the static build |
+| `npm run test:account` | Signed-in Chromium flows against NestJS and PostgreSQL |
+| `npm run test:integration` | PostgreSQL migrations and API behavior in isolated containers |
+
+`npm test` runs the unit and BDD suites.
+
+## Project documentation
+
+- [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit)
+- [WhatSubb Roadmap](outputs/whatsubb-roadmap.md)
+- [Requirements and architecture index](outputs/whatsubb-phase-documents.md)
+- [Quality and release plan](outputs/whatsubb-quality-testing-plan.md)
+- [Repository workflow](AGENTS.md)
+
+The web app lives in [`app/`](app), [`components/`](components), and [`lib/`](lib). The server, database migrations, and API integration tests live in [`apps/api/`](apps/api).

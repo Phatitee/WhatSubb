@@ -51,6 +51,7 @@ export interface EvalSummaryReport {
   totalFields: number;
   overallAccuracy: number;
   correctEmptyRate: number | null;
+  referenceFixRate: number | null;
   hallucinationCount: number;
   perField: FieldAccuracyStats[];
   byLanguage: Record<
@@ -206,6 +207,11 @@ export function evaluateReceiptPredictions(
   );
   const totalCorrectEmpty = perField.reduce((sum, f) => sum + f.correctEmpty, 0);
   const hallucinationCount = perField.reduce((sum, f) => sum + f.hallucinatedNonNull, 0);
+  const reviewableFields = perField.filter((field) => field.field !== "documentType");
+  const fieldsToFix = reviewableFields.reduce(
+    (sum, field) => sum + field.incorrect + field.missedEmpty + field.hallucinatedNonNull,
+    0,
+  );
 
   const thCases = cases.filter((c) => c.language === "th");
   const enCases = cases.filter((c) => c.language === "en");
@@ -223,6 +229,7 @@ export function evaluateReceiptPredictions(
       ? Math.round((totalExact / totalFields) * 10000) / 10000
       : 0,
     correctEmptyRate: roundRate(totalCorrectEmpty, totalEmpty),
+    referenceFixRate: roundRate(fieldsToFix, cases.length * reviewableFields.length),
     hallucinationCount,
     perField,
     byLanguage: {

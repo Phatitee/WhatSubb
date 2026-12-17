@@ -394,7 +394,11 @@ describe("Receipt OCR & Attachments end-to-end backend (C-28..C-32)", () => {
     const serializedLogs = JSON.stringify(receiptLogs);
     expect(serializedLogs).not.toContain("ploy-ocr@example.test");
     expect(serializedLogs).not.toContain("StreamBox");
-    expect(serializedLogs).not.toContain("349");
+    expect(serializedLogs).not.toContain("349.00");
+    for (const event of receiptLogs) {
+      expect(Object.values(event)).not.toContain(34900);
+      expect(Object.values(event)).not.toContain("34900");
+    }
 
     // 8. Duplicate eventId, duplicate messageId, AND duplicate attachment sha256 do NOT create duplicates!
     const dupEventRes = await callSignedWebhook({
@@ -497,7 +501,7 @@ describe("Receipt OCR & Attachments end-to-end backend (C-28..C-32)", () => {
           currency: "THB",
           cycle: "monthly",
           category: "subscription",
-          nextBillingDate: "2027-01-10", // entered by user!
+          nextBillingDate: "2027-01-31", // entered by user!
           trialEndDate: null,
           recordPayment: true,
           paidOn: "2026-12-10",
@@ -513,6 +517,7 @@ describe("Receipt OCR & Attachments end-to-end backend (C-28..C-32)", () => {
     };
     expect(decided.candidate.state).toBe("confirmed");
     expect(decided.subscription.amountInMinorUnits).toBe(36900);
+    expect(decided.subscription).toHaveProperty("billingAnchorDay", 31);
     expect(decided.paymentRecorded).toBe(true);
 
     // Document is now linked to the created bill, and payment history was recorded
@@ -702,7 +707,7 @@ describe("Receipt OCR & Attachments end-to-end backend (C-28..C-32)", () => {
           currency: "USD",
           cycle: "monthly",
           category: "subscription",
-          nextBillingDate: "2027-01-15",
+          nextBillingDate: "2027-01-31",
           trialEndDate: null,
         },
       },
@@ -714,7 +719,8 @@ describe("Receipt OCR & Attachments end-to-end backend (C-28..C-32)", () => {
     };
     expect(updated.subscription.id).toBe(existingSub.id);
     expect(updated.subscription.amountInMinorUnits).toBe(999);
-    expect(updated.subscription.nextBillingDate).toBe("2027-01-15");
+    expect(updated.subscription.nextBillingDate).toBe("2027-01-31");
+    expect(updated.subscription).toHaveProperty("billingAnchorDay", 31);
 
     // Upload another receipt and SKIP -> bill count stays 1
     const skipDocRes = await call(

@@ -37,6 +37,30 @@ describe("C-08 advanceDueDate and money formatting", () => {
     ).toBe("2030-02-28");
   });
 
+  it("keeps the anchor day across short months instead of drifting", () => {
+    const monthly = { cycle: "monthly" as const, billingAnchorDay: 31 };
+    expect(advanceDueDate(monthly, "2028-01-31")).toBe("2028-02-29");
+    expect(advanceDueDate(monthly, "2028-02-29")).toBe("2028-03-31");
+    expect(advanceDueDate(monthly, "2028-03-31")).toBe("2028-04-30");
+    expect(advanceDueDate(monthly, "2028-04-30")).toBe("2028-05-31");
+    const quarterly = { cycle: "every_n_months" as const, cycleInterval: 3, billingAnchorDay: 31 };
+    expect(advanceDueDate(quarterly, "2026-11-30")).toBe("2027-02-28");
+    expect(advanceDueDate(quarterly, "2027-02-28")).toBe("2027-05-31");
+    const leapAnnual = { cycle: "annual" as const, billingAnchorDay: 29 };
+    expect(advanceDueDate(leapAnnual, "2028-02-29")).toBe("2029-02-28");
+    expect(advanceDueDate(leapAnnual, "2031-02-28")).toBe("2032-02-29");
+    expect(
+      advanceDueDate({ cycle: "every_n_years", cycleInterval: 2, billingAnchorDay: 29 }, "2030-02-28"),
+    ).toBe("2032-02-29");
+  });
+
+  it("ignores an anchor day that no longer matches the scheduled date", () => {
+    const switchedFromWeekly = { cycle: "monthly" as const, billingAnchorDay: 5 };
+    expect(advanceDueDate(switchedFromWeekly, "2028-01-19")).toBe("2028-02-19");
+    const backFromWeekly = { cycle: "monthly" as const, billingAnchorDay: 31 };
+    expect(advanceDueDate(backFromWeekly, "2028-03-07")).toBe("2028-04-07");
+  });
+
   it("closes installments on the final installment and clears one_time bills", () => {
     expect(
       advanceDueDate(

@@ -43,6 +43,7 @@ export {
   maxInstallmentsTotal,
   maxVariableRecentAmounts,
   monthlyAverageMinorUnits,
+  occurrenceAmountInMinorUnits,
   roundHalfUpMinorUnits,
   type BillingCycle,
   type CustomDueDate,
@@ -136,6 +137,7 @@ export type Bill = {
   remindersEnabled?: boolean;
   reminderOffsets?: number[];
   nextBillingDate: string;
+  billingAnchorDay?: number;
   trialEndDate?: string;
   cycleInterval?: number;
   installmentsTotal?: number;
