@@ -415,16 +415,16 @@ test("[C-04] stores trial end date separately from first charge date and shows t
   await page.getByLabel("Next billing date").fill("2028-02-10");
   await page.getByRole("button", { name: "Save bill" }).click();
 
-  const agenda = page.getByRole("region", { name: "Next 30 days" });
-  await expect(agenda).toContainText("Streaming Trial");
-  await expect(agenda).toContainText("Trial ends");
+  const schedule = page.getByRole("region", { name: "Upcoming schedule" });
+  await expect(schedule).toContainText("Streaming Trial");
+  await expect(schedule).toContainText("Trial ends");
   await expect(page.locator(".billList article").filter({ hasText: "Streaming Trial" })).toContainText("Trial ends 8 February 2028");
   await expect(page.locator(".billList article").filter({ hasText: "Streaming Trial" })).toContainText("First charge 10 February 2028");
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
-test("[C-22, C-24] navigates the calendar and opens a receipt with a local logo", async ({ page }) => {
+test("[C-22, C-24] shows summary above week-strip schedule, opens a receipt, and navigates full /app/calendar/", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2028-01-31T12:00:00"));
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 320, height: 720 });
@@ -436,8 +436,18 @@ test("[C-22, C-24] navigates the calendar and opens a receipt with a local logo"
   await page.getByLabel("Next billing date").fill("2028-01-31");
   await page.getByRole("button", { name: "Save bill" }).click();
 
-  const calendar = page.getByRole("region", { name: "Bill calendar" });
-  const january = calendar.getByRole("button", { name: "View Netflix on 31 January 2028" });
+  // Spending summary appears above the upcoming schedule strip
+  const summaryBox = await page.getByRole("region", { name: "Monthly average" }).boundingBox();
+  const schedule = page.getByRole("region", { name: "Upcoming schedule" });
+  const scheduleBox = await schedule.boundingBox();
+  expect(summaryBox!.y).toBeLessThan(scheduleBox!.y);
+
+  // Horizontal 7-day strip + receipt open with keyboard & reduced motion
+  const weekGroup = schedule.getByRole("group", { name: "Week days" });
+  await expect(weekGroup.locator("button")).toHaveCount(7);
+  await expect(weekGroup.getByRole("button", { name: /31 January 2028/ })).toHaveAttribute("aria-pressed", "true");
+
+  const january = schedule.getByRole("button", { name: "View Netflix on 31 January 2028" });
   await expect(january.locator("img")).toHaveAttribute("src", "/brands/netflix.svg");
   await january.focus();
   await page.keyboard.press("Enter");
@@ -448,13 +458,19 @@ test("[C-22, C-24] navigates the calendar and opens a receipt with a local logo"
   await page.keyboard.press("Escape");
   await expect(january).toBeFocused();
 
-  await calendar.getByRole("button", { name: "Next month" }).click();
-  await expect(calendar.getByRole("heading", { name: "February 2028" })).toBeVisible();
-  await expect(calendar.getByRole("button", { name: "View Netflix on 29 February 2028" })).toBeVisible();
+  // 12-month forecast links directly to the full month calendar route
   const forecast = page.getByRole("region", { name: "12-month forecast" });
   await expect(forecast.locator("[data-month]")).toHaveCount(12);
-  await forecast.locator('[data-month="2028-03-01"] button').click();
-  await expect(calendar.getByRole("heading", { name: "March 2028" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  await forecast.locator('[data-month="2028-03-01"] a').click();
+  await expect(page).toHaveURL(/\/app\/calendar\/\?month=2028-03-01$/);
+  const fullCal = page.locator(".desk-calendar-full");
+  await expect(fullCal.getByRole("heading", { name: "March 2028" })).toBeVisible();
+  await expect(fullCal.getByRole("button", { name: "View Netflix on 31 March 2028" })).toBeVisible();
+  await fullCal.getByRole("button", { name: "Previous month" }).click();
+  await expect(fullCal.getByRole("heading", { name: "February 2028" })).toBeVisible();
+  await expect(fullCal.getByRole("button", { name: "View Netflix on 29 February 2028" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
@@ -493,15 +509,21 @@ test("[C-05, C-08, Logos] filters by category, saves a tier-2 domain logo, stamp
   await filter.getByRole("button", { name: /All/ }).click();
   await expect(page.locator(".billList article")).toHaveCount(2);
 
-  // Open Netflix receipt, mark as paid -> hand-stamped PAID + advanced next due date, then undo
-  const calendar = page.getByRole("region", { name: "Bill calendar" });
-  await calendar.getByRole("button", { name: "View Netflix on 31 January 2028" }).click();
+  // Open Netflix receipt from schedule roll, mark as paid -> hand-stamped PAID + advanced next due date, then undo
+  const schedule = page.getByRole("region", { name: "Upcoming schedule" });
+  await schedule.getByRole("button", { name: "View Netflix on 31 January 2028" }).click();
   const receipt = page.getByRole("dialog", { name: "Netflix" });
   await receipt.getByRole("button", { name: "Mark as paid" }).click();
   await expect(receipt).toContainText("PAID");
   await expect(receipt).toContainText("Next due 29 February 2028");
   await receipt.getByRole("button", { name: "Undo payment" }).click();
   await expect(receipt.getByRole("button", { name: "Mark as paid" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Calendar button opens the dedicated full calendar route
+  await schedule.getByRole("link", { name: "Open full calendar" }).click();
+  await expect(page).toHaveURL(/\/app\/calendar\//);
+  await expect(page.getByRole("heading", { name: "Bill calendar" })).toBeVisible();
 });
 
 test("[C-19, C-20] manages reminder toggles, preview, and confirmed data/account deletion on /app/account/", async ({ page }) => {

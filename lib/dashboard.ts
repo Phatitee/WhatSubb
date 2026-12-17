@@ -27,6 +27,15 @@ export function monthStart(date: string): string {
   return date.slice(0, 7) + "-01";
 }
 
+export function weekStart(date: string): string {
+  const dayOfWeek = (utcDate(date).getUTCDay() + 6) % 7; // Mon=0..Sun=6
+  return shiftCalendarDays(date, -dayOfWeek);
+}
+
+export function weekDays(mondayIso: string): string[] {
+  return Array.from({ length: 7 }, (_, idx) => shiftCalendarDays(mondayIso, idx));
+}
+
 function charge<T extends Bill>(bill: T, date: string): BillOccurrence<T> {
   return {
     bill,
@@ -89,9 +98,17 @@ function scheduledEntries<T extends Bill>(bill: T, start: string, end: string): 
   return entries;
 }
 
+export function rangeEntries<T extends Bill>(
+  bills: readonly T[],
+  start: string,
+  endExclusive: string,
+): BillOccurrence<T>[] {
+  return bills.flatMap((bill) => scheduledEntries(bill, start, endExclusive)).sort(byDate);
+}
+
 export function calendarEntries<T extends Bill>(bills: readonly T[], month: string): BillOccurrence<T>[] {
   const end = shiftCalendarMonths(month, 1);
-  return bills.flatMap((bill) => scheduledEntries(bill, month, end)).sort(byDate);
+  return rangeEntries(bills, month, end);
 }
 
 export function agendaEntries<T extends Bill>(bills: readonly T[], today: string): BillOccurrence<T>[] {

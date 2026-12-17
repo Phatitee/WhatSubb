@@ -611,6 +611,297 @@
   white-space: nowrap;
 }
 
+.desk-chip-amt {
+  margin-left: auto;
+  flex: none;
+  font-family: var(--desk-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--desk-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-chip[data-tone="late"] .desk-chip-amt {
+  color: var(--desk-stamp-ink);
+}
+
+/* Round 2: Top summary band + mobile-first horizontal week strip & timeline */
+.desk-summary-top {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.desk-schedule {
+  margin-top: 38px;
+  padding-top: 28px;
+  border-top: 1px solid var(--desk-rule-strong);
+}
+
+.desk-schedule-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.desk-schedule-head h2 {
+  font-family: var(--desk-font-display);
+  font-variation-settings: "opsz" 48, "SOFT" 45, "WONK" 1;
+  font-size: clamp(24px, 2.8vw, 32px);
+  font-weight: 560;
+  line-height: 1.06;
+  letter-spacing: -0.028em;
+}
+
+.desk-schedule-sub {
+  margin-top: 4px;
+  font-family: var(--desk-font-mono);
+  font-size: 12px;
+  color: var(--desk-ink-muted);
+}
+
+.desk-schedule-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.desk-week-nav {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.desk-calendar-launch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--desk-ink);
+  border-radius: 2px;
+  background: var(--desk-paper);
+  color: var(--desk-ink);
+  font-family: var(--desk-font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.desk-calendar-launch:hover {
+  background: var(--desk-ink);
+  color: var(--desk-paper);
+}
+
+.desk-week-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 22px;
+}
+
+.desk-week-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 68px;
+  padding: 8px 4px 7px;
+  border: 1px solid var(--desk-rule);
+  border-radius: 2px;
+  background: var(--desk-paper);
+  color: var(--desk-ink);
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms var(--desk-ease);
+}
+
+.desk-week-day:hover {
+  border-color: var(--desk-ink);
+}
+
+.desk-week-dow {
+  font-family: var(--desk-font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--desk-ink-muted);
+}
+
+.desk-week-num {
+  font-family: var(--desk-font-mono);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-week-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 6px;
+  margin-top: 2px;
+}
+
+.desk-week-dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--desk-ink);
+}
+
+.desk-week-dots i[data-tone="late"] {
+  background: var(--desk-stamp);
+}
+
+.desk-week-dots i[data-tone="trial"] {
+  background: var(--desk-trial);
+}
+
+.desk-week-day[data-today] {
+  border-color: var(--desk-stamp);
+}
+
+.desk-week-day[aria-pressed="true"] {
+  background: var(--desk-ink);
+  border-color: var(--desk-ink);
+  color: var(--desk-paper);
+}
+
+.desk-week-day[data-today][aria-pressed="true"] {
+  border-top: 3px solid var(--desk-stamp);
+}
+
+.desk-week-day[aria-pressed="true"] .desk-week-dow {
+  color: color-mix(in srgb, var(--desk-paper) 72%, transparent);
+}
+
+.desk-week-day[aria-pressed="true"] .desk-week-dots i {
+  background: var(--desk-paper);
+}
+
+.desk-week-day[aria-pressed="true"] .desk-week-dots i[data-tone="late"] {
+  background: #ff8c7a;
+}
+
+.desk-week-day[aria-pressed="true"] .desk-week-dots i[data-tone="trial"] {
+  background: #f5c976;
+}
+
+.desk-timeline-roll {
+  margin-top: 0;
+}
+
+.desk-roll-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.desk-roll-reset {
+  padding: 2px 7px;
+  border: 1px solid var(--desk-rule-strong);
+  border-radius: 2px;
+  background: transparent;
+  color: var(--desk-ink);
+  font-family: var(--desk-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.desk-roll-reset:hover {
+  border-color: var(--desk-ink);
+}
+
+.desk-now-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px 6px;
+  border-top: 0 !important;
+}
+
+.desk-now-divider span {
+  font-family: var(--desk-font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--desk-stamp);
+  white-space: nowrap;
+}
+
+.desk-now-divider i {
+  flex: 1;
+  height: 1px;
+  background: var(--desk-stamp);
+  opacity: 0.7;
+}
+
+.desk-roll-next {
+  border-top: 0 !important;
+  margin-block: 4px 6px;
+}
+
+.desk-roll-next button {
+  padding: 12px 10px 12px 11px;
+  border-left: 3px solid var(--desk-stamp);
+  background: var(--desk-stamp-soft);
+}
+
+.desk-roll-next button:hover {
+  background: color-mix(in srgb, var(--desk-stamp-soft) 78%, var(--desk-rule));
+}
+
+.desk-next-eyebrow {
+  display: inline-block;
+  margin-bottom: 2px;
+  font-style: normal;
+  font-family: var(--desk-font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--desk-stamp-ink);
+}
+
+.desk-agenda-empty-wrap {
+  padding: 20px 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.desk-agenda-empty-wrap .desk-agenda-empty {
+  padding: 0;
+}
+
+/* Dedicated Full-Month Calendar route (/app/calendar/) */
+.desk-calendar-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(290px, 0.95fr);
+  gap: clamp(24px, 3.6vw, 44px);
+  align-items: start;
+}
+
+.desk-calendar-full .desk-day {
+  min-height: 92px;
+}
+
+.desk-month-roll {
+  margin-top: var(--desk-tooth);
+}
+
 .desk-calendar-legend {
   display: flex;
   flex-wrap: wrap;
@@ -2160,8 +2451,13 @@
 @media (max-width: 960px) {
   .desk-overview,
   .desk-insights,
-  .desk-account-grid {
+  .desk-account-grid,
+  .desk-calendar-layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .desk-chip-amt {
+    display: none;
   }
 
   .desk-forecast-months {
@@ -2232,6 +2528,54 @@
   .desk-calendar-head {
     flex-wrap: wrap;
     align-items: center;
+  }
+
+  .desk-schedule-head {
+    align-items: flex-start;
+  }
+
+  .desk-schedule-controls {
+    gap: 6px;
+  }
+
+  .desk-week-nav {
+    gap: 4px;
+  }
+
+  .desk-week-nav .desk-icon {
+    width: 32px;
+    height: 36px;
+  }
+
+  .desk-week-nav .desk-today {
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  .desk-calendar-launch {
+    width: 38px;
+    padding: 0;
+  }
+
+  .desk-calendar-launch span {
+    display: none;
+  }
+
+  .desk-week-strip {
+    gap: 4px;
+  }
+
+  .desk-week-day {
+    min-height: 58px;
+    padding: 6px 2px 5px;
+  }
+
+  .desk-week-dow {
+    font-size: 9.5px;
+  }
+
+  .desk-week-num {
+    font-size: 15px;
   }
 
   .desk-weekdays > span {

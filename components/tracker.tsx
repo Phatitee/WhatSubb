@@ -346,7 +346,7 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
       <main id="main" className="desk-wrap desk-main" tabIndex={-1}>
         <div className="desk-intro">
           <div className="desk-intro-copy">
-            <h1 id="desk-title">Bill calendar</h1>
+            <h1 id="desk-title">Bill overview</h1>
             {headline && <p className="desk-headline">{headline}</p>}
           </div>
           {today && (

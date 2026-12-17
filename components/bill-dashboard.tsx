@@ -1,7 +1,8 @@
 "use client";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   ArrowCounterClockwiseIcon,
+  CalendarBlankIcon,
   CaretLeftIcon,
   CaretRightIcon,
   CheckIcon,
@@ -29,7 +30,10 @@ import {
   humanEntryTiming,
   humanReceiptLead,
   monthStart,
+  rangeEntries,
   stampAngle,
+  weekDays,
+  weekStart,
   type BillOccurrence,
 } from "../lib/dashboard";
 import { api, type PaymentRecord, type TrackerBill } from "../lib/tracker-api";
@@ -45,6 +49,7 @@ const dayMonth = dateFormatter({ day: "numeric", month: "short" });
 const fullDate = dateFormatter({ day: "numeric", month: "long", year: "numeric" });
 const monthYear = dateFormatter({ month: "long", year: "numeric" });
 const shortMonth = dateFormatter({ month: "short" });
+const shortWeekday = dateFormatter({ weekday: "short" });
 const weekdayShortDate = dateFormatter({ weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const utc = (date: string) => new Date(date + "T00:00:00Z");
 
@@ -52,7 +57,7 @@ export const billDate = (date: string) => fullDate.format(utc(date));
 export const deskStampDate = (date: string) => weekdayShortDate.format(utc(date));
 export const billMoney = (amount: number, currency: Bill["currency"]) => money(amount / 100, currency);
 
-function slipMoney(amount: number, currency: Bill["currency"]): string {
+export function slipMoney(amount: number, currency: Bill["currency"]): string {
   const symbol = currency === "USD" ? "$" : "฿";
   if (amount === 0) return `${symbol}0`;
   const major = amount / 100;
@@ -77,7 +82,7 @@ export function BillLogo({ name, logo }: { name: string; logo?: string | null })
   );
 }
 
-function entryTone(entry: BillOccurrence, today: string) {
+export function entryTone(entry: BillOccurrence, today: string) {
   if (entry.date < today && entry.date === entry.bill.nextBillingDate) return "late";
   if (entry.trialEnds) return "trial";
   if (entry.date === today) return "today";
@@ -95,8 +100,8 @@ export type MarkPaidOutcome = {
   subscription: TrackerBill;
 };
 
-type ReceiptSelection = { entry: BillOccurrence<TrackerBill>; trigger: HTMLButtonElement };
-type OpenReceipt = (entry: BillOccurrence<TrackerBill>, trigger: HTMLButtonElement) => void;
+export type ReceiptSelection = { entry: BillOccurrence<TrackerBill>; trigger: HTMLButtonElement };
+export type OpenReceipt = (entry: BillOccurrence<TrackerBill>, trigger: HTMLButtonElement) => void;
 
 function parseAmountInput(raw: string): number | null {
   const trimmed = raw.trim();
@@ -106,7 +111,7 @@ function parseAmountInput(raw: string): number | null {
   return isValidMinorAmount(minor) ? minor : null;
 }
 
-function BillReceipt({
+export function BillReceipt({
   selection,
   currentBill,
   today,
@@ -427,8 +432,13 @@ function BillReceipt({
   );
 }
 
-function Calendar({
-  month, today, entries, direction, onNavigate, onReceipt,
+export function FullMonthCalendar({
+  month,
+  today,
+  entries,
+  direction,
+  onNavigate,
+  onReceipt,
 }: {
   month: string;
   today: string;
@@ -447,17 +457,29 @@ function Calendar({
     items.push(entry);
     dayEntries.set(entry.date, items);
   }
+  const totals = useMemo(() => agendaTotalsByCurrency(entries), [entries]);
   const monthChargeCount = entries.length;
 
   return (
-    <section className="desk-calendar" aria-labelledby="desk-title">
+    <section className="desk-calendar desk-calendar-full" aria-labelledby="desk-calendar-title">
       <div className="desk-calendar-head">
         <div>
-          <h2 aria-live="polite" aria-atomic="true">{monthYear.format(utc(month))}</h2>
+          <h2 id="desk-calendar-title" aria-live="polite" aria-atomic="true">
+            {monthYear.format(utc(month))}
+          </h2>
           <p className="desk-calendar-sub">
             {monthChargeCount === 0
               ? "Nothing scheduled this month"
               : `${monthChargeCount} scheduled ${monthChargeCount === 1 ? "event" : "events"}`}
+            {totals.size > 0 && (
+              <>
+                {" · "}
+                {currencies
+                  .filter((code) => totals.has(code))
+                  .map((code) => `${billMoney(totals.get(code)!, code)} ${code}`)
+                  .join(" + ")}
+              </>
+            )}
           </p>
         </div>
         <div className="desk-month-nav" aria-label="Calendar navigation" role="group">
@@ -537,73 +559,258 @@ function Calendar({
   );
 }
 
-function Agenda({ entries, today, onReceipt }: {
-  entries: BillOccurrence<TrackerBill>[];
+function ScheduleStripSection({
+  bills,
+  today,
+  agenda,
+  onReceipt,
+}: {
+  bills: readonly TrackerBill[];
   today: string;
+  agenda: BillOccurrence<TrackerBill>[];
   onReceipt: OpenReceipt;
 }) {
-  const subtotals = useMemo(() => agendaTotalsByCurrency(entries), [entries]);
+  const [weekMonday, setWeekMonday] = useState(() => weekStart(today));
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const days = useMemo(() => weekDays(weekMonday), [weekMonday]);
+  const weekEndExclusive = shiftCalendarDays(weekMonday, 7);
+
+  const weekEntries = useMemo(
+    () => rangeEntries(bills, weekMonday, weekEndExclusive),
+    [bills, weekMonday, weekEndExclusive],
+  );
+
+  const dotsByDay = useMemo(() => {
+    const map = new Map<string, BillOccurrence<TrackerBill>[]>();
+    for (const entry of weekEntries) {
+      const list = map.get(entry.date) ?? [];
+      list.push(entry);
+      map.set(entry.date, list);
+    }
+    return map;
+  }, [weekEntries]);
+
+  const activeDay = selectedDay ?? today;
+  const visibleEntries = useMemo(() => {
+    if (!selectedDay) return agenda;
+    const dayItems = rangeEntries(bills, selectedDay, shiftCalendarDays(selectedDay, 1));
+    // Also include overdue bill if the user tapped its overdue date
+    const overdueMatch = agenda.filter(
+      (entry) =>
+        entry.date === selectedDay &&
+        !dayItems.some((item) => item.bill.id === entry.bill.id && item.date === entry.date),
+    );
+    return [...overdueMatch, ...dayItems];
+  }, [selectedDay, agenda, bills]);
+
+  const subtotals = useMemo(() => agendaTotalsByCurrency(visibleEntries), [visibleEntries]);
+  const firstUpcomingIdx = useMemo(
+    () => visibleEntries.findIndex((entry) => entry.date >= today),
+    [visibleEntries, today],
+  );
+  const hasOverdueBeforeNow = !selectedDay && firstUpcomingIdx > 0;
+  const onlyOverdue = !selectedDay && visibleEntries.length > 0 && firstUpcomingIdx === -1;
+
+  function selectDay(iso: string) {
+    setSelectedDay((prev) => (prev === iso ? null : iso));
+  }
+
+  function jumpToday() {
+    setWeekMonday(weekStart(today));
+    setSelectedDay(null);
+  }
+
   return (
-    <section className="desk-agenda" aria-labelledby="desk-agenda-title">
-      <div className="desk-roll-meta" aria-hidden="true">
-        <span>WHATSUBB // 30-DAY ROLL</span>
-        <span>{String(entries.length).padStart(2, "0")} {entries.length === 1 ? "ITEM" : "ITEMS"}</span>
+    <section className="desk-schedule" aria-labelledby="desk-schedule-title">
+      <div className="desk-schedule-head">
+        <div>
+          <h2 id="desk-schedule-title">Upcoming schedule</h2>
+          <p className="desk-schedule-sub">
+            {selectedDay
+              ? `Showing ${billDate(selectedDay)}`
+              : `Next 30 days · ${dayMonth.format(utc(today))} – ${dayMonth.format(utc(shiftCalendarDays(today, 29)))}`}
+          </p>
+        </div>
+        <div className="desk-schedule-controls">
+          <div className="desk-week-nav" role="group" aria-label="Week navigation">
+            <button
+              type="button"
+              className="desk-icon"
+              aria-label="Previous week"
+              onClick={() => setWeekMonday(shiftCalendarDays(weekMonday, -7))}
+            >
+              <CaretLeftIcon size={16} />
+            </button>
+            <button
+              type="button"
+              className="desk-today"
+              onClick={jumpToday}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              className="desk-icon"
+              aria-label="Next week"
+              onClick={() => setWeekMonday(shiftCalendarDays(weekMonday, 7))}
+            >
+              <CaretRightIcon size={16} />
+            </button>
+          </div>
+          <a
+            href={`/app/calendar/?month=${monthStart(activeDay)}`}
+            className="desk-calendar-launch"
+            aria-label="Open full calendar"
+            title="Open full month calendar"
+          >
+            <CalendarBlankIcon size={18} aria-hidden="true" />
+            <span>Full calendar</span>
+          </a>
+        </div>
       </div>
-      <div className="desk-agenda-head">
-        <h2 id="desk-agenda-title">Next 30 days</h2>
-        <p>{dayMonth.format(utc(today))} – {dayMonth.format(utc(shiftCalendarDays(today, 29)))}</p>
+
+      <div className="desk-week-strip" role="group" aria-label="Week days">
+        {days.map((iso) => {
+          const isToday = iso === today;
+          const isSelected = selectedDay ? iso === selectedDay : isToday;
+          const dayItems = dotsByDay.get(iso) ?? [];
+          return (
+            <button
+              key={iso}
+              type="button"
+              className="desk-week-day"
+              aria-pressed={isSelected}
+              aria-current={isToday ? "date" : undefined}
+              data-today={isToday || undefined}
+              data-has-items={dayItems.length > 0 || undefined}
+              aria-label={`${billDate(iso)}${dayItems.length ? `, ${dayItems.length} ${dayItems.length === 1 ? "bill" : "bills"}` : ""}`}
+              onClick={() => selectDay(iso)}
+            >
+              <span className="desk-week-dow">{shortWeekday.format(utc(iso))}</span>
+              <strong className="desk-week-num">{Number(iso.slice(-2))}</strong>
+              <span className="desk-week-dots" aria-hidden="true">
+                {dayItems.slice(0, 3).map((item, idx) => (
+                  <i key={item.bill.id + idx} data-tone={entryTone(item, today)} />
+                ))}
+              </span>
+            </button>
+          );
+        })}
       </div>
-      {entries.length ? (
-        <>
-          <ul className="desk-roll-list">
-            {entries.map((entry) => {
-              const tone = entryTone(entry, today);
-              return (
-                <li key={entry.bill.id + entry.date}>
-                  <button
-                    type="button"
-                    aria-haspopup="dialog"
-                    onClick={(event) => onReceipt(entry, event.currentTarget)}
-                  >
-                    <BillLogo name={entry.bill.name} logo={entry.bill.logo} />
-                    <span className="desk-agenda-name">
-                      <strong>{entry.bill.name}</strong>
-                      <small data-tone={tone}>{humanEntryTiming(entry, today)}</small>
-                    </span>
-                    <span className="desk-roll-leader" aria-hidden="true" />
-                    <span className="desk-agenda-amount">
-                      {entry.amountInMinorUnits !== null
-                        ? <strong>{billMoney(entry.amountInMinorUnits, entry.bill.currency)}</strong>
-                        : <strong className="desk-trial-zero">Trial</strong>}
-                      <time dateTime={entry.date}>{dayMonth.format(utc(entry.date))}</time>
-                    </span>
-                  </button>
+
+      <section className="desk-agenda desk-timeline-roll" aria-labelledby="desk-agenda-title">
+        <div className="desk-roll-meta">
+          <span id="desk-agenda-title">
+            {selectedDay ? `DAY SLIP // ${dayMonth.format(utc(selectedDay)).toUpperCase()}` : "NEXT 30 DAYS // THERMAL ROLL"}
+          </span>
+          <span className="desk-roll-meta-right">
+            {selectedDay && (
+              <button
+                type="button"
+                className="desk-roll-reset"
+                onClick={() => setSelectedDay(null)}
+              >
+                Show all 30 days
+              </button>
+            )}
+            <span>
+              {String(visibleEntries.length).padStart(2, "0")}{" "}
+              {visibleEntries.length === 1 ? "ITEM" : "ITEMS"}
+            </span>
+          </span>
+        </div>
+
+        {visibleEntries.length ? (
+          <>
+            <ul className="desk-roll-list">
+              {!selectedDay && !hasOverdueBeforeNow && !onlyOverdue && (
+                <li className="desk-now-divider" aria-hidden="true">
+                  <span>Now · {dayMonth.format(utc(today))}</span>
+                  <i />
                 </li>
-              );
-            })}
-          </ul>
-          {subtotals.size > 0 && (
-            <div className="desk-roll-totals">
-              {currencies.map((currency) => {
-                const amount = subtotals.get(currency);
-                if (amount === undefined) return null;
+              )}
+              {visibleEntries.map((entry, index) => {
+                const tone = entryTone(entry, today);
+                const isNextDue = !selectedDay && index === firstUpcomingIdx;
+                const showNowBefore = hasOverdueBeforeNow && index === firstUpcomingIdx;
                 return (
-                  <div key={currency} className="desk-roll-subtotal">
-                    <span>30-day total ({currency})</span>
-                    <strong>{billMoney(amount, currency)}</strong>
-                  </div>
+                  <Fragment key={entry.bill.id + entry.date + (entry.trialEnds ? "-t" : "")}>
+                    {showNowBefore && (
+                      <li className="desk-now-divider" aria-hidden="true">
+                        <span>Now · {dayMonth.format(utc(today))}</span>
+                        <i />
+                      </li>
+                    )}
+                    <li className={isNextDue ? "desk-roll-next" : undefined} data-next={isNextDue || undefined}>
+                      <button
+                        type="button"
+                        aria-haspopup="dialog"
+                        aria-label={`View ${entry.bill.name} on ${billDate(entry.date)}`}
+                        onClick={(event) => onReceipt(entry, event.currentTarget)}
+                      >
+                        <BillLogo name={entry.bill.name} logo={entry.bill.logo} />
+                        <span className="desk-agenda-name">
+                          {isNextDue && <em className="desk-next-eyebrow">Next due</em>}
+                          <strong>{entry.bill.name}</strong>
+                          <small data-tone={tone}>{humanEntryTiming(entry, today)}</small>
+                        </span>
+                        <span className="desk-roll-leader" aria-hidden="true" />
+                        <span className="desk-agenda-amount">
+                          {entry.amountInMinorUnits !== null
+                            ? <strong>{billMoney(entry.amountInMinorUnits, entry.bill.currency)}</strong>
+                            : <strong className="desk-trial-zero">Trial</strong>}
+                          <time dateTime={entry.date}>{dayMonth.format(utc(entry.date))}</time>
+                        </span>
+                      </button>
+                    </li>
+                  </Fragment>
                 );
               })}
-            </div>
-          )}
-        </>
-      ) : (
-        <p className="desk-agenda-empty">Quiet stretch — nothing due in the next 30 days.</p>
-      )}
-      <div className="desk-roll-foot" aria-hidden="true">
-        <span className="desk-roll-barcode" />
-        <span>TAP ANY LINE TO INSPECT SLIP</span>
-      </div>
+              {onlyOverdue && (
+                <li className="desk-now-divider" aria-hidden="true">
+                  <span>Now · {dayMonth.format(utc(today))}</span>
+                  <i />
+                </li>
+              )}
+            </ul>
+            {subtotals.size > 0 && (
+              <div className="desk-roll-totals">
+                {currencies.map((currency) => {
+                  const amount = subtotals.get(currency);
+                  if (amount === undefined) return null;
+                  return (
+                    <div key={currency} className="desk-roll-subtotal">
+                      <span>{selectedDay ? `Day total (${currency})` : `30-day total (${currency})`}</span>
+                      <strong>{billMoney(amount, currency)}</strong>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="desk-agenda-empty-wrap">
+            <p className="desk-agenda-empty">
+              {selectedDay
+                ? `Nothing due on ${billDate(selectedDay)}.`
+                : "Quiet stretch — nothing due in the next 30 days."}
+            </p>
+            {selectedDay && (
+              <button
+                type="button"
+                className="desk-receipt-edit"
+                onClick={() => setSelectedDay(null)}
+              >
+                Show next 30 days
+              </button>
+            )}
+          </div>
+        )}
+        <div className="desk-roll-foot" aria-hidden="true">
+          <span className="desk-roll-barcode" />
+          <span>TAP ANY LINE TO INSPECT SLIP</span>
+        </div>
+      </section>
     </section>
   );
 }
@@ -655,10 +862,9 @@ function MonthlyAverage({ bills }: { bills: readonly Bill[] }) {
   );
 }
 
-function Forecast({ bills, today, onMonth }: {
+function Forecast({ bills, today }: {
   bills: readonly Bill[];
   today: string;
-  onMonth: (month: string) => void;
 }) {
   const months = useMemo(() => forecastMonths(bills, today), [bills, today]);
   const present = currencies.filter((currency) => bills.some((bill) => bill.currency === currency));
@@ -705,15 +911,14 @@ function Forecast({ bills, today, onMonth }: {
           const showYear = index === 0 || (month.slice(5, 7) === "01" && monthYearCode !== startYear);
           return (
             <li key={month} data-month={month}>
-              <button
-                type="button"
+              <a
+                href={`/app/calendar/?month=${month}`}
                 className="desk-slip-btn"
                 data-high={high || undefined}
                 data-peak={isPeak || undefined}
                 data-empty={amount === 0 || undefined}
                 title={`${monthYear.format(utc(month))}: ${billMoney(amount, currency)} ${currency}`}
                 aria-label={`${monthYear.format(utc(month))}, ${billMoney(amount, currency)} ${currency}${isPeak ? ", heaviest month" : high ? ", above average" : ""}`}
-                onClick={() => onMonth(month)}
               >
                 <span className="desk-slip-head">
                   <time dateTime={month.slice(0, 7)}>{shortMonth.format(utc(month))}</time>
@@ -735,14 +940,14 @@ function Forecast({ bills, today, onMonth }: {
                     <span className="desk-slip-amount">{slipMoney(amount, currency)}</span>
                   </span>
                 </span>
-              </button>
+              </a>
             </li>
           );
         })}
       </ol>
       {total > 0 && (
         <p className="desk-forecast-key">
-          Longer slips mark heavier months in {currency}. Select any month to jump the calendar.
+          Longer slips mark heavier months in {currency}. Select any month to open its full calendar.
         </p>
       )}
     </section>
@@ -764,19 +969,8 @@ export function BillDashboard({
   onMarkPaid?: (bill: TrackerBill, input: MarkPaidInput) => Promise<MarkPaidOutcome | null>;
   onUndoPayment?: (bill: TrackerBill, paymentId?: string) => Promise<TrackerBill | null>;
 }) {
-  const [month, setMonth] = useState(monthStart(today));
-  const [direction, setDirection] = useState<"next" | "previous">();
   const [receipt, setReceipt] = useState<ReceiptSelection | null>(null);
-  const calendar = useRef<HTMLDivElement>(null);
-  const entries = useMemo(() => calendarEntries(bills, month), [bills, month]);
   const agenda = useMemo(() => agendaEntries(bills, today), [bills, today]);
-
-  function navigate(next: string) {
-    if (next === month) return;
-    setDirection(next > month ? "next" : "previous");
-    setMonth(next);
-  }
-
   const onReceipt: OpenReceipt = (entry, trigger) => setReceipt({ entry, trigger });
   const activeReceiptBill = receipt
     ? bills.find((item) => item.id === receipt.entry.bill.id) ?? receipt.entry.bill
@@ -784,29 +978,16 @@ export function BillDashboard({
 
   return (
     <>
-      <div className="desk-overview" ref={calendar} tabIndex={-1}>
-        <Calendar
-          month={month}
-          today={today}
-          entries={entries}
-          direction={direction}
-          onNavigate={navigate}
-          onReceipt={onReceipt}
-        />
-        <Agenda entries={agenda} today={today} onReceipt={onReceipt} />
-      </div>
-      <div className="desk-insights">
+      <div className="desk-insights desk-summary-top">
         <MonthlyAverage bills={bills} />
-        <Forecast
-          bills={bills}
-          today={today}
-          onMonth={(next) => {
-            navigate(next);
-            calendar.current?.focus();
-            calendar.current?.scrollIntoView({ behavior: "instant", block: "start" });
-          }}
-        />
+        <Forecast bills={bills} today={today} />
       </div>
+      <ScheduleStripSection
+        bills={bills}
+        today={today}
+        agenda={agenda}
+        onReceipt={onReceipt}
+      />
       {receipt && activeReceiptBill && (
         <BillReceipt
           selection={receipt}

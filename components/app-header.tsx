@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState, type MouseEventHandler, type Ref } from "react";
 import {
+  CalendarBlankIcon,
   CaretDownIcon,
   GearSixIcon,
   PlusIcon,
@@ -22,7 +23,7 @@ export function AppHeader({
   account: AccountProfile;
   onLogout: () => void;
   busy?: boolean;
-  activeNav?: "overview" | "account";
+  activeNav?: "overview" | "calendar" | "account";
   onAdd?: MouseEventHandler<HTMLButtonElement>;
   addButton?: Ref<HTMLButtonElement>;
   addDisabled?: boolean;
@@ -61,6 +62,7 @@ export function AppHeader({
         <Brand href="/app/" label="WhatSubb home" />
         <nav className="desk-nav" aria-label="Dashboard">
           <a href="/app/" aria-current={activeNav === "overview" ? "page" : undefined}>Overview</a>
+          <a href="/app/calendar/" aria-current={activeNav === "calendar" ? "page" : undefined}>Calendar</a>
           <a href="/app/#bill-list">Your bills</a>
           <a href="/app/account/" aria-current={activeNav === "account" ? "page" : undefined}>Account</a>
         </nav>
@@ -88,6 +90,15 @@ export function AppHeader({
                   <strong>{account.name}</strong>
                   <span>{account.email}</span>
                 </div>
+                <a
+                  href="/app/calendar/"
+                  role="menuitem"
+                  className="accountMenuItem"
+                  onClick={() => setOpen(false)}
+                >
+                  <CalendarBlankIcon size={17} aria-hidden="true" />
+                  Full calendar
+                </a>
                 <a
                   href="/app/account/"
                   role="menuitem"

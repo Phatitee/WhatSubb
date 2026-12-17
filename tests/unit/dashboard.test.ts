@@ -10,7 +10,10 @@ import {
   forecastPeakSummary,
   humanDueHeadline,
   humanEntryTiming,
+  rangeEntries,
   stampAngle,
+  weekDays,
+  weekStart,
 } from "../../lib/dashboard";
 
 function bill(overrides: Partial<Bill> = {}): Bill {
@@ -192,5 +195,34 @@ describe("receipt totals, human microcopy, and stamps", () => {
     expect(Math.abs(a)).toBeGreaterThanOrEqual(1.5);
     expect(Math.abs(a)).toBeLessThanOrEqual(6);
     expect(a).not.toBe(b);
+  });
+
+  it("computes Monday-anchored 7-day weeks and range entries across month boundaries", () => {
+    // 2026-12-17 is Thursday -> week starts Monday 2026-12-14
+    const mon = weekStart("2026-12-17");
+    expect(mon).toBe("2026-12-14");
+    expect(weekDays(mon)).toEqual([
+      "2026-12-14",
+      "2026-12-15",
+      "2026-12-16",
+      "2026-12-17",
+      "2026-12-18",
+      "2026-12-19",
+      "2026-12-20",
+    ]);
+    // 2028-01-31 is Monday -> crosses into leap-year February
+    const leapDays = weekDays(weekStart("2028-01-31"));
+    expect(leapDays[0]).toBe("2028-01-31");
+    expect(leapDays[6]).toBe("2028-02-06");
+    const items = rangeEntries(
+      [
+        bill({ id: "a", nextBillingDate: "2028-01-31" }),
+        bill({ id: "b", nextBillingDate: "2028-02-05" }),
+        bill({ id: "c", nextBillingDate: "2028-02-07" }),
+      ],
+      leapDays[0],
+      "2028-02-07",
+    );
+    expect(items.map((item) => item.bill.id)).toEqual(["a", "b"]);
   });
 });
