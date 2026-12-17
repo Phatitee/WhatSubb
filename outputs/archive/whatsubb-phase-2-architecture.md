@@ -47,8 +47,12 @@ flowchart LR
 |---|---|
 | `accounts` | อีเมล (unique ไม่สนตัวพิมพ์), `email_verified_at`, `email_verified`, `display_name`, `password_hash` (scrypt), `google_sub` (unique), `consent_accepted_at`, `timezone` ค่าเริ่มต้น `Asia/Bangkok` |
 | `auth_codes`, `oauth_states` | รหัส 6 หลักแบบ digest สำหรับยืนยันอีเมลและรีเซ็ตรหัสผ่าน อายุ 10 นาที รหัสยืนยันผูกรหัสผ่านและชื่อที่รอยืนยันกับ token ใน cookie ของเบราว์เซอร์ที่สมัคร และ state ของ Google OAuth ซึ่งเก็บ `consent_accepted` ว่าผู้ใช้ยอมรับข้อกำหนดก่อนกดสมัครด้วย Google หรือไม่ |
-| `subscriptions` | ชื่อ, `amount_in_minor_units`, `currency` THB/USD, `cycle` ทุกแบบของ C-03 พร้อม `cycle_interval`, `installments_total`, `installments_paid`, `variable_recent_amounts`, `next_billing_date` และที่มาของวัน, `trial_end_date` (trigger ปฏิเสธการบันทึกที่ทำให้หลัง `next_billing_date` แถวเดิมที่ผิดกติกายังเก็บไว้), `version` |
+| `subscriptions` | ชื่อ, `amount_in_minor_units`, `currency` THB/USD, `cycle` ทุกแบบของ C-03 พร้อม `cycle_interval`, `installments_total`, `installments_paid`, `variable_recent_amounts`, `category` (C-05 ค่าเริ่มต้น `other`), `logo` (`si:<slug>` / `domain:<host>` / `null`), `reminders_enabled`, `next_billing_date` และที่มาของวัน, `billing_anchor_day` (วันที่ตั้งต้นของรอบ ใช้เลื่อนรอบโดยไม่เลื่อนวันหลังเดือนที่สั้นกว่า), `trial_end_date` (trigger ปฏิเสธการบันทึกที่ทำให้หลัง `next_billing_date` แถวเดิมที่ผิดกติกายังเก็บไว้), `version` |
 | `subscription_custom_dates` | เดือน วัน และยอดของรอบ `custom_dates` ลบตามรายการ |
+| `payments` | ประวัติยืนยันจ่ายต่อรายการ (C-08) เก็บ `scheduled_due_date`, `paid_on`, `amount_in_minor_units`, `currency`, `idempotency_key` และ snapshot สถานะก่อนจ่ายสำหรับ undo พร้อม unique key ต่อรอบ |
+| `reminder_offsets`, `reminder_jobs` | ช่วงเตือนต่อรายการ (ค่าเริ่มต้น 3 วัน รองรับหลายช่วงสำหรับ C-21) และคิวงานเตือนแบบ idempotent ต่อ `(account_id, subscription_id, target_kind, target_date, days_before)` พร้อม lease |
+| `logo_cache` | แคชโลโก้แยกตามโดเมนใน PostgreSQL (ขนาดไม่เกิน 200 KB) พร้อม `etag` และ `expires_at` |
+| `deletion_audit_logs` | บันทึกหลักฐานการลบ (C-19) แบบไม่มี PII เก็บเฉพาะ SHA-256 hash ของ ID ขอบเขต จำนวนรายการ และเวลา |
 | `legacy_import_batches`, `legacy_import_items` | idempotency key ต่อบัญชี mapping legacy ID → subscription เมื่อผู้ใช้ลบรายการที่ย้ายมา mapping ยังอยู่แต่ `subscription_id` เป็น null จึงไม่สร้างรายการที่ลบแล้วซ้ำตอน retry |
 
 เทสต์ใน `apps/api/test/integration/` ตรวจ migration บน PostgreSQL 16 ผ่าน Testcontainers
@@ -78,13 +82,14 @@ migration ใหม่ต้องเพิ่มคอลัมน์ก่อ�
 |---|---|---|
 | `POST /auth/signup`, `/auth/verify-email`, `/auth/resend-verification`, `/auth/login`, `/auth/forgot-password`, `/auth/verify-reset-code`, `/auth/reset-password`, `/auth/logout`, `GET /auth/google`, `/auth/google/callback` | สมัครด้วยรหัสผ่านแล้วยืนยันรหัส 6 หลัก เข้าสู่ระบบด้วยอีเมลและรหัสผ่านหรือ Google ลืมรหัสผ่าน และออก ตอบเหมือนกันไม่ว่าจะมีบัญชีหรือไม่ `GET /auth/google?consent=true` ใช้จากหน้าสมัครหลังติ๊กยอมรับ บัญชี Google ใหม่จะบันทึก `consent_accepted_at` ถ้าไม่มี `consent=true` และยังไม่มีบัญชีอีเมลนี้ หรือมีบัญชีอีเมลนี้ที่ยังไม่ยืนยัน จะไม่สร้างหรือเชื่อมบัญชีและส่งกลับไป `/signup/?error=consent_required` เมื่อมี `consent=true` บัญชีที่ยังไม่ยืนยันจะถูกเชื่อมและยืนยัน ใช้ชื่อจาก Google ลบรหัสผ่านเดิม และบันทึก `consent_accepted_at` ใหม่ บัญชีที่ยืนยันแล้วเชื่อม Google ได้ตามเดิมโดยคงชื่อและรหัสผ่าน | C-16 |
 | `GET/PATCH /me` | อีเมล เขตเวลา และสวิตช์เตือนทั้งบัญชี | C-16, C-21 |
-| `GET/POST /subscriptions`, `PATCH/DELETE /subscriptions/:id` | อ่านคืน `version` แก้หรือลบต้องส่ง If-Match ตอบ 412 เมื่อข้อมูลเปลี่ยนแล้ว 404 เมื่อไม่พบในบัญชี | C-17 |
-| `POST /subscriptions/:id/payments` | ยืนยันจ่าย บันทึกประวัติ เลื่อนวันครบกำหนด และสร้างงานเตือนรอบใหม่ในธุรกรรมเดียว | C-08, C-15 |
+| `GET/POST /subscriptions`, `PATCH/DELETE /subscriptions/:id` | อ่านคืน `version` รองรับ `?category=<slug>` และ `logo` แก้หรือลบต้องส่ง If-Match ตอบ 412 เมื่อข้อมูลเปลี่ยนแล้ว 404 เมื่อไม่พบในบัญชี | C-05, C-17 |
+| `GET/POST /subscriptions/:id/payments`, `POST /subscriptions/:id/payments/undo`, `DELETE /subscriptions/:id/payments/:paymentId` | ประวัติการจ่าย ยืนยันจ่ายแบบ idempotent ต่อรอบ เลื่อนวันครบกำหนดจากรอบเดิม ยกเลิกการจ่ายล่าสุด และซิงก์งานเตือนในธุรกรรมเดียว | C-08, C-15 |
 | `GET/POST /cars`, `PATCH/DELETE /cars/:id` | รถและการสร้างรายการ ตรอ. อัตโนมัติ | C-10 ถึง C-14 |
 | `POST /imports/legacy/preview`, `POST /imports/legacy` | ตรวจข้อมูลฝั่ง server ทั้งสองครั้ง idempotency key ซ้ำแต่เนื้อหาต่างตอบ conflict คืนผลรายแถว | C-18 |
-| `PUT /subscriptions/:id/reminders` | ตั้งช่วงเตือนหลายช่วงหรือปิดเตือนรายการ | C-21 |
+| `GET/PUT /subscriptions/:id/reminders` | ดูงานเตือน ตั้งช่วงเตือนหลายช่วงหรือปิดเตือนรายการ (`PUT` รับ `{ remindersEnabled?, reminderOffsets? }`) | C-20, C-21 |
+| `GET /logos?domain=<host>` | ดึงและแคชโลโก้ฝั่ง server ผ่าน HTTPS เท่านั้น ป้องกัน SSRF ล้าง SVG เฉพาะผู้ใช้ที่เข้าสู่ระบบและจำกัดอัตรา | Logos |
 | `POST /reminders/unsubscribe` | ใช้ token เฉพาะวัตถุประสงค์ ไม่เปิดเผยข้อมูลบัญชี | C-21 |
-| `DELETE /subscriptions/:id`, `DELETE /me` | ลบรายการ หรือเริ่มลบบัญชีและปิดการเข้าถึงทันที | C-19 |
+| `DELETE /subscriptions/:id`, `DELETE /me/data`, `DELETE /me` | ลบรายการ ลบข้อมูลทั้งหมดของบัญชี หรือลบบัญชีพร้อมปิดทุก session หยุดงานเตือน และบันทึก audit log แบบไม่มี PII | C-19 |
 | `POST /webhooks/email-delivery` | ตรวจลายเซ็นจาก raw body และกัน event ซ้ำ | C-20 |
 
 **Session และความปลอดภัย** cookie แบบ Secure, HttpOnly, SameSite ตรวจ CSRF สำหรับ mutation เก็บ token ยืนยันเป็น digest พร้อมวันหมดอายุ ใช้ซ้ำไม่ได้ จำกัดอัตราตามอีเมลและแหล่งคำขอ การเปิดลิงก์อย่างเดียวไม่ใช้สิทธิ์ของลิงก์ ต้องกดยืนยันบนหน้า เพื่อกัน mail scanner เปิดลิงก์ล่วงหน้า

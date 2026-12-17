@@ -28,7 +28,7 @@ Each item shows two numbers: the **monthly average** (long-run burden) and the *
 | Custom dates | sum of the year's amounts ÷ 12 |
 | One-time | excluded from the average; counted only in its month |
 
-Next due date: advance by the cycle from the last due date. When the day does not exist in the target month, use the month's last day (31 Jan + 1 month → 28 or 29 Feb). A bill due today is still "upcoming".
+Next due date: advance by the cycle from the last due date, keeping the anchor day (the day of month the user set). When the anchor day does not exist in the target month, use the month's last day, then return to the anchor day when it exists again (31 Jan → 29 Feb 2028 → 31 Mar → 30 Apr; an annual 29 Feb → 28 Feb in non-leap years → 29 Feb in leap years). A bill due today is still "upcoming".
 
 ## Car costs
 

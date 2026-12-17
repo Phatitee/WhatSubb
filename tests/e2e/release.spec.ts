@@ -49,21 +49,24 @@ test("the skip link moves keyboard focus to the content on landing, login, and a
   page,
 }) => {
   await mockAuth(page, false);
-  for (const route of ["/", "/login/"]) {
-    await page.goto(route);
-    await page.keyboard.press("Tab");
-    const skipLink = page.getByRole("link", { name: "ข้ามไปเนื้อหา" });
-    await expect(skipLink).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("main")).toBeFocused();
-  }
+  await page.goto("/");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "ข้ามไปเนื้อหา" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
+
+  await page.goto("/login/");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Skip to sign in" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
 
   await page.unrouteAll();
   await mockAuth(page, true);
   await page.goto("/app/");
   await expect(page.getByRole("button", { name: "Ploy" })).toBeVisible();
   await page.keyboard.press("Tab");
-  const skipLink = page.getByRole("link", { name: "ข้ามไปเนื้อหา" });
+  const skipLink = page.getByRole("link", { name: "Skip to bills" });
   await expect(skipLink).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("main")).toBeFocused();
@@ -74,16 +77,16 @@ test("keyboard users can open and cancel the manual form without losing their pl
 }) => {
   await mockAuth(page, true);
   await page.goto("/app/");
-  const add = page.getByRole("button", { name: "เพิ่มบริการ" });
+  const add = page.getByRole("button", { name: "Add bill" });
   await expect(add).toBeEnabled();
   await add.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByLabel("ชื่อบริการ")).toBeFocused();
+  await expect(page.getByLabel("Bill name")).toBeFocused();
 
-  const cancel = page.getByRole("button", { name: "ยกเลิก" });
+  const cancel = page.getByRole("button", { name: "Cancel" });
   await cancel.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByLabel("ชื่อบริการ")).toHaveCount(0);
+  await expect(page.getByLabel("Bill name")).toHaveCount(0);
   await expect(add).toBeFocused();
 });
 
@@ -94,7 +97,7 @@ test("the landing CTA opens sign up from the landing page", async ({ page }) => 
   await cta.focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/login\/\?mode=signup$/);
-  await expect(page.getByRole("heading", { name: "สร้างบัญชีใหม่" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
 });
 
 test("the landing example, login, and app stay within a narrow dark viewport", async ({
@@ -123,17 +126,45 @@ test("the landing example, login, and app stay within a narrow dark viewport", a
   await page.unrouteAll();
   await mockAuth(page, true);
   await page.goto("/app/");
-  await page.getByRole("button", { name: "เพิ่มบริการ" }).click();
+  await page.getByRole("button", { name: "Add bill" }).click();
   await page
-    .getByLabel("ชื่อบริการ")
+    .getByLabel("Bill name")
     .fill("VeryLongSubscriptionName".repeat(4));
-  await page.getByLabel("ยอดต่อรอบ").fill("99999999");
-  await page.getByLabel("วันเรียกเก็บครั้งถัดไป").fill("2099-12-31");
-  await page.getByRole("button", { name: "บันทึกบริการ" }).click();
-  await expect(page.getByRole("button", { name: /^แก้ไข / })).toBeVisible();
+  await page.getByLabel("Amount per bill").fill("99999999");
+  await page.getByLabel("Next billing date").fill("2099-12-31");
+  await page.getByRole("button", { name: "Save bill" }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-  const upcoming = page.locator(".upcoming li").first();
-  expect(await upcoming.evaluate((row) => row.scrollWidth)).toBeLessThanOrEqual(
-    await upcoming.evaluate((row) => row.clientWidth),
+
+  await page.goto("/app/bills/");
+  await expect(page.getByRole("button", { name: /^Edit / })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  // Mobile header Add bill CTA stays strictly inside the viewport right edge
+  const addRect = await page.getByRole("button", { name: "Add bill" }).boundingBox();
+  expect(addRect).not.toBeNull();
+  expect(addRect!.x + addRect!.width).toBeLessThanOrEqual(320);
+
+  // Scrolling to bottom clears the fixed mobile pill navigation bar
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const navRect = await page
+    .getByRole("navigation", { name: "Mobile navigation" })
+    .boundingBox();
+  const billRow = page.locator(".billList article").last();
+  const lastRowRect = await billRow.boundingBox();
+  expect(navRect).not.toBeNull();
+  expect(lastRowRect).not.toBeNull();
+  expect(lastRowRect!.y + lastRowRect!.height).toBeLessThanOrEqual(navRect!.y);
+  expect(await billRow.evaluate((row) => row.scrollWidth)).toBeLessThanOrEqual(
+    await billRow.evaluate((row) => row.clientWidth),
   );
+
+  // Bill cards keep their inner padding: logo and delete button never touch the card edges
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 640 });
+    const cardRect = (await billRow.boundingBox())!;
+    const logoRect = (await billRow.locator(".pulse-logo").first().boundingBox())!;
+    const deleteRect = (await billRow.getByRole("button", { name: /^Delete / }).boundingBox())!;
+    expect(logoRect.x - cardRect.x).toBeGreaterThanOrEqual(12);
+    expect(cardRect.x + cardRect.width - (deleteRect.x + deleteRect.width)).toBeGreaterThanOrEqual(12);
+  }
 });
