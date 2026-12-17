@@ -11,7 +11,6 @@ import {
   humanDueHeadline,
   humanEntryTiming,
   rangeEntries,
-  stampAngle,
   weekDays,
   weekStart,
 } from "../../lib/dashboard";
@@ -61,6 +60,36 @@ describe("dashboard schedule", () => {
   it("keeps a 31st-day anchor after a leap-year February", () => {
     expect(calendarEntries([bill()], "2028-02-01").map(({ date }) => date)).toEqual(["2028-02-29"]);
     expect(calendarEntries([bill()], "2028-03-01").map(({ date }) => date)).toEqual(["2028-03-31"]);
+  });
+
+  it("projects from the stored anchor day after a payment moved the bill to a short month", () => {
+    const paid = bill({ nextBillingDate: "2028-02-29", billingAnchorDay: 31 });
+    expect(calendarEntries([paid], "2028-03-01").map(({ date }) => date)).toEqual(["2028-03-31"]);
+    expect(calendarEntries([paid], "2028-04-01").map(({ date }) => date)).toEqual(["2028-04-30"]);
+    const annual = bill({ cycle: "annual", nextBillingDate: "2029-02-28", billingAnchorDay: 29 });
+    expect(rangeEntries([annual], "2032-01-01", "2033-01-01").map(({ date }) => date))
+      .toEqual(["2032-02-29"]);
+  });
+
+  it("follows a paid-ahead custom-dates occurrence and keeps a missed one overdue", () => {
+    const customDates = [
+      { month: 3, day: 1, amountInMinorUnits: 10000 },
+      { month: 6, day: 1, amountInMinorUnits: 20000 },
+      { month: 9, day: 1, amountInMinorUnits: 30000 },
+    ];
+    const paidAhead = bill({
+      cycle: "custom_dates",
+      amountInMinorUnits: 60000,
+      nextBillingDate: "2028-06-01",
+      customDates,
+    });
+    expect(agendaEntries([paidAhead], "2028-02-20")).toEqual([]);
+    expect(rangeEntries([paidAhead], "2028-02-01", "2028-10-01")
+      .map(({ date, amountInMinorUnits }) => [date, amountInMinorUnits]))
+      .toEqual([["2028-06-01", 20000], ["2028-09-01", 30000]]);
+    const missed = agendaEntries([paidAhead], "2028-06-02");
+    expect(missed.map(({ date }) => date)).toEqual(["2028-06-01"]);
+    expect(humanEntryTiming(missed[0], "2028-06-02")).toBe("1 day overdue");
   });
 
   it("assigns all charges on a day to that month across the new year", () => {
@@ -186,15 +215,6 @@ describe("receipt totals, human microcopy, and stamps", () => {
     expect(peak.peakIndex).toBe(2);
     expect(peak.headline).toContain("April");
     expect(peak.headline).toContain("฿12,849.00");
-  });
-
-  it("produces deterministic, slightly varied non-zero stamp angles", () => {
-    const a = stampAngle("netflix:2028-02-04");
-    const b = stampAngle("spotify:2028-02-10");
-    expect(a).toBe(stampAngle("netflix:2028-02-04"));
-    expect(Math.abs(a)).toBeGreaterThanOrEqual(1.5);
-    expect(Math.abs(a)).toBeLessThanOrEqual(6);
-    expect(a).not.toBe(b);
   });
 
   it("computes Monday-anchored 7-day weeks and range entries across month boundaries", () => {

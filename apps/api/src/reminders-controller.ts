@@ -100,16 +100,9 @@ export class RemindersController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const account = await this.identity.account(req);
-    const body = fields(input, [
-      "enabled",
-      "remindersEnabled",
-      "offsets",
-      "reminderOffsets",
-    ]);
-    const rawEnabled =
-      body.remindersEnabled !== undefined ? body.remindersEnabled : body.enabled;
-    const rawOffsets =
-      body.reminderOffsets !== undefined ? body.reminderOffsets : body.offsets;
+    const body = fields(input, ["remindersEnabled", "reminderOffsets"]);
+    const rawEnabled = body.remindersEnabled;
+    const rawOffsets = body.reminderOffsets;
 
     if (rawEnabled === undefined && rawOffsets === undefined) {
       throw new BadRequestException("Empty update");

@@ -2,15 +2,17 @@ import { DEFAULT_BILL_CATEGORY, type Bill, type BillCategory } from "./bills";
 import {
   addFractions,
   daysUntil,
-  getNextDueAmountInMinorUnits,
   getNextDueDate,
   isBillClosed,
   isEstimatedBill,
   monthlyAverageFraction,
   monthsBetween,
+  nextCustomOccurrence,
+  occurrenceAmountInMinorUnits,
   roundHalfUpMinorUnits,
   shiftCalendarDays,
   shiftCalendarMonths,
+  shiftOnAnchorDay,
   type Fraction,
 } from "./cycles";
 
@@ -40,7 +42,7 @@ function charge<T extends Bill>(bill: T, date: string): BillOccurrence<T> {
   return {
     bill,
     date,
-    amountInMinorUnits: getNextDueAmountInMinorUnits(bill, date),
+    amountInMinorUnits: occurrenceAmountInMinorUnits(bill, date),
     trialEnds: date === bill.trialEndDate,
   };
 }
@@ -62,8 +64,8 @@ function charges<T extends Bill>(bill: T, start: string, end: string): BillOccur
   const result: BillOccurrence<T>[] = [];
   if (bill.cycle === "custom_dates") {
     for (let date: string | null = anchor; date && date < end;) {
-      result.push(charge(bill, date));
-      date = getNextDueDate(bill, shiftCalendarDays(date, 1));
+      if (date >= start) result.push(charge(bill, date));
+      date = nextCustomOccurrence(bill.customDates ?? [], shiftCalendarDays(date, 1))?.date ?? null;
     }
     return result;
   }
@@ -75,9 +77,10 @@ function charges<T extends Bill>(bill: T, start: string, end: string): BillOccur
   const limit = bill.cycle === "installments"
     ? (bill.installmentsTotal ?? 0) - (bill.installmentsPaid ?? 0)
     : Infinity;
-  const shift = weekly ? shiftCalendarDays : shiftCalendarMonths;
   for (let index = first; index < limit; index++) {
-    const date = shift(anchor, index * interval);
+    const date = weekly
+      ? shiftCalendarDays(anchor, index * interval)
+      : shiftOnAnchorDay(bill, anchor, index * interval);
     if (date >= end) break;
     if (date >= start) result.push(charge(bill, date));
   }
@@ -349,14 +352,4 @@ export function forecastPeakSummary(
     peakIndex,
     headline: `${peakMonth} is your heaviest month at ${formatAmount(peakAmount, currency)}.`,
   };
-}
-
-export function stampAngle(seed: string): number {
-  let hash = 2166136261;
-  for (let i = 0; i < seed.length; i++) {
-    hash ^= seed.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const slots = [-5.4, -4.1, -2.9, -1.8, 1.9, 3.1, 4.4, 5.2];
-  return slots[(hash >>> 0) % slots.length];
 }

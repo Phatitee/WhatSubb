@@ -50,6 +50,7 @@ import { API_OPTIONS, type ApiOptions, fields, transaction } from "./shared";
 export const subscriptionColumns = `id, name, amount_in_minor_units::float8 AS "amountInMinorUnits", currency, cycle,
   category, logo, reminders_enabled AS "remindersEnabled",
   next_billing_date::text AS "nextBillingDate", next_billing_date_source AS "nextBillingDateSource",
+  billing_anchor_day AS "billingAnchorDay",
   trial_end_date::text AS "trialEndDate",
   cycle_interval AS "cycleInterval",
   installments_total AS "installmentsTotal",
@@ -96,6 +97,7 @@ export type SubscriptionRow = {
   reminderOffsets?: number[];
   nextBillingDate: string | null;
   nextBillingDateSource: string | null;
+  billingAnchorDay: number | null;
   trialEndDate: string | null;
   cycleInterval: number | null;
   installmentsTotal: number | null;
@@ -116,6 +118,7 @@ type ValidatedSubscription = {
   reminderOffsets: number[];
   nextBillingDate: string | null;
   nextBillingDateSource: string | null;
+  billingAnchorDay: number | null;
   trialEndDate: string | null;
   cycleInterval: number | null;
   installmentsTotal: number | null;
@@ -191,6 +194,10 @@ function validate(
       : source !== null
   )
     throw new BadRequestException("Invalid billing date source");
+  const billingAnchorDay = billing
+    ? (current && billing === current.nextBillingDate ? current.billingAnchorDay : null) ??
+      Number(billing.slice(8, 10))
+    : null;
 
   const trialEnd = date(item.trialEndDate);
   const datesChanged =
@@ -335,6 +342,7 @@ function validate(
     reminderOffsets,
     nextBillingDate: billing,
     nextBillingDateSource: source as string | null,
+    billingAnchorDay,
     trialEndDate: trialEnd,
     cycleInterval,
     installmentsTotal,
@@ -494,8 +502,9 @@ export class TrackerController {
           account_id,name,amount_in_minor_units,currency,cycle,
           category,logo,reminders_enabled,
           next_billing_date,next_billing_date_source,trial_end_date,
-          cycle_interval,installments_total,installments_paid,variable_recent_amounts
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING ${subscriptionColumns}`,
+          cycle_interval,installments_total,installments_paid,variable_recent_amounts,
+          billing_anchor_day
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING ${subscriptionColumns}`,
         [
           account.id,
           data.name,
@@ -512,6 +521,7 @@ export class TrackerController {
           data.installmentsTotal,
           data.installmentsPaid,
           data.variableRecentAmounts,
+          data.billingAnchorDay,
         ],
       );
       const row = result.rows[0];
@@ -582,7 +592,8 @@ export class TrackerController {
                category=$7,logo=$8,reminders_enabled=$9,
                next_billing_date=$10,next_billing_date_source=$11,trial_end_date=$12,
                cycle_interval=$13,installments_total=$14,installments_paid=$15,
-               variable_recent_amounts=$16,version=version+1,updated_at=now()
+               variable_recent_amounts=$16,billing_anchor_day=$17,
+               version=version+1,updated_at=now()
            WHERE account_id=$1 AND id=$2 RETURNING ${subscriptionColumns}`,
           [
             account.id,
@@ -601,6 +612,7 @@ export class TrackerController {
             data.installmentsTotal,
             data.installmentsPaid,
             data.variableRecentAmounts,
+            data.billingAnchorDay,
           ],
         )
       ).rows[0];

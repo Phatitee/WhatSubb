@@ -76,6 +76,7 @@ export type ApiSubscriptionRow = {
   reminderOffsets?: number[];
   nextBillingDate?: string | null;
   nextBillingDateSource?: string | null;
+  billingAnchorDay?: number | null;
   trialEndDate?: string | null;
   cycleInterval?: number | null;
   installmentsTotal?: number | null;
@@ -106,6 +107,7 @@ export function accountBill(row: ApiSubscriptionRow): TrackerBill {
     ...(row.reminderOffsets !== undefined
       ? { reminderOffsets: row.reminderOffsets }
       : {}),
+    ...(row.billingAnchorDay != null ? { billingAnchorDay: row.billingAnchorDay } : {}),
     ...(row.trialEndDate ? { trialEndDate: row.trialEndDate } : {}),
     ...(row.cycleInterval != null ? { cycleInterval: row.cycleInterval } : {}),
     ...(row.installmentsTotal != null

@@ -419,7 +419,7 @@ describe("Level 1 backend (C-05, C-08, C-19, C-20, Logos)", () => {
       (await call(`/subscriptions/${sub.id}/payments/undo`, "POST", {}, { cookie: bob })).status,
     ).toBe(404);
 
-    // Confirm second occurrence (2028-02-29 -> 2028-03-29)
+    // Confirm second occurrence (2028-02-29 -> 2028-03-31, keeping the 31st anchor day)
     const second = await call(
       `/subscriptions/${sub.id}/payments`,
       "POST",
@@ -428,7 +428,8 @@ describe("Level 1 backend (C-05, C-08, C-19, C-20, Logos)", () => {
     );
     expect(second.status).toBe(201);
     const secondBody = await second.json();
-    expect(secondBody.subscription.nextBillingDate).toBe("2028-03-29");
+    expect(secondBody.subscription.nextBillingDate).toBe("2028-03-31");
+    expect(secondBody.subscription.billingAnchorDay).toBe(31);
 
     // Payment history lists both newest first
     const history = await (
@@ -528,6 +529,92 @@ describe("Level 1 backend (C-05, C-08, C-19, C-20, Logos)", () => {
     const undoInstBody = await undoInst.json();
     expect(undoInstBody.subscription.installmentsPaid).toBe(1);
     expect(undoInstBody.subscription.nextBillingDate).toBe("2028-01-31");
+  });
+
+  it("C-08: paying a custom_dates occurrence early moves reminders and the next pay call to the following occurrence", async () => {
+    currentNow = new Date("2028-02-20T00:00:00Z");
+    let cookie = await signupAndLogin("custom-pay@example.test", "Custom Payer");
+    const created = await call(
+      "/subscriptions",
+      "POST",
+      {
+        name: "Tuition",
+        amountInMinorUnits: 60000,
+        currency: "THB",
+        cycle: "custom_dates",
+        customDates: [
+          { month: 3, day: 1, amountInMinorUnits: 10000 },
+          { month: 6, day: 1, amountInMinorUnits: 20000 },
+          { month: 9, day: 1, amountInMinorUnits: 30000 },
+        ],
+      },
+      { cookie },
+    );
+    expect(created.status).toBe(201);
+    const sub = await created.json();
+    const pendingTargets = async () =>
+      (
+        await (
+          await call(`/subscriptions/${sub.id}/reminders`, "GET", undefined, { cookie })
+        ).json()
+      ).jobs
+        .filter((job: { status: string }) => job.status === "pending")
+        .map((job: { targetDate: string }) => job.targetDate);
+    expect(await pendingTargets()).toEqual(["2028-03-01"]);
+
+    const early = await call(
+      `/subscriptions/${sub.id}/payments`,
+      "POST",
+      { paidOn: "2028-02-20", dueDate: "2028-03-01" },
+      { cookie },
+    );
+    expect(early.status).toBe(201);
+    const earlyBody = await early.json();
+    expect(earlyBody.payment.amountInMinorUnits).toBe(10000);
+    expect(earlyBody.subscription.nextBillingDate).toBe("2028-06-01");
+    expect(await pendingTargets()).toEqual(["2028-06-01"]);
+
+    const workerMail: EmailMessage[] = [];
+    await processDueReminders(
+      pool,
+      async (message) => {
+        workerMail.push(message);
+        return { messageId: `custom-${workerMail.length}` };
+      },
+      origin,
+      new Date("2028-02-26T02:00:00Z"),
+    );
+    expect(workerMail.filter((message) => message.to === "custom-pay@example.test")).toEqual([]);
+
+    currentNow = new Date("2028-06-02T00:00:00Z");
+    cookie = await loginExisting("custom-pay@example.test");
+    const skipAhead = await call(
+      `/subscriptions/${sub.id}/payments`,
+      "POST",
+      { paidOn: "2028-06-02", dueDate: "2028-09-01" },
+      { cookie },
+    );
+    expect(skipAhead.status).toBe(409);
+    const missed = await call(
+      `/subscriptions/${sub.id}/payments`,
+      "POST",
+      { paidOn: "2028-06-02", dueDate: "2028-06-01" },
+      { cookie },
+    );
+    expect(missed.status).toBe(201);
+    const missedBody = await missed.json();
+    expect(missedBody.payment.amountInMinorUnits).toBe(20000);
+    expect(missedBody.subscription.nextBillingDate).toBe("2028-09-01");
+
+    const renamed = await call(
+      `/subscriptions/${sub.id}`,
+      "PATCH",
+      { name: "Tuition fees" },
+      { cookie, "if-match": `"${missedBody.subscription.version}"` },
+    );
+    expect(renamed.status).toBe(200);
+    expect((await renamed.json()).nextBillingDate).toBe("2028-09-01");
+    expect(await pendingTargets()).toEqual(["2028-09-01"]);
   });
 
   it("C-19: self-service deletes bill, deletes all data, and deletes account with session invalidation, stopped reminders, re-signup, and PII-free audit logs", async () => {
@@ -785,10 +872,20 @@ describe("Level 1 backend (C-05, C-08, C-19, C-20, Logos)", () => {
       const multi = await call(
         `/subscriptions/${sub.id}/reminders`,
         "PUT",
-        { offsets: [14, 7, 1] },
+        { reminderOffsets: [14, 7, 1] },
         { cookie },
       );
       expect(multi.status).toBe(200);
+      expect(
+        (
+          await call(
+            `/subscriptions/${sub.id}/reminders`,
+            "PUT",
+            { enabled: false, offsets: [2] },
+            { cookie },
+          )
+        ).status,
+      ).toBe(400);
       const afterMulti = await (
         await call(`/subscriptions/${sub.id}/reminders`, "GET", undefined, { cookie })
       ).json();
@@ -805,7 +902,7 @@ describe("Level 1 backend (C-05, C-08, C-19, C-20, Logos)", () => {
           await call(
             `/subscriptions/${sub.id}/reminders`,
             "PUT",
-            { enabled: false },
+            { remindersEnabled: false },
             { cookie },
           )
         ).status,
@@ -818,7 +915,7 @@ describe("Level 1 backend (C-05, C-08, C-19, C-20, Logos)", () => {
       ).toHaveLength(0);
 
       // Re-enable bill, then test account-wide off switch
-      await call(`/subscriptions/${sub.id}/reminders`, "PUT", { enabled: true }, { cookie });
+      await call(`/subscriptions/${sub.id}/reminders`, "PUT", { remindersEnabled: true }, { cookie });
       expect(
         (await call("/me", "PATCH", { remindersEnabled: false }, { cookie })).status,
       ).toBe(200);

@@ -296,7 +296,12 @@ export function BillForm({
       resolvedLogo = logoMode;
     }
 
-    const effectiveNextBillingDate = cycle === "custom_dates" ? "" : nextBillingDate;
+    const effectiveNextBillingDate =
+      cycle !== "custom_dates"
+        ? nextBillingDate
+        : editing?.cycle === "custom_dates"
+          ? editing.nextBillingDate
+          : "";
     const effectiveTrialEndDate = cycle === "one_time" ? "" : trialEndDate;
 
     const datesChanged =
