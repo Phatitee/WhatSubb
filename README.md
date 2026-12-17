@@ -84,6 +84,7 @@ Run `npx playwright install chromium` and `npm run build` before the browser sui
 ## Project documentation
 
 - [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit)
+- [WhatSubb Roadmap](outputs/whatsubb-roadmap.md)
 - [Requirements and architecture index](outputs/whatsubb-phase-documents.md)
 - [Quality and release plan](outputs/whatsubb-quality-testing-plan.md)
 - [Repository workflow](AGENTS.md)

@@ -1,3 +1,5 @@
+> [WhatSubb Roadmap](../whatsubb-roadmap.md) ใช้แทนแผนฉบับนี้แล้ว เอกสารนี้เก็บไว้อ้างอิงย้อนหลัง
+
 # WhatSubb · Business Requirements Document
 
 **Phase 3 · Dashboard**
