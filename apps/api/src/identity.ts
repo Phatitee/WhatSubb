@@ -771,7 +771,19 @@ export class Identity {
 
   async deleteAccountData(accountId: string): Promise<number> {
     const now = this.now();
-    return transaction(this.options.pool, async (db) => {
+    const { deletedCount, storageKeys } = await transaction(this.options.pool, async (db) => {
+      const docKeysRes = await db.query<{ storage_key: string }>(
+        "SELECT storage_key FROM documents WHERE account_id = $1",
+        [accountId],
+      );
+      await db.query(
+        "DELETE FROM documents WHERE account_id = $1",
+        [accountId],
+      );
+      await db.query(
+        "DELETE FROM inbound_deliveries WHERE account_id = $1",
+        [accountId],
+      );
       const subs = await db.query(
         "DELETE FROM subscriptions WHERE account_id = $1",
         [accountId],
@@ -792,19 +804,34 @@ export class Identity {
         now,
         logger: this.options.auditLogger,
       });
-      return deletedCount;
+      return {
+        deletedCount,
+        storageKeys: docKeysRes.rows.map((r) => r.storage_key),
+      };
     });
+    const storage = this.options.receiptOcr?.storage;
+    if (storage && storageKeys.length) {
+      for (const key of storageKeys) {
+        await storage.delete(key).catch(() => {});
+      }
+    }
+    return deletedCount;
   }
 
   async deleteAccount(accountId: string): Promise<void> {
     const now = this.now();
-    await transaction(this.options.pool, async (db) => {
+    const storageKeys = await transaction(this.options.pool, async (db) => {
       const existing = await db.query<{ id: string; email: string }>(
         "SELECT id, email FROM accounts WHERE id = $1 FOR UPDATE",
         [accountId],
       );
-      if (!existing.rowCount) return;
+      if (!existing.rowCount) return [] as string[];
       const email = existing.rows[0].email.toLowerCase();
+
+      const docKeysRes = await db.query<{ storage_key: string }>(
+        "SELECT storage_key FROM documents WHERE account_id = $1",
+        [accountId],
+      );
 
       const countRes = await db.query<{ count: number }>(
         "SELECT count(*)::int AS count FROM subscriptions WHERE account_id = $1",
@@ -835,7 +862,15 @@ export class Identity {
         now,
         logger: this.options.auditLogger,
       });
+
+      return docKeysRes.rows.map((r) => r.storage_key);
     });
+    const storage = this.options.receiptOcr?.storage;
+    if (storage && storageKeys.length) {
+      for (const key of storageKeys) {
+        await storage.delete(key).catch(() => {});
+      }
+    }
   }
 }
 

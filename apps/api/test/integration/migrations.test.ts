@@ -92,6 +92,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881609000_payments" },
       { name: "1795881610000_reminders" },
       { name: "1795881611000_deletion_audit_logs" },
+      { name: "1795881612000_receipt_ocr" },
     ]);
   });
 
@@ -148,7 +149,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
           version: 1,
         },
       ]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(12);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(13);
       const { rows: offsetRows } = await upgradeClient.query(
         "SELECT days_before FROM reminder_offsets WHERE account_id = $1 ORDER BY subscription_id",
         [id],
@@ -191,7 +192,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       );
 
       await migrate("legacy_trial_test");
-      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(12);
+      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(13);
       const { rows } = await legacyClient.query(
         `SELECT name, next_billing_date::text, trial_end_date::text
          FROM subscriptions WHERE account_id = $1`,
@@ -505,5 +506,79 @@ describe("Phase 2 PostgreSQL migrations", () => {
     await client.query("DELETE FROM accounts WHERE id = $1", [first]);
     expect((await client.query("SELECT 1 FROM payments WHERE subscription_id = $1", [sub])).rowCount).toBe(0);
     expect((await client.query("SELECT 1 FROM deletion_audit_logs WHERE account_hash = $1", ["b".repeat(64)])).rowCount).toBe(1);
+  });
+
+  it("enforces receipt OCR account isolation, uniqueness, and cascade constraints (C-28..C-32)", async () => {
+    const first = await addAccount("ocr-schema-a@example.test");
+    const second = await addAccount("ocr-schema-b@example.test");
+    const subFirst = await addSubscription(first, "Spotify");
+
+    // Only one active receipt_address per account
+    const token1 = "a".repeat(40);
+    const token2 = "b".repeat(40);
+    await client.query(
+      "INSERT INTO receipt_addresses (account_id, token, active) VALUES ($1, $2, true)",
+      [first, token1],
+    );
+    await expect(client.query(
+      "INSERT INTO receipt_addresses (account_id, token, active) VALUES ($1, $2, true)",
+      [first, token2],
+    )).rejects.toMatchObject({ code: "23505" });
+
+    // Cross-account document -> subscription FK is rejected
+    await expect(client.query(
+      `INSERT INTO documents (account_id, subscription_id, source, original_filename, mime_type, size_bytes, sha256, storage_key)
+       VALUES ($1, $2, 'upload', 'receipt.pdf', 'application/pdf', 1024, $3, 'k-cross')`,
+      [second, subFirst, "c".repeat(64)],
+    )).rejects.toMatchObject({ code: "23503" });
+
+    // Unsupported MIME type rejected at DB constraint level
+    await expect(client.query(
+      `INSERT INTO documents (account_id, source, original_filename, mime_type, size_bytes, sha256, storage_key)
+       VALUES ($1, 'upload', 'evil.exe', 'application/octet-stream', 512, $2, 'k-mime')`,
+      [first, "d".repeat(64)],
+    )).rejects.toMatchObject({ code: "23514" });
+
+    // Valid document + candidate + cross-account decision rejected
+    const docRes = await client.query<{ id: string }>(
+      `INSERT INTO documents (account_id, subscription_id, source, original_filename, mime_type, size_bytes, sha256, storage_key)
+       VALUES ($1, $2, 'upload', 'ok.pdf', 'application/pdf', 1024, $3, 'k-valid-1')
+       RETURNING id`,
+      [first, subFirst, "e".repeat(64)],
+    );
+    const docId = docRes.rows[0].id;
+
+    const candRes = await client.query<{ id: string }>(
+      `INSERT INTO receipt_candidates (account_id, document_id, extracted_name, extracted_amount_minor, extracted_currency)
+       VALUES ($1, $2, 'Spotify', 13900, 'THB')
+       RETURNING id`,
+      [first, docId],
+    );
+    const candId = candRes.rows[0].id;
+
+    await expect(client.query(
+      `INSERT INTO candidate_decisions (account_id, candidate_id, action, edited_fields, total_fields_reviewed)
+       VALUES ($1, $2, 'skip', '{}', 0)`,
+      [second, candId],
+    )).rejects.toMatchObject({ code: "23503" });
+
+    // Duplicate provider_event_id rejected
+    await client.query(
+      `INSERT INTO inbound_deliveries
+         (account_id, provider, provider_event_id, sender_hash, status, raw_expires_at)
+       VALUES ($1, 'cloudflare', 'evt-dup-1', $2, 'processed', now() + interval '1 day')`,
+      [first, "f".repeat(64)],
+    );
+    await expect(client.query(
+      `INSERT INTO inbound_deliveries
+         (account_id, provider, provider_event_id, sender_hash, status, raw_expires_at)
+       VALUES ($1, 'cloudflare', 'evt-dup-1', $2, 'processed', now() + interval '1 day')`,
+      [first, "f".repeat(64)],
+    )).rejects.toMatchObject({ code: "23505" });
+
+    // Deleting account cascades all receipt tables
+    await client.query("DELETE FROM accounts WHERE id = $1", [first]);
+    expect((await client.query("SELECT 1 FROM documents WHERE id = $1", [docId])).rowCount).toBe(0);
+    expect((await client.query("SELECT 1 FROM receipt_candidates WHERE id = $1", [candId])).rowCount).toBe(0);
   });
 });

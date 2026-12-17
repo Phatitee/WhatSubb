@@ -18,6 +18,7 @@ import {
 import { AppHeader } from "./app-header";
 import { BillLogo, billDate } from "./bill-dashboard";
 import { PulseBrand } from "./pulse-brand";
+import { ReceiptForwardingSection } from "./receipt-forwarding";
 
 const TIMEZONES = [
   "Asia/Bangkok",
@@ -382,6 +383,20 @@ export function AccountSettings() {
                 </button>
               </div>
             </section>
+
+            <ReceiptForwardingSection
+              bills={bills}
+              onBillChanged={(savedRow) => {
+                if (!savedRow) return;
+                const mapped = accountBill(savedRow);
+                setBills((items) => {
+                  const exists = items.some((b) => b.id === mapped.id);
+                  return exists
+                    ? items.map((b) => (b.id === mapped.id ? mapped : b))
+                    : [...items, mapped];
+                });
+              }}
+            />
 
             <section className="pulse-card" aria-labelledby="reminders-heading">
               <h2 id="reminders-heading" className="pulse-section-title">

@@ -31,6 +31,13 @@ npm run dev
 - **Confirm Paid & History (C-08)**: `GET /subscriptions/:id/payments`, `POST /subscriptions/:id/payments` (บันทึก `{ paidOn, amountInMinorUnits?, dueDate? }` แบบ idempotent ต่อรอบและเลื่อนวันครบกำหนดจากรอบเดิมพร้อม end-of-month clamp เช่น `2028-01-31` → `2028-02-29`), `POST /subscriptions/:id/payments/undo`, `DELETE /subscriptions/:id/payments/:paymentId` (ยกเลิกการจ่ายล่าสุดและคืนสถานะเดิม)
 - **Reminders (C-20, C-21-ready)**: `GET /subscriptions/:id/reminders`, `PUT /subscriptions/:id/reminders` (`{ enabled?, offsets? }` ค่าเริ่มต้น `[3]` วันก่อนครบกำหนด เวลา 09:00 น. ตามเขตเวลาของบัญชี)
 - **Logo Proxy**: `GET /logos?domain=<host>` (เฉพาะผู้ใช้ที่เข้าสู่ระบบ จำกัดอัตราคำขอ ดึงผ่าน HTTPS เท่านั้น บล็อก private/loopback/link-local IP ตอนเชื่อมต่อและทุก redirect สูงสุด 3 ครั้ง timeout 3 วินาที ขนาดไม่เกิน 200 KB เฉพาะรูปภาพและล้าง SVG แคชใน PostgreSQL พร้อม cache headers)
+- **Receipt Attachments, Email Forwarding & OCR (C-28..C-32)**: `GET /documents`, `POST /documents` (รับ JPEG/PNG/PDF ตรวจ magic bytes สูงสุด 10 MB และปฏิเสธ PDF เข้ารหัส/มี JavaScript), `GET /documents/:id`, `GET /documents/:id/content` (เฉพาะเจ้าของ พร้อม `nosniff` และ CSP sandbox), `POST /documents/:id/extract`, `DELETE /documents/:id`, `GET /receipt-address`, `POST /receipt-address/rotate`, `POST /receipt-address/disable`, `POST /receipt-address/enable`, `POST /receipt-ocr/consent`, `POST /inbound/email` (ตรวจลายเซ็น HMAC-SHA256 `X-WhatSubb-Signature` + `X-WhatSubb-Timestamp` รองรับ Cloudflare Email Worker และ Brevo ตรวจผู้ส่งที่ยืนยันแล้ว + SPF/DKIM/DMARC และกันซ้ำด้วย event/message-id/sha256), `GET /inbound/deliveries`, `GET /candidates`, `GET /candidates/:id`, `POST /candidates/:id/decision` (`create` / `update` / `skip` ในธุรกรรมเดียว), `GET /receipts/metrics`
+
+### การตั้งค่า Receipt OCR และอีเมลขาเข้า (C-28..C-32)
+
+- ที่เก็บไฟล์: `RECEIPT_STORAGE_DRIVER=local` (ค่าเริ่มต้น เก็บที่ `RECEIPT_STORAGE_DIR` หรือ `.data/receipts`), `memory`, หรือ `s3` สำหรับ S3/R2
+- รับอีเมลขาเข้า: ตั้ง `INBOUND_WEBHOOK_SECRET` และ `INBOUND_EMAIL_DOMAIN` (ใช้ Cloudflare Email Routing + Email Worker ส่ง payload เซ็นลายเซ็นมาที่ `POST /api/v1/inbound/email` หรือ `?provider=brevo`)
+- LLM OCR: ค่าเริ่มต้นใช้ `RECEIPT_OCR_PROVIDER=fake` สำหรับ dev/CI เมื่อต้องการเปิดใช้โมเดลจริงให้ตั้ง `RECEIPT_OCR_PROVIDER=gemini`, `GEMINI_API_KEY` และ `RECEIPT_OCR_MODEL=gemini-2.5-flash` (ไม่ถูกเรียกในเทสต์หรือ CI) ดูรายละเอียดและต้นทุนใน [Architecture Phase 4](outputs/whatsubb-phase-4-architecture.md)
 
 ### การรันงานส่งอีเมลเตือน (C-20)
 
@@ -92,5 +99,6 @@ npm run dev
 | `npm run test:e2e` | Playwright ทดสอบ static build ทั้งเดสก์ท็อปและมือถือจำลอง เตรียมด้วย `npx playwright install chromium` และ `npm run build` |
 | `npm run test:account` | ตรวจ Tracker สอง session ด้วย Chromium, NestJS และ PostgreSQL จริง ต้องมี Docker, Chromium และ static build |
 | `npm run test:integration` | เทสต์ PostgreSQL 16 แบบแยกฐานข้อมูลผ่าน Testcontainers ต้องเปิด Docker ไม่ต้องตั้ง `DATABASE_URL` สำหรับคำสั่งนี้ |
+| `npm run eval:receipts` | รันชุดประเมิน OCR เอกสารสังเคราะห์ไทย/อังกฤษ (C-32) รายงานความถูกต้องรายช่อง อัตราช่องว่างที่ถูกต้อง และจำนวน hallucination (ใช้ fake โดยปริยาย) |
 
 สำหรับ apply migrations กับฐานข้อมูลพัฒนาที่สร้างไว้แล้ว ให้ตั้ง `DATABASE_URL` ของฐานนั้นแล้วรัน `npm run db:migrate` ดูแบบจำลองและข้อบังคับใน [Architecture Phase 2](outputs/whatsubb-phase-2-architecture.md) ส่วน coverage ที่วางไว้สำหรับ Cucumber Phase 2–4 ดูใน [แผนทดสอบ](outputs/whatsubb-quality-testing-plan.md)

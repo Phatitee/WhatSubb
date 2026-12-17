@@ -37,6 +37,7 @@ import {
   type BillOccurrence,
 } from "../lib/dashboard";
 import { api, type PaymentRecord, type TrackerBill } from "../lib/tracker-api";
+import { BillAttachmentsCard } from "./bill-attachments";
 
 const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const currencies = ["THB", "USD"] as const;
@@ -554,6 +555,8 @@ export function BillDetail({
             </ul>
           </div>
         )}
+
+        <BillAttachmentsCard subscriptionId={bill.id} disabled={busy || paying} />
       </div>
     </dialog>
   );

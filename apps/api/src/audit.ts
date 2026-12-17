@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 
-export type DeletionScope = "subscription" | "account_data" | "account";
+export type DeletionScope = "subscription" | "document" | "account_data" | "account";
 
 export interface DeletionAuditRecord {
   scope: DeletionScope;

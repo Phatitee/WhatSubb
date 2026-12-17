@@ -1,7 +1,7 @@
 # WhatSubb · สถาปัตยกรรม Phase 4
 **เอกสารแนบ ส่งต่อใบเสร็จทางอีเมล และ LLM OCR**
 
-สถานะ แบบออกแบบที่เสนอ · ปรับปรุง 15 ธันวาคม 2026 · ยังไม่ได้พัฒนา · อ้างอิง [ข้อกำหนด Phase 4](./whatsubb-phase-4-notes.md), [Architecture Phase 2](./whatsubb-phase-2-architecture.md) และ [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit) (C-28 ถึง C-32)
+สถานะ พัฒนาแล้ว (pluggable adapters + synthetic eval set) · ปรับปรุง 17 ธันวาคม 2026 · อ้างอิง [ข้อกำหนด Phase 4](./whatsubb-phase-4-notes.md), [Architecture Phase 2](./whatsubb-phase-2-architecture.md) และ [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit) (C-28 ถึง C-32)
 
 ## 1. โครงระบบ
 
@@ -96,5 +96,23 @@ flowchart LR
 | Integration | แยกบัญชี ธุรกรรมยืนยัน version conflict webhook ซ้ำ การลบ |
 | Evaluation | ชุด C-32 กับ LLM จริงหรือผลบันทึกไว้ ไม่รันใน CI ทุกครั้งเพื่อคุมต้นทุน |
 | Playwright | อัปโหลด ตรวจ แก้ ยืนยัน บนจอ 320 px โดยใช้ LLM จำลอง |
+
+## 10. Pluggable Adapters และการตั้งค่า (Environment Variables)
+
+เพื่อแยกความรับผิดชอบและไม่เรียกบริการภายนอกใน dev/CI ระบบใช้ 3 adapter interfaces ใน `apps/api/src/receipts/`:
+
+1. **Inbound Email (`inbound-adapter.ts`)**
+   - **ผู้ให้บริการหลักที่เลือก**: **Cloudflare Email Routing + Email Worker** (`provider=cloudflare`, ค่าเริ่มต้น) เพราะเว็บ deploy บน Cloudflare Pages อยู่แล้ว ไม่ต้องเพิ่ม vendor ใหม่ Worker แปลง MIME และ `Authentication-Results` เป็น JSON แล้วเซ็น `X-WhatSubb-Signature: v1=<hmac-sha256(timestamp.rawBody)>` + `X-WhatSubb-Timestamp` (replay window ±300s) ส่งมาที่ `POST /api/v1/inbound/email`
+   - มี `BrevoInboundAdapter` (`provider=brevo`) เป็น adapter สำรองผ่าน interface เดียวกัน
+   - Env vars: `INBOUND_WEBHOOK_SECRET`, `INBOUND_EMAIL_DOMAIN` (ค่าเริ่มต้น `receipts.whatsubb.local`)
+
+2. **LLM OCR (`ocr-adapter.ts`)**
+   - ค่าเริ่มต้นใน local dev, test และ CI: `RECEIPT_OCR_PROVIDER=fake` (`DeterministicFakeOcrExtractor`) ไม่มีการเรียก API ภายนอก
+   - ผู้ให้บริการจริงหลัง env flag: `RECEIPT_OCR_PROVIDER=gemini` (`GeminiVisionOcrExtractor`, ค่าเริ่มต้นโมเดล `gemini-2.5-flash`) รองรับ JPEG, PNG และ PDF โดยตรงพร้อม structured JSON `responseSchema` และภาษาไทย/อังกฤษ ต้นทุนประมาณ `$0.0004–$0.001` ต่อใบเสร็จ 1 หน้า (paid tier มีข้อตกลงไม่นำข้อมูลไปฝึกโมเดล) ระบบบล็อกการเรียกเมื่อ `NODE_ENV=test`
+   - Env vars: `RECEIPT_OCR_PROVIDER` (`fake` | `gemini`), `GEMINI_API_KEY`, `RECEIPT_OCR_MODEL` (ค่าเริ่มต้น `gemini-2.5-flash`), `RECEIPT_OCR_TIMEOUT_MS` (ค่าเริ่มต้น `30000`)
+
+3. **File Storage (`storage.ts`)**
+   - Local dev/tests: `RECEIPT_STORAGE_DRIVER=local` (`LocalDiskDocumentStorage` เขียนแบบ atomic + ป้องกัน path traversal ที่ `RECEIPT_STORAGE_DIR` ค่าเริ่มต้น `.data/receipts`) หรือ `memory`
+   - S3/R2-ready interface: เตรียม config `RECEIPT_STORAGE_DRIVER=s3`, `RECEIPT_S3_BUCKET`, `RECEIPT_S3_ENDPOINT`, `RECEIPT_S3_ACCESS_KEY_ID`, `RECEIPT_S3_SECRET_ACCESS_KEY`
 
 [กลับไปสารบัญเอกสาร WhatSubb](./whatsubb-phase-documents.md)
