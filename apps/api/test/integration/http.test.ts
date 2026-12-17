@@ -238,7 +238,7 @@ describe("Identity and Tracker over HTTP", () => {
       await (await call("/me", "GET", undefined, { cookie })).json(),
     ).toMatchObject({ timezone: "Europe/Paris" });
     await pool.query(
-      "UPDATE sessions SET expires_at=now() WHERE account_id=(SELECT id FROM accounts WHERE email=$1)",
+      "UPDATE sessions SET expires_at=now() - interval '1 hour' WHERE account_id=(SELECT id FROM accounts WHERE email=$1)",
       ["validation@example.test"],
     );
     expect(
