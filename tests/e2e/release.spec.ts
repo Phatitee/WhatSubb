@@ -138,7 +138,22 @@ test("the landing example, login, and app stay within a narrow dark viewport", a
   await page.goto("/app/bills/");
   await expect(page.getByRole("button", { name: /^Edit / })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-  const billRow = page.locator(".billList article").first();
+
+  // Mobile header Add bill CTA stays strictly inside the viewport right edge
+  const addRect = await page.getByRole("button", { name: "Add bill" }).boundingBox();
+  expect(addRect).not.toBeNull();
+  expect(addRect!.x + addRect!.width).toBeLessThanOrEqual(320);
+
+  // Scrolling to bottom clears the fixed mobile pill navigation bar
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const navRect = await page
+    .getByRole("navigation", { name: "Mobile navigation" })
+    .boundingBox();
+  const billRow = page.locator(".billList article").last();
+  const lastRowRect = await billRow.boundingBox();
+  expect(navRect).not.toBeNull();
+  expect(lastRowRect).not.toBeNull();
+  expect(lastRowRect!.y + lastRowRect!.height).toBeLessThanOrEqual(navRect!.y);
   expect(await billRow.evaluate((row) => row.scrollWidth)).toBeLessThanOrEqual(
     await billRow.evaluate((row) => row.clientWidth),
   );

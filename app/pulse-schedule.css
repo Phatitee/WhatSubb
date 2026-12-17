@@ -61,6 +61,11 @@
   font-feature-settings: "cv02", "cv03", "cv04";
   line-height: 1.45;
   overflow-x: clip;
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+}
+
+.pulse-app.pulse-auth-page {
+  padding-bottom: 0;
 }
 
 .pulse-app *,
@@ -148,11 +153,17 @@
 .pulse-brand-mark {
   width: 34px;
   height: 34px;
-  border-radius: 11px;
-  background: var(--bg-dark);
-  display: grid;
-  place-items: center;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+}
+
+.pulse-brand-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .pulse-desktop-tabs {
@@ -315,10 +326,15 @@
   position: fixed;
   left: 0;
   right: 0;
-  bottom: max(14px, env(safe-area-inset-bottom));
+  bottom: 0;
   display: flex;
   justify-content: center;
-  padding: 0 10px;
+  padding: 14px 10px max(14px, env(safe-area-inset-bottom));
+  background: linear-gradient(
+    to top,
+    rgba(245, 247, 244, 0.96) 58%,
+    rgba(245, 247, 244, 0)
+  );
   z-index: 50;
   pointer-events: none;
 }
@@ -361,6 +377,32 @@
   color: var(--accent);
 }
 
+@media (max-width: 639px) {
+  .pulse-account-trigger {
+    padding: 0 9px 0 5px;
+    gap: 5px;
+    max-width: none;
+  }
+  .pulse-account-name,
+  .pulse-add-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+  .pulse-add-cta {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    gap: 0;
+  }
+}
+
 @media (max-width: 370px) {
   .pulse-header-inner {
     padding: 8px 10px;
@@ -373,15 +415,9 @@
   .pulse-brand-mark {
     width: 30px;
     height: 30px;
-    border-radius: 9px;
-  }
-  .pulse-account-trigger {
-    padding: 0 8px 0 5px;
-    max-width: 108px;
-    font-size: 12px;
   }
   .pulse-mobile-nav-wrap {
-    padding: 0 6px;
+    padding: 12px 6px max(12px, env(safe-area-inset-bottom));
   }
   .pulse-mobile-nav {
     padding: 3px;
@@ -397,7 +433,7 @@
 .pulse-main {
   max-width: 1220px;
   margin: 0 auto;
-  padding: 16px 14px 108px;
+  padding: 16px 14px 28px;
 }
 
 .pulse-page-head {
@@ -428,7 +464,7 @@
 .pulse-footer {
   max-width: 1220px;
   margin: 0 auto;
-  padding: 0 14px 104px;
+  padding: 0 14px 24px;
   color: var(--ink-muted);
   font-size: 12px;
 }
@@ -545,11 +581,12 @@
   background: var(--accent-hover);
 }
 
-@media (max-width: 370px) {
+@media (max-width: 639px) {
   .pulse-add-cta {
-    padding: 0 11px;
-    font-size: 12.5px;
-    gap: 4px;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    gap: 0;
   }
 }
 
@@ -2471,6 +2508,10 @@
 }
 
 @media (min-width: 960px) {
+  .pulse-app {
+    padding-bottom: 0;
+  }
+
   .pulse-header-inner {
     height: 68px;
     padding: 0 28px;

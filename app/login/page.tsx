@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 
 export default function LoginPage() {
   return (
-    <div className="pulse-app" lang="en">
+    <div className="pulse-app pulse-auth-page" lang="en">
       <a className="skip-link" href="#main">
         Skip to sign in
       </a>

@@ -170,8 +170,8 @@ export function AppHeader({
                 disabled={addDisabled}
                 onClick={onAdd}
               >
-                <PlusIcon size={16} weight="bold" aria-hidden="true" />
-                <span>Add bill</span>
+                <PlusIcon size={18} weight="bold" aria-hidden="true" />
+                <span className="pulse-add-label">Add bill</span>
               </button>
             )}
           </div>
