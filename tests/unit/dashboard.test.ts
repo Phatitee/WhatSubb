@@ -8,6 +8,7 @@ import {
   categoryAverages,
   forecastMonths,
   forecastPeakSummary,
+  humanDueHeadline,
   humanEntryTiming,
   rangeEntries,
   weekDays,
@@ -182,6 +183,28 @@ describe("receipt totals, human microcopy, and stamps", () => {
       bill({ id: "hs", name: "Headspace", currency: "USD", amountInMinorUnits: 699, trialEndDate: "2028-02-05", nextBillingDate: "2028-03-05" }),
     ], "2028-02-01");
     expect(agendaTotalsByCurrency(entries)).toEqual(new Map([["THB", 49800], ["USD", 1000]]));
+  });
+
+  it("writes human headlines for near-term bills, quiet weeks, overdue items, and empty windows", () => {
+    const fridayBill = agendaEntries([
+      bill({ name: "Netflix", amountInMinorUnits: 34900, nextBillingDate: "2028-02-04" }),
+    ], "2028-02-01");
+    expect(humanDueHeadline(fridayBill, "2028-02-01", fmt)).toBe("Netflix takes ฿349.00 on Friday.");
+
+    const quietWeek = agendaEntries([
+      bill({ name: "Spotify", amountInMinorUnits: 14900, nextBillingDate: "2028-02-08" }),
+    ], "2028-02-01");
+    expect(humanDueHeadline(quietWeek, "2028-02-01", fmt)).toBe("Quiet week — nothing due until the 8th.");
+
+    const overdueAndNext = agendaEntries([
+      bill({ id: "el", name: "Electricity", cycle: "variable", amountInMinorUnits: 184300, nextBillingDate: "2028-01-29" }),
+      bill({ id: "nf", name: "Netflix", amountInMinorUnits: 34900, nextBillingDate: "2028-02-04" }),
+    ], "2028-02-01");
+    expect(humanDueHeadline(overdueAndNext, "2028-02-01", fmt)).toBe(
+      "Electricity is 3 days overdue · Netflix takes ฿349.00 on Friday.",
+    );
+
+    expect(humanDueHeadline([], "2028-02-01", fmt)).toBe("Quiet stretch — nothing due in the next 30 days.");
   });
 
   it("describes individual receipt rows and 12-month peak spikes clearly", () => {

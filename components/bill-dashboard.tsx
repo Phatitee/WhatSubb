@@ -60,11 +60,13 @@ const monthYear = dateFormatter({ month: "long", year: "numeric" });
 const shortMonthYear = dateFormatter({ month: "short", year: "numeric" });
 const shortMonth = dateFormatter({ month: "short" });
 const shortWeekday = dateFormatter({ weekday: "short" });
+const weekdayShortDate = dateFormatter({ weekday: "short", day: "numeric", month: "short", year: "numeric" });
 const weekdayDayMonth = dateFormatter({ weekday: "short", day: "numeric", month: "short" });
 const utc = (date: string) => new Date(date + "T00:00:00Z");
 
 export const billDate = (date: string) => fullDate.format(utc(date));
 export const billShortDate = (date: string) => dayMonth.format(utc(date));
+export const deskStampDate = (date: string) => weekdayShortDate.format(utc(date));
 export const billMoney = (amount: number, currency: Bill["currency"]) => money(amount / 100, currency);
 
 export function slipMoney(amount: number, currency: Bill["currency"]): string {
