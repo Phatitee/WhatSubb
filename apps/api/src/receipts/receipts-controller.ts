@@ -143,6 +143,12 @@ export class ReceiptsController {
     return this.receipts.rotateReceiptAddress(account.id);
   }
 
+  @Get("receipt-ocr/consent")
+  async getOcrConsent(@Req() req: Request) {
+    const account = await this.identity.account(req);
+    return this.receipts.getOcrConsent(account.id);
+  }
+
   @Post("receipt-ocr/consent")
   async setOcrConsent(@Req() req: Request, @Body() input: unknown) {
     const account = await this.identity.account(req);

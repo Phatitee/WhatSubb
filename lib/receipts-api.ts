@@ -159,28 +159,39 @@ async function apiWithMessage(
 }
 
 export async function fetchReceiptAddress(): Promise<ReceiptAddressInfo> {
-  const res = await api("/receipt-address");
+  const res = await apiWithMessage("/receipt-address");
   return (await res.json()) as ReceiptAddressInfo;
 }
 
 export async function rotateReceiptAddress(): Promise<ReceiptAddressInfo> {
-  const res = await api("/receipt-address/rotate", "POST");
+  const res = await apiWithMessage("/receipt-address/rotate", "POST");
   return (await res.json()) as ReceiptAddressInfo;
 }
 
 export async function disableReceiptAddress(): Promise<ReceiptAddressInfo> {
-  const res = await api("/receipt-address/disable", "POST");
+  const res = await apiWithMessage("/receipt-address/disable", "POST");
   return (await res.json()) as ReceiptAddressInfo;
 }
 
 export async function enableReceiptAddress(): Promise<ReceiptAddressInfo> {
-  const res = await api("/receipt-address/enable", "POST");
+  const res = await apiWithMessage("/receipt-address/enable", "POST");
   return (await res.json()) as ReceiptAddressInfo;
 }
 
-export async function setOcrConsent(accepted: boolean): Promise<ReceiptAddressInfo> {
-  const res = await api("/receipt-ocr/consent", "POST", { accepted });
-  return (await res.json()) as ReceiptAddressInfo;
+type OcrConsent = Pick<ReceiptAddressInfo, "ocrConsentAccepted" | "ocrConsentVersion">;
+
+export async function fetchOcrConsent(): Promise<OcrConsent> {
+  const res = await apiWithMessage("/receipt-ocr/consent");
+  return (await res.json()) as OcrConsent;
+}
+
+export async function setOcrConsent(accepted: boolean): Promise<OcrConsent> {
+  const res = await apiWithMessage("/receipt-ocr/consent", "POST", { accepted });
+  return (await res.json()) as OcrConsent;
+}
+
+export function receiptActionError(error: unknown, fallback: string): string {
+  return error instanceof ApiError && !error.message.startsWith("HTTP ") ? error.message : fallback;
 }
 
 export async function listDocuments(options: {
@@ -221,7 +232,7 @@ export async function triggerDocumentExtract(
 }
 
 export async function deleteDocument(documentId: string): Promise<void> {
-  await api(`/documents/${encodeURIComponent(documentId)}`, "DELETE");
+  await apiWithMessage(`/documents/${encodeURIComponent(documentId)}`, "DELETE");
 }
 
 export async function listCandidates(

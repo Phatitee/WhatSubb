@@ -31,7 +31,7 @@ export async function runReceiptEvaluation(extractor: OcrExtractor) {
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
 
-  const documents = extractor.providerName === "gemini"
+  const documents = extractor.providerName !== "fake"
     ? await (await import("../eval/receipts/render")).renderSyntheticReceipts(SYNTHETIC_RECEIPT_EVAL_SET)
     : SYNTHETIC_RECEIPT_EVAL_SET.map(({ format, syntheticText }) =>
       buildSyntheticDocumentBytes(format, syntheticText),

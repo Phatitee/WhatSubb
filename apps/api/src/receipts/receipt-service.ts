@@ -85,10 +85,11 @@ export interface ReceiptLogEvent {
 export type ReceiptLogger = (record: ReceiptLogEvent) => void;
 
 export interface ReceiptOcrOptions {
-  storage?: DocumentStorage;
-  ocrExtractor?: OcrExtractor;
+  // null disables a missing production integration. undefined uses local defaults.
+  storage?: DocumentStorage | null;
+  ocrExtractor?: OcrExtractor | null;
   inboundWebhookSecret?: string;
-  inboundDomain?: string;
+  inboundDomain?: string | null;
   maxDocumentBytes?: number;
   maxPdfPages?: number;
   dailyOcrLimitPerAccount?: number;
@@ -409,9 +410,9 @@ function validateDecisionBillFields(
 
 @Injectable()
 export class ReceiptOcrService {
-  readonly storage: DocumentStorage;
-  readonly ocrExtractor: OcrExtractor;
-  private readonly inboundDomain: string;
+  private readonly documentStorage: DocumentStorage | null;
+  private readonly extractor: OcrExtractor | null;
+  private readonly inboundDomain: string | null;
   private readonly maxDocumentBytes: number;
   private readonly maxPdfPages: number;
   private readonly dailyOcrLimit: number;
@@ -419,9 +420,10 @@ export class ReceiptOcrService {
 
   constructor(@Inject(API_OPTIONS) private readonly options: ApiOptions) {
     const cfg = options.receiptOcr ?? {};
-    this.storage = cfg.storage ?? new MemoryDocumentStorage();
-    this.ocrExtractor = cfg.ocrExtractor ?? new DeterministicFakeOcrExtractor();
-    this.inboundDomain = (cfg.inboundDomain ?? DEFAULT_INBOUND_DOMAIN).trim().toLowerCase();
+    this.documentStorage = cfg.storage === undefined ? new MemoryDocumentStorage() : cfg.storage;
+    this.extractor = cfg.ocrExtractor === undefined ? new DeterministicFakeOcrExtractor() : cfg.ocrExtractor;
+    this.inboundDomain = cfg.inboundDomain === null
+      ? null : (cfg.inboundDomain ?? DEFAULT_INBOUND_DOMAIN).trim().toLowerCase();
     this.maxDocumentBytes = cfg.maxDocumentBytes ?? MAX_DOCUMENT_BYTES;
     this.maxPdfPages = cfg.maxPdfPages ?? MAX_PDF_PAGES;
     this.dailyOcrLimit = cfg.dailyOcrLimitPerAccount ?? DEFAULT_DAILY_OCR_LIMIT;
@@ -430,6 +432,27 @@ export class ReceiptOcrService {
 
   private get pool(): Pool {
     return this.options.pool;
+  }
+
+  private get storage(): DocumentStorage {
+    if (!this.documentStorage) throw new ServiceUnavailableException({
+      error: "receipt_storage_not_configured", message: "Receipt storage is not configured yet.",
+    });
+    return this.documentStorage;
+  }
+
+  private get ocrExtractor(): OcrExtractor {
+    if (!this.extractor) throw new ServiceUnavailableException({
+      error: "receipt_ocr_not_configured", message: "Receipt scanning is not configured yet.",
+    });
+    return this.extractor;
+  }
+
+  private get forwardingDomain(): string {
+    if (!this.inboundDomain) throw new ServiceUnavailableException({
+      error: "receipt_inbound_not_configured", message: "Receipt email forwarding is not configured yet.",
+    });
+    return this.inboundDomain;
   }
 
   private now(): Date {
@@ -465,6 +488,8 @@ export class ReceiptOcrService {
   }
 
   async getOrCreateReceiptAddress(accountId: string): Promise<ReceiptAddressView> {
+    const domain = this.forwardingDomain;
+    void this.storage;
     const now = this.now();
     return transaction(this.pool, async (db) => {
       const acct = await this.loadAccountReceiptMeta(db, accountId);
@@ -505,7 +530,7 @@ export class ReceiptOcrService {
 
       return {
         address: row.active
-          ? formatReceivingAddress(row.token, this.inboundDomain)
+          ? formatReceivingAddress(row.token, domain)
           : null,
         active: row.active,
         verifiedSenderEmail: acct.email,
@@ -520,6 +545,8 @@ export class ReceiptOcrService {
   }
 
   async rotateReceiptAddress(accountId: string): Promise<ReceiptAddressView> {
+    const domain = this.forwardingDomain;
+    void this.storage;
     const now = this.now();
     return transaction(this.pool, async (db) => {
       const acct = await this.loadAccountReceiptMeta(db, accountId);
@@ -544,7 +571,7 @@ export class ReceiptOcrService {
       );
       const row = inserted.rows[0];
       return {
-        address: formatReceivingAddress(row.token, this.inboundDomain),
+        address: formatReceivingAddress(row.token, domain),
         active: true,
         verifiedSenderEmail: acct.email,
         emailVerified: Boolean(acct.email_verified),
@@ -587,7 +614,19 @@ export class ReceiptOcrService {
     });
   }
 
-  async setOcrConsent(accountId: string, accepted: boolean): Promise<ReceiptAddressView> {
+  async getOcrConsent(accountId: string) {
+    const acct = await this.loadAccountReceiptMeta(this.pool, accountId);
+    return {
+      ocrConsentAccepted: Boolean(acct.ocr_consent_accepted_at),
+      ocrConsentVersion: acct.ocr_consent_version,
+    };
+  }
+
+  async setOcrConsent(accountId: string, accepted: boolean) {
+    if (accepted) {
+      void this.ocrExtractor;
+      void this.storage;
+    }
     const now = this.now();
     await this.pool.query(
       `UPDATE accounts
@@ -595,7 +634,9 @@ export class ReceiptOcrService {
        WHERE id = $1`,
       [accountId, accepted ? now : null, accepted ? OCR_CONSENT_VERSION : null],
     );
-    return this.getOrCreateReceiptAddress(accountId);
+    return this.inboundDomain && this.documentStorage
+      ? this.getOrCreateReceiptAddress(accountId)
+      : this.getOcrConsent(accountId);
   }
 
   // ==========================================================================
@@ -611,6 +652,9 @@ export class ReceiptOcrService {
       runOcr?: unknown;
     },
   ): Promise<DocumentSummary> {
+    const storage = this.storage;
+    const runOcr = Boolean(input.runOcr);
+    if (runOcr) void this.ocrExtractor;
     const bytes = decodeBase64Payload(input.contentBase64);
     const validation = validateDocumentBytes(bytes, {
       maxBytes: this.maxDocumentBytes,
@@ -628,7 +672,6 @@ export class ReceiptOcrService {
       typeof input.subscriptionId === "string" && input.subscriptionId.trim()
         ? input.subscriptionId.trim()
         : null;
-    const runOcr = Boolean(input.runOcr);
 
     if (subscriptionId) {
       if (
@@ -665,7 +708,7 @@ export class ReceiptOcrService {
     );
     const duplicateOfDocumentId = dupRes.rows[0]?.id ?? null;
 
-    await this.storage.put(storageKey, bytes, validation.mimeType);
+    await storage.put(storageKey, bytes, validation.mimeType);
 
     try {
       await transaction(this.pool, async (db) => {
@@ -696,7 +739,7 @@ export class ReceiptOcrService {
         }
       });
     } catch (error) {
-      await this.storage.delete(storageKey).catch(() => {});
+      await storage.delete(storageKey).catch(() => {});
       throw error;
     }
 
@@ -885,6 +928,7 @@ export class ReceiptOcrService {
   }
 
   async deleteDocument(accountId: string, documentId: string): Promise<void> {
+    const storage = this.storage;
     const now = this.now();
     const storageKey = await transaction(this.pool, async (db) => {
       const existing = await db.query<{ storage_key: string }>(
@@ -912,7 +956,7 @@ export class ReceiptOcrService {
       return existing.rows[0].storage_key;
     });
 
-    await this.storage.delete(storageKey);
+    await storage.delete(storageKey);
   }
 
   async deleteStorageKeys(keys: readonly string[]): Promise<void> {
@@ -933,8 +977,11 @@ export class ReceiptOcrService {
   ): Promise<InboundHandleResult> {
     const correlationId = randomUUID();
     const secret = this.webhookSecret;
+    void this.forwardingDomain;
     if (!secret) {
-      throw new ServiceUnavailableException("Inbound email webhook is not configured");
+      throw new ServiceUnavailableException({
+        error: "receipt_inbound_not_configured", message: "Receipt email forwarding is not configured yet.",
+      });
     }
 
     const adapter = getInboundEmailAdapter(provider);
@@ -956,6 +1003,7 @@ export class ReceiptOcrService {
         message: sigCheck.reason,
       });
     }
+    const storage = this.storage;
 
     let email: NormalizedInboundEmail;
     try {
@@ -1212,6 +1260,7 @@ export class ReceiptOcrService {
 
     // 7. Record accepted delivery, validate & store attachments, dedupe on attachment sha256
     const hasOcrConsent = Boolean(target.ocr_consent_accepted_at);
+    if (hasOcrConsent) void this.ocrExtractor;
     const deliveryId = await this.insertDelivery({
       accountId,
       receiptAddressId: target.id,
@@ -1260,7 +1309,7 @@ export class ReceiptOcrService {
 
       const docId = randomUUID();
       const storageKey = buildStorageKey(accountId, docId);
-      await this.storage.put(storageKey, att.content, check.mimeType);
+      await storage.put(storageKey, att.content, check.mimeType);
 
       try {
         await transaction(this.pool, async (db) => {
@@ -1292,7 +1341,7 @@ export class ReceiptOcrService {
         });
         documentIds.push(docId);
       } catch (error) {
-        await this.storage.delete(storageKey).catch(() => {});
+        await storage.delete(storageKey).catch(() => {});
         throw error;
       }
     }
@@ -1419,6 +1468,8 @@ export class ReceiptOcrService {
   // ==========================================================================
 
   async requestExtraction(accountId: string, documentId: string): Promise<DocumentSummary> {
+    void this.ocrExtractor;
+    void this.storage;
     const acct = await this.loadAccountReceiptMeta(this.pool, accountId);
     if (!acct.ocr_consent_accepted_at) {
       throw new ForbiddenException({
@@ -1456,6 +1507,8 @@ export class ReceiptOcrService {
     documentId: string,
     emailTextContext?: string,
   ): Promise<string | null> {
+    const extractor = this.ocrExtractor;
+    const storage = this.storage;
     const correlationId = randomUUID();
     const now = this.now();
 
@@ -1515,20 +1568,19 @@ export class ReceiptOcrService {
       }
     });
 
-    const bytes = await this.storage.get(doc.storage_key);
-    if (!bytes) {
-      await this.markExtractionFailed(
-        accountId,
-        documentId,
-        jobId,
-        "file_missing",
-        "Document file could not be read from storage.",
-      );
-      return null;
-    }
-
     try {
-      const output = await this.ocrExtractor.extract({
+      const bytes = await storage.get(doc.storage_key);
+      if (!bytes) {
+        await this.markExtractionFailed(
+          accountId,
+          documentId,
+          jobId,
+          "file_missing",
+          "Document file could not be read from storage.",
+        );
+        return null;
+      }
+      const output = await extractor.extract({
         documentId,
         mimeType: doc.mime_type,
         bytes,

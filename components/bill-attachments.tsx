@@ -14,10 +14,10 @@ import {
   formatFileSize,
   listDocuments,
   mimeShortLabel,
+  receiptActionError,
   uploadDocumentFile,
   type ReceiptDocumentItem,
 } from "../lib/receipts-api";
-import { ApiError } from "../lib/tracker-api";
 
 export function BillAttachmentsCard({
   subscriptionId,
@@ -81,11 +81,7 @@ export function BillAttachmentsCard({
           : `Attached ${uploaded.originalFilename}.`,
       );
     } catch (err) {
-      if (err instanceof ApiError && err.message && !err.message.startsWith("HTTP ")) {
-        setError(err.message);
-      } else {
-        setError("Only JPEG, PNG, and PDF files up to 10 MB can be attached.");
-      }
+      setError(receiptActionError(err, "Couldn’t attach this file. Try again."));
     } finally {
       setUploading(false);
     }
@@ -99,8 +95,8 @@ export function BillAttachmentsCard({
       await deleteDocument(doc.id);
       setDocs((prev) => prev.filter((item) => item.id !== doc.id));
       setNotice(`Deleted ${doc.originalFilename}.`);
-    } catch {
-      setError("Couldn’t delete that attachment. Try again.");
+    } catch (err) {
+      setError(receiptActionError(err, "Couldn’t delete that attachment. Try again."));
     } finally {
       setDeletingId(null);
     }

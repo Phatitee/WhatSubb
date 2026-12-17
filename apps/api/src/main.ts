@@ -1,8 +1,7 @@
 import { Pool } from "pg";
 import { createApi } from "./api";
 import { mailerFromEnv } from "./mail";
-import { ocrExtractorFromEnv } from "./receipts/ocr-adapter";
-import { documentStorageFromEnv } from "./receipts/storage";
+import { receiptOptionsFromEnv } from "./receipts/config";
 import { processDueReminders } from "./reminders";
 
 function required(name: string) {
@@ -15,8 +14,7 @@ async function main() {
   const pool = new Pool({ connectionString: required("DATABASE_URL") });
   const mailer = mailerFromEnv(process.env);
   const origin = required("WEB_ORIGIN");
-  const storage = documentStorageFromEnv(process.env);
-  const ocrExtractor = ocrExtractorFromEnv(process.env);
+  const receiptOcr = receiptOptionsFromEnv();
   const google =
     process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
       ? {
@@ -32,12 +30,7 @@ async function main() {
       sendCode: mailer.sendCode,
       sendEmail: mailer.sendEmail,
       google,
-      receiptOcr: {
-        storage,
-        ocrExtractor,
-        inboundWebhookSecret: process.env.INBOUND_WEBHOOK_SECRET,
-        inboundDomain: process.env.INBOUND_EMAIL_DOMAIN,
-      },
+      receiptOcr,
     },
     process.env.SERVE_WEB === "1",
   );

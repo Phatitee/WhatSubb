@@ -500,12 +500,15 @@ const GEMINI_RESPONSE_SCHEMA = {
   ],
 };
 
-export interface GeminiOcrConfig {
+interface VisionOcrConfig {
   apiKey: string;
   modelId?: string;
   timeoutMs?: number;
-  baseUrl?: string;
   fetchImpl?: typeof fetch;
+}
+
+export interface GeminiOcrConfig extends VisionOcrConfig {
+  baseUrl?: string;
 }
 
 /**
@@ -605,6 +608,94 @@ export class GeminiVisionOcrExtractor implements OcrExtractor {
   }
 }
 
+const OPENROUTER_RESPONSE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: Object.fromEntries(Object.entries(GEMINI_RESPONSE_SCHEMA.properties).map(
+    ([name, field]) => [name, {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        value: { type: [field.properties.value.type.toLowerCase(), "null"] },
+        confidence: { type: "number" },
+        evidence: { type: ["string", "null"] },
+        page: { type: ["integer", "null"] },
+      },
+      required: ["value", "confidence", "evidence", "page"],
+    }],
+  )),
+  required: Object.keys(GEMINI_RESPONSE_SCHEMA.properties),
+};
+
+export class OpenRouterOcrExtractor implements OcrExtractor {
+  readonly providerName = "openrouter";
+  readonly modelId: string;
+  readonly promptVersion = RECEIPT_OCR_PROMPT_VERSION;
+
+  constructor(private readonly config: VisionOcrConfig) {
+    if (!config.apiKey.trim()) throw new Error("OPENROUTER_API_KEY is required");
+    this.modelId = config.modelId?.trim() || "google/gemini-3.5-flash-lite";
+  }
+
+  async extract(input: OcrExtractInput): Promise<OcrExtractOutput> {
+    const dataUrl = `data:${input.mimeType};base64,${input.bytes.toString("base64")}`;
+    const pdf = input.mimeType === "application/pdf";
+    const attachment = pdf
+      ? { type: "file", file: { filename: "receipt.pdf", file_data: dataUrl } }
+      : { type: "image_url", image_url: { url: dataUrl } };
+    const fetchImpl = this.config.fetchImpl ?? fetch;
+    const response = await fetchImpl("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        Authorization: `Bearer ${this.config.apiKey.trim()}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: this.modelId,
+        temperature: 0,
+        stream: false,
+        provider: { data_collection: "deny", zdr: true, require_parameters: true },
+        ...(pdf && { plugins: [{ id: "file-parser", pdf: { engine: "native" } }] }),
+        messages: [
+          { role: "system", content: RECEIPT_OCR_SYSTEM_PROMPT },
+          { role: "user", content: [{ type: "text", text: "Extract fields from the attached receipt." }, attachment] },
+        ],
+        response_format: {
+          type: "json_schema",
+          json_schema: { name: "receipt_fields", strict: true, schema: OPENROUTER_RESPONSE_SCHEMA },
+        },
+      }),
+      signal: AbortSignal.timeout(this.config.timeoutMs ?? 30_000),
+    });
+    if (!response.ok) throw new Error(`OpenRouter OCR API error: HTTP ${response.status}`);
+
+    const payload = await response.json() as {
+      choices?: { message?: { content?: string } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    };
+    const content = payload.choices?.[0]?.message?.content;
+    if (!content) throw new Error("OpenRouter OCR API returned an empty response");
+    let rawPayload: RawExtractionPayload;
+    try {
+      rawPayload = JSON.parse(content) as RawExtractionPayload;
+    } catch {
+      throw new Error("OpenRouter OCR API returned non-JSON content");
+    }
+    return {
+      rawPayload,
+      modelId: this.modelId,
+      promptVersion: this.promptVersion,
+      inputTokens: payload.usage?.prompt_tokens,
+      outputTokens: payload.usage?.completion_tokens,
+    };
+  }
+}
+
+export function isCi(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.CI && env.CI !== "false" && env.CI !== "0");
+}
+
 export function ocrExtractorFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): OcrExtractor {
@@ -612,25 +703,30 @@ export function ocrExtractorFromEnv(
   if (provider === "fake") {
     return new DeterministicFakeOcrExtractor();
   }
-  if (provider === "gemini") {
+  if (provider === "gemini" || provider === "openrouter") {
+    const label = provider === "gemini" ? "Gemini" : "OpenRouter";
     if (env.NODE_ENV === "test") {
-      throw new Error("Real Gemini OCR provider cannot be called when NODE_ENV=test");
+      throw new Error(`Real ${label} OCR provider cannot be called when NODE_ENV=test`);
     }
-    if (env.CI && env.CI !== "false" && env.CI !== "0") {
-      throw new Error("Real Gemini OCR provider cannot be called in CI");
+    if (isCi(env)) {
+      throw new Error(`Real ${label} OCR provider cannot be called in CI`);
     }
-    const apiKey = env.GEMINI_API_KEY?.trim();
+    const keyName = provider === "gemini" ? "GEMINI_API_KEY" : "OPENROUTER_API_KEY";
+    const apiKey = env[keyName]?.trim();
     if (!apiKey) {
-      throw new Error("Missing GEMINI_API_KEY for RECEIPT_OCR_PROVIDER=gemini");
+      throw new Error(`Missing ${keyName} for RECEIPT_OCR_PROVIDER=${provider}`);
     }
     const timeoutMs = env.RECEIPT_OCR_TIMEOUT_MS
       ? Number(env.RECEIPT_OCR_TIMEOUT_MS)
       : 30_000;
-    return new GeminiVisionOcrExtractor({
+    const options = {
       apiKey,
-      modelId: env.RECEIPT_OCR_MODEL || "gemini-2.5-flash",
+      modelId: env.RECEIPT_OCR_MODEL,
       timeoutMs: Number.isFinite(timeoutMs) && timeoutMs >= 1000 ? timeoutMs : 30_000,
-    });
+    };
+    return provider === "gemini"
+      ? new GeminiVisionOcrExtractor(options)
+      : new OpenRouterOcrExtractor(options);
   }
   throw new Error(`Unsupported RECEIPT_OCR_PROVIDER: ${provider}`);
 }

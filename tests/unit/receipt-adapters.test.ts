@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   BrevoInboundAdapter,
   CloudflareEmailWorkerAdapter,
@@ -11,6 +11,7 @@ import {
 } from "../../apps/api/src/receipts/inbound-adapter";
 import {
   DeterministicFakeOcrExtractor,
+  OpenRouterOcrExtractor,
   ocrExtractorFromEnv,
 } from "../../apps/api/src/receipts/ocr-adapter";
 import {
@@ -50,6 +51,46 @@ describe("Pluggable receipt storage adapter", () => {
     await expect(
       storage.put("../escape.txt", Buffer.from("x"), "image/png"),
     ).rejects.toThrow(/Invalid storage key/);
+  });
+});
+
+describe("OpenRouter OCR", () => {
+  it.each(["image/png", "image/jpeg", "application/pdf"] as const)("sends %s with strict private routing", async (mimeType) => {
+    const rawPayload = { name: { value: "Synthetic provider", confidence: 0.9, evidence: "Synthetic provider", page: 1 } };
+    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({
+      choices: [{ message: { content: JSON.stringify(rawPayload) } }],
+      usage: { prompt_tokens: 123, completion_tokens: 45 },
+    }));
+    const extractor = new OpenRouterOcrExtractor({ apiKey: "test-key", fetchImpl });
+    const bytes = Buffer.from("synthetic input");
+    const result = await extractor.extract({ documentId: "test-doc", filename: "test.pdf", bytes, mimeType });
+    const [url, init] = fetchImpl.mock.calls[0];
+    const body = JSON.parse(String(init?.body));
+    expect(url).toBe("https://openrouter.ai/api/v1/chat/completions");
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer test-key");
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(body.model).toBe("google/gemini-3.5-flash-lite");
+    expect(body.provider).toMatchObject({ data_collection: "deny", zdr: true, require_parameters: true });
+    expect(body.response_format).toMatchObject({ type: "json_schema", json_schema: { strict: true } });
+    expect(body.response_format.json_schema.schema.properties.name).toMatchObject({
+      additionalProperties: false, required: ["value", "confidence", "evidence", "page"],
+    });
+    const data = `data:${mimeType};base64,${bytes.toString("base64")}`;
+    expect(body.messages[1].content).toContainEqual(mimeType === "application/pdf"
+      ? { type: "file", file: { filename: "receipt.pdf", file_data: data } }
+      : { type: "image_url", image_url: { url: data } });
+    if (mimeType === "application/pdf") {
+      expect(body.plugins).toEqual([{ id: "file-parser", pdf: { engine: "native" } }]);
+    }
+    expect(result).toMatchObject({ rawPayload, inputTokens: 123, outputTokens: 45 });
+  });
+
+  it("keeps provider error bodies out of errors", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response("document content", { status: 429 }));
+    const extractor = new OpenRouterOcrExtractor({ apiKey: "test-key", fetchImpl });
+    await expect(extractor.extract({
+      documentId: "test-doc", bytes: Buffer.from("synthetic input"), mimeType: "image/png", filename: "test.png",
+    })).rejects.toThrow(/^OpenRouter OCR API error: HTTP 429$/);
   });
 });
 

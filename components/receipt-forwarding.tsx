@@ -19,12 +19,14 @@ import {
   disableReceiptAddress,
   documentContentUrl,
   enableReceiptAddress,
+  fetchOcrConsent,
   fetchReceiptAddress,
   fetchReceiptMetrics,
   formatFileSize,
   getCandidate,
   listDocuments,
   mimeShortLabel,
+  receiptActionError,
   rotateReceiptAddress,
   setOcrConsent,
   triggerDocumentExtract,
@@ -69,7 +71,9 @@ export function ReceiptForwardingSection({
   const [addressInfo, setAddressInfo] = useState<ReceiptAddressInfo | null>(null);
   const [documents, setDocuments] = useState<ReceiptDocumentItem[]>([]);
   const [metrics, setMetrics] = useState<ReceiptMetrics | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
+  const [addressError, setAddressError] = useState("");
+  const [inboxError, setInboxError] = useState("");
+  const [ocrConsentAccepted, setOcrConsentAccepted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -81,21 +85,28 @@ export function ReceiptForwardingSection({
   const loadInbox = useCallback(async () => {
     setLoading(true);
     try {
-      const [addr, docs, stats] = await Promise.all([
+      const [addr, docs, stats] = await Promise.allSettled([
         fetchReceiptAddress(),
         listDocuments(),
-        fetchReceiptMetrics().catch(() => null),
+        fetchReceiptMetrics(),
       ]);
-      setAddressInfo(addr);
-      setDocuments(docs);
-      setMetrics(stats);
-      setUnavailable(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        setUnavailable(true);
+      if (addr.status === "fulfilled") {
+        setAddressInfo(addr.value);
+        setOcrConsentAccepted(addr.value.ocrConsentAccepted);
+        setAddressError("");
       } else {
-        setUnavailable(true);
+        setAddressInfo(null);
+        setAddressError(receiptActionError(addr.reason, "Couldn’t load your forwarding address."));
+        const consent = await fetchOcrConsent().catch(() => null);
+        if (consent) setOcrConsentAccepted(consent.ocrConsentAccepted);
       }
+      if (docs.status === "fulfilled") {
+        setDocuments(docs.value);
+        setInboxError("");
+      } else {
+        setInboxError("Couldn’t load your received documents.");
+      }
+      setMetrics(stats.status === "fulfilled" ? stats.value : null);
     } finally {
       setLoading(false);
     }
@@ -126,8 +137,8 @@ export function ReceiptForwardingSection({
       const updated = await rotateReceiptAddress();
       setAddressInfo(updated);
       setNotice("Generated a new forwarding address. The previous address is now disabled.");
-    } catch {
-      setError("Couldn’t rotate your forwarding address. Try again.");
+    } catch (err) {
+      setError(receiptActionError(err, "Couldn’t rotate your forwarding address. Try again."));
     } finally {
       setBusy(false);
     }
@@ -148,8 +159,8 @@ export function ReceiptForwardingSection({
           ? "Email receipt forwarding enabled."
           : "Email receipt forwarding disabled. Incoming emails will be rejected.",
       );
-    } catch {
-      setError("Couldn’t update forwarding status.");
+    } catch (err) {
+      setError(receiptActionError(err, "Couldn’t update forwarding status."));
     } finally {
       setBusy(false);
     }
@@ -161,14 +172,14 @@ export function ReceiptForwardingSection({
     setNotice("");
     try {
       const updated = await setOcrConsent(next);
-      setAddressInfo(updated);
+      setOcrConsentAccepted(updated.ocrConsentAccepted);
       setNotice(
         next
           ? "AI receipt scanning enabled. Forwarded and uploaded receipts will be read for your review."
           : "AI receipt scanning turned off. You can still attach files manually.",
       );
-    } catch {
-      setError("Couldn’t update AI scanning consent.");
+    } catch (err) {
+      setError(receiptActionError(err, "Couldn’t update AI scanning consent."));
     } finally {
       setBusy(false);
     }
@@ -192,7 +203,7 @@ export function ReceiptForwardingSection({
 
     setBusy(true);
     try {
-      const runOcr = Boolean(addressInfo?.ocrConsentAccepted);
+      const runOcr = ocrConsentAccepted;
       const doc = await uploadDocumentFile(file, { runOcr });
       setDocuments((prev) => [doc, ...prev]);
       if (doc.ocrStatus === "ready" && doc.candidateId) {
@@ -209,11 +220,7 @@ export function ReceiptForwardingSection({
         );
       }
     } catch (err) {
-      if (err instanceof ApiError && err.message && !err.message.startsWith("HTTP ")) {
-        setError(err.message);
-      } else {
-        setError("Only JPEG, PNG, and PDF files up to 10 MB are accepted.");
-      }
+      setError(receiptActionError(err, "Couldn’t upload this receipt. Try again."));
     } finally {
       setBusy(false);
     }
@@ -250,7 +257,7 @@ export function ReceiptForwardingSection({
       if (err instanceof ApiError && err.code === "ocr_consent_required") {
         setError("Enable AI receipt scanning consent above before scanning documents.");
       } else {
-        setError("Couldn’t scan this document. Try again.");
+        setError(receiptActionError(err, "Couldn’t scan this document. Try again."));
       }
     } finally {
       setBusy(false);
@@ -265,14 +272,12 @@ export function ReceiptForwardingSection({
       await deleteDocument(doc.id);
       setDocuments((prev) => prev.filter((item) => item.id !== doc.id));
       setNotice(`Deleted ${doc.originalFilename}.`);
-    } catch {
-      setError("Couldn’t delete this document.");
+    } catch (err) {
+      setError(receiptActionError(err, "Couldn’t delete this document."));
     } finally {
       setBusy(false);
     }
   }
-
-  if (unavailable) return null;
 
   return (
     <section
@@ -303,14 +308,14 @@ export function ReceiptForwardingSection({
         </p>
       )}
 
-      {loading || !addressInfo ? (
+      {loading ? (
         <p className="pulse-section-sub" style={{ margin: 0 }}>
           Loading receipt inbox…
         </p>
       ) : (
         <>
           {/* C-29: Unique unguessable receiving address */}
-          <div className="pulse-address-panel">
+          {addressInfo ? <div className="pulse-address-panel">
             <div className="pulse-address-head">
               <span className="pulse-eyebrow-label" style={{ margin: 0 }}>
                 Your private forwarding address
@@ -382,7 +387,7 @@ export function ReceiptForwardingSection({
                 {addressInfo.active ? "Disable forwarding" : "Enable forwarding"}
               </button>
             </div>
-          </div>
+          </div> : <p role="alert" className="pulse-banner pulse-banner-alert">{addressError}</p>}
 
           {/* PDPA / AI OCR Consent switch */}
           <div className="pulse-switch-row" style={{ marginTop: 12 }}>
@@ -397,7 +402,7 @@ export function ReceiptForwardingSection({
               <input
                 type="checkbox"
                 aria-label="Allow AI OCR receipt reading"
-                checked={addressInfo.ocrConsentAccepted}
+                checked={ocrConsentAccepted}
                 disabled={busy}
                 onChange={(e) => void handleToggleConsent(e.target.checked)}
               />
@@ -432,10 +437,13 @@ export function ReceiptForwardingSection({
             </div>
           </div>
 
-          {documents.length === 0 ? (
+          {inboxError ? (
+            <p role="alert" className="pulse-banner pulse-banner-alert">{inboxError}</p>
+          ) : documents.length === 0 ? (
             <p className="pulse-section-sub" style={{ margin: "8px 0 0" }}>
-              No receipts received yet. Forward a receipt email to your address above or upload a
-              JPEG, PNG, or PDF.
+              {addressInfo?.active
+                ? "No receipts received yet. Forward a receipt email to your address above or upload a JPEG, PNG, or PDF."
+                : "No receipts received yet. You can upload a JPEG, PNG, or PDF."}
             </p>
           ) : (
             <ul className="pulse-inbox-list" aria-label="Receipt inbox">

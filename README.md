@@ -47,13 +47,15 @@ All routes below are under `/api/v1`. Requests that change data must send an `Or
 
 | Setting | Use |
 |---|---|
-| `RECEIPT_STORAGE_DRIVER` and `RECEIPT_STORAGE_DIR` | Files are stored on local disk by default under `.data/receipts`. The `memory` driver is available for testing. The storage interface supports adding an S3 or R2 adapter. |
+| `RECEIPT_STORAGE_DRIVER` and `RECEIPT_STORAGE_DIR` | Local development stores files under `.data/receipts` by default. Tests can use `memory`. Render and production require `r2` or `s3` for file operations. |
+| `RECEIPT_S3_BUCKET`, `RECEIPT_S3_ENDPOINT`, `RECEIPT_S3_ACCESS_KEY_ID`, `RECEIPT_S3_SECRET_ACCESS_KEY` | Private bucket, HTTPS S3 API endpoint, and bucket-scoped read/write credentials. The driver signs requests with region `auto`. |
 | `INBOUND_WEBHOOK_SECRET` and `INBOUND_EMAIL_DOMAIN` | Set the signing secret and receiving domain for `POST /api/v1/inbound/email`. A Cloudflare Email Worker can send a signed payload, and `?provider=brevo` selects the Brevo payload mapping. |
-| `RECEIPT_OCR_PROVIDER`, `GEMINI_API_KEY`, and `RECEIPT_OCR_MODEL` | The default `fake` provider runs locally and in CI. Set `RECEIPT_OCR_PROVIDER=gemini` and supply an API key to enable live extraction. The default Gemini model is `gemini-2.5-flash`. |
+| `RECEIPT_OCR_PROVIDER`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY` | Use `openrouter` with `OPENROUTER_API_KEY` or `gemini` with `GEMINI_API_KEY`. The `fake` default is for local development and tests. Live extraction is disabled in tests and CI. |
+| `RECEIPT_OCR_MODEL` and `RECEIPT_OCR_TIMEOUT_MS` | Optional model override and timeout. OpenRouter defaults to `google/gemini-3.5-flash-lite`, Gemini defaults to `gemini-2.5-flash`, and both use a 30-second timeout. |
 
-See the provider setup, webhook signing contract, and model costs in the [receipt OCR architecture](outputs/archive/whatsubb-phase-4-architecture.md).
+Receipt controls remain visible on Render. Actions with missing storage, OCR, or forwarding settings return HTTP 503 with a setup message. An attachment can be uploaded to a configured bucket while OCR and email forwarding are still being set up. See [.env.example](.env.example) and the [receipt OCR architecture](outputs/archive/whatsubb-phase-4-architecture.md).
 
-A live eval uses installed Chromium to render the synthetic documents. With `GEMINI_API_KEY` configured, run `npm run eval:receipts -- --provider=gemini`. This sends synthetic documents to Gemini and incurs API charges.
+A live eval uses installed Chromium to render synthetic documents. Configure the matching key and run `npm run eval:receipts -- --provider=openrouter` or `npm run eval:receipts -- --provider=gemini`. These runs incur API charges. OpenRouter requests require zero-data-retention routing, deny provider data collection, and use native PDF processing with a model that supports file input and structured outputs. [OpenRouter model pricing](https://openrouter.ai/google/gemini-3.5-flash-lite)
 
 ### Run the reminder worker
 
@@ -77,6 +79,14 @@ Deployments come from `main` after the Quality checks pass. The web build goes t
 2. Set the GitHub Actions secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, plus the variable `PRODUCTION_WEB_URL`. Set `CLOUDFLARE_PAGES_PROJECT` if the Pages project name differs from `whatsubb`.
 3. Set `WEB_ORIGIN`, `MAIL_FROM`, and `BREVO_API_KEY` on Render. For Google sign-in, set the client credentials and register the callback URL for the production web origin.
 4. To rerun a web deployment, use **Deploy web (production)** in GitHub Actions.
+
+### Receipt deployment checklist
+
+1. **Render API service**. Confirm `DATABASE_URL` is wired to PostgreSQL, `WEB_ORIGIN` points to the deployed web app, and `MAIL_FROM` and `BREVO_API_KEY` are set for transactional email. The Blueprint sets `NODE_VERSION`, `API_HOST`, and `API_PORT`. `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are needed only for Google sign-in. [Render Blueprint](render.yaml)
+2. **Render OCR**. Set `RECEIPT_OCR_PROVIDER=openrouter` and store `OPENROUTER_API_KEY` as a secret. For direct Gemini, set `RECEIPT_OCR_PROVIDER=gemini` and `GEMINI_API_KEY` instead. Set `RECEIPT_OCR_MODEL` or `RECEIPT_OCR_TIMEOUT_MS` only to override the defaults above. [OpenRouter provider routing](https://openrouter.ai/docs/guides/routing/provider-selection)
+3. **Render storage**. Create a private R2 bucket and a token scoped to object read/write on that bucket. Set `RECEIPT_STORAGE_DRIVER=r2`, `RECEIPT_S3_BUCKET`, `RECEIPT_S3_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com`, `RECEIPT_S3_ACCESS_KEY_ID`, and `RECEIPT_S3_SECRET_ACCESS_KEY`. Keep public access disabled. [Cloudflare R2 S3 setup](https://developers.cloudflare.com/r2/get-started/s3/)
+4. **Render inbound email**. Set `INBOUND_EMAIL_DOMAIN` to the receiving domain and generate `INBOUND_WEBHOOK_SECRET` as a strong random secret shared with the Worker.
+5. **Cloudflare Email Worker**. Route the receiving domain's catch-all to the Worker. In the Worker implementation, bind `INBOUND_EMAIL_DOMAIN` to the same domain, `WHATSUBB_INBOUND_URL` to the Render API's HTTPS `/api/v1/inbound/email` URL, and `INBOUND_WEBHOOK_SECRET` to the same secret. The Worker parses MIME and sends the signed JSON with the envelope recipient, verified sender/authentication results, message ID, and base64 attachments. Use the exact JSON bytes for both the HMAC and POST body. Treat API 503 responses as transient so the sending server can retry. [Email Worker handler](https://developers.cloudflare.com/email-service/api/route-emails/email-handler/) · [Webhook contract](outputs/archive/whatsubb-phase-4-architecture.md)
 
 ## Tests
 

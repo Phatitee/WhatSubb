@@ -89,7 +89,7 @@ flowchart LR
 - log ไม่มีเนื้อหาเอกสาร ยอด เลขอ้างอิง หรืออีเมล ใช้ correlation ID
 - ลบเอกสารหรือบัญชี (C-19) ลบ object, Candidate ที่ยังรอตรวจ และงานค้าง รายการที่ยืนยันแล้วอยู่ต่อจนผู้ใช้ลบเอง
 - ตัวชี้วัด: อายุงานในคิว สัดส่วนอ่านไม่สำเร็จ webhook ที่ถูกปฏิเสธ object ที่เกินอายุ ต้นทุนต่อเอกสาร
-- เปิดใช้ด้วย flag ตามลำดับ: แนบไฟล์ → อ่านไฟล์ที่อัปโหลด → รับอีเมล หยุดแต่ละส่วนได้แยกกันเมื่อมีปัญหา
+- หน้าเว็บแสดงฟีเจอร์ใบเสร็จตามปกติบน Render เมื่อการตั้งค่าของบริการใดยังไม่ครบ คำขอที่ต้องใช้บริการนั้นตอบ HTTP 503 พร้อมข้อความ ระบบแนบไฟล์ อ่านเอกสาร และรับอีเมลตรวจการตั้งค่าตามบริการที่แต่ละคำขอต้องใช้
 
 ## 9. การทดสอบ
 
@@ -107,15 +107,16 @@ flowchart LR
 1. **Inbound Email (`inbound-adapter.ts`)**
    - **ผู้ให้บริการหลักที่เลือก**: **Cloudflare Email Routing + Email Worker** (`provider=cloudflare`, ค่าเริ่มต้น) เพราะเว็บ deploy บน Cloudflare Pages อยู่แล้ว ไม่ต้องเพิ่ม vendor ใหม่ Worker แปลง MIME และ `Authentication-Results` เป็น JSON แล้วเซ็น `X-WhatSubb-Signature: v1=<hmac-sha256(timestamp.rawBody)>` + `X-WhatSubb-Timestamp` (replay window ±300s) ส่งมาที่ `POST /api/v1/inbound/email`
    - มี `BrevoInboundAdapter` (`provider=brevo`) เป็น adapter สำรองผ่าน interface เดียวกัน
-   - Env vars: `INBOUND_WEBHOOK_SECRET`, `INBOUND_EMAIL_DOMAIN` (ค่าเริ่มต้น `receipts.whatsubb.local`)
+   - Env vars: `INBOUND_WEBHOOK_SECRET`, `INBOUND_EMAIL_DOMAIN` (ค่าเริ่มต้น `receipts.whatsubb.local` เฉพาะ dev/test) ตั้งค่าทั้งสองบน Render และ Cloudflare Email Worker พร้อม `WHATSUBB_INBOUND_URL` บน Worker ตาม [รายการตั้งค่า](../../README.md#receipt-deployment-checklist)
 
 2. **LLM OCR (`ocr-adapter.ts`)**
    - ค่าเริ่มต้นใน local dev, test และ CI: `RECEIPT_OCR_PROVIDER=fake` (`DeterministicFakeOcrExtractor`) ไม่มีการเรียก API ภายนอก
    - ผู้ให้บริการจริงหลัง env flag: `RECEIPT_OCR_PROVIDER=gemini` (`GeminiVisionOcrExtractor`, ค่าเริ่มต้นโมเดล `gemini-2.5-flash`) รองรับ JPEG, PNG และ PDF โดยตรงพร้อม structured JSON `responseSchema` และภาษาไทย/อังกฤษ ต้นทุนประมาณ `$0.0004–$0.001` ต่อใบเสร็จ 1 หน้า (paid tier มีข้อตกลงไม่นำข้อมูลไปฝึกโมเดล) ระบบบล็อกการเรียกเมื่อ `NODE_ENV=test`
-   - Env vars: `RECEIPT_OCR_PROVIDER` (`fake` | `gemini`), `GEMINI_API_KEY`, `RECEIPT_OCR_MODEL` (ค่าเริ่มต้น `gemini-2.5-flash`), `RECEIPT_OCR_TIMEOUT_MS` (ค่าเริ่มต้น `30000`)
+   - `RECEIPT_OCR_PROVIDER=openrouter` ใช้ `OPENROUTER_API_KEY` และโมเดลเริ่มต้น `google/gemini-3.5-flash-lite` ส่งรูปด้วย `image_url` และ PDF ด้วย `file` บังคับ JSON Schema และกำหนด `data_collection=deny`, `zdr=true` และ `require_parameters=true` โดย PDF ใช้ native file processing [OpenRouter PDF inputs](https://openrouter.ai/docs/guides/overview/multimodal/pdfs)
+   - ตั้ง `RECEIPT_OCR_MODEL` และ `RECEIPT_OCR_TIMEOUT_MS` (ค่าเริ่มต้น `30000`) เพื่อเปลี่ยนโมเดลและเวลารอ ตัวเลือก `--provider=openrouter` ใน eval ใช้ชุดเอกสารสังเคราะห์ที่ Chromium สร้างขึ้นเช่นเดียวกับ Gemini
 
 3. **File Storage (`storage.ts`)**
    - Local dev/tests: `RECEIPT_STORAGE_DRIVER=local` (`LocalDiskDocumentStorage` เขียนแบบ atomic + ป้องกัน path traversal ที่ `RECEIPT_STORAGE_DIR` ค่าเริ่มต้น `.data/receipts`) หรือ `memory`
-   - S3/R2-ready interface: เตรียม config `RECEIPT_STORAGE_DRIVER=s3`, `RECEIPT_S3_BUCKET`, `RECEIPT_S3_ENDPOINT`, `RECEIPT_S3_ACCESS_KEY_ID`, `RECEIPT_S3_SECRET_ACCESS_KEY`
+   - Render/production ใช้ `RECEIPT_STORAGE_DRIVER=r2` หรือ `s3` กับ bucket ส่วนตัว ตั้ง `RECEIPT_S3_BUCKET`, `RECEIPT_S3_ENDPOINT`, `RECEIPT_S3_ACCESS_KEY_ID`, `RECEIPT_S3_SECRET_ACCESS_KEY` ระบบใช้ region `auto` และส่งไฟล์ให้เจ้าของผ่าน API [Cloudflare R2 S3 setup](https://developers.cloudflare.com/r2/get-started/s3/)
 
 [กลับไปสารบัญเอกสาร WhatSubb](./whatsubb-phase-documents.md)

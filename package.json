@@ -20,6 +20,7 @@
     "test:account": "vitest run --config vitest.account.config.mts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1192.0",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/noto-sans-thai": "^5.3.0",
     "@fontsource/plus-jakarta-sans": "^5.3.1",

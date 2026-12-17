@@ -462,6 +462,34 @@ async function installMockReceiptApi(page: Page) {
 }
 
 test.describe("Receipt OCR & Attachments UI (C-28..C-31)", () => {
+  test("keeps receipt controls visible and explains missing production setup", async ({ page }) => {
+    await installMockReceiptApi(page);
+    await page.route("**/api/v1/receipt-address", (route) => route.fulfill({
+      status: 503,
+      json: { error: "receipt_inbound_not_configured", message: "Receipt email forwarding is not configured yet." },
+    }));
+    await page.route("**/api/v1/receipt-ocr/consent", (route) => route.request().method() === "GET"
+      ? route.fulfill({ json: { ocrConsentAccepted: false, ocrConsentVersion: null } })
+      : route.fulfill({ status: 503, json: {
+        error: "receipt_ocr_not_configured", message: "Receipt scanning is not configured yet.",
+      } }));
+    await page.route("**/api/v1/documents", (route) => route.request().method() === "POST"
+      ? route.fulfill({ status: 503, json: {
+        error: "receipt_storage_not_configured", message: "Receipt storage is not configured yet.",
+      } }) : route.fallback());
+
+    await page.goto("/app/account/");
+    await expect(page.getByRole("heading", { name: /Receipt email forwarding/ })).toBeVisible();
+    await expect(page.getByText("Receipt email forwarding is not configured yet.")).toBeVisible();
+    await page.getByRole("checkbox", { name: "Allow AI OCR receipt reading" }).click();
+    await expect(page.getByText("Receipt scanning is not configured yet.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Upload receipt", exact: true })).toBeVisible();
+    await page.getByLabel("Upload receipt for OCR").setInputFiles({
+      name: "synthetic.png", mimeType: "image/png", buffer: Buffer.from("synthetic"),
+    });
+    await expect(page.getByText("Receipt storage is not configured yet.")).toBeVisible();
+  });
+
   test("Account page manages forwarding address, inbox statuses, and OCR review-before-save (C-29, C-30, C-31)", async ({
     page,
   }) => {
