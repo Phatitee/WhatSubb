@@ -195,7 +195,6 @@ export function agendaTotalsByCurrency(entries: readonly BillOccurrence[]): Map<
 
 const weekdayLong = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long" });
 const monthLong = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "long" });
-const shortDayMonth = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
 const longDateWithWeekday = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
   weekday: "long",
@@ -205,17 +204,6 @@ const longDateWithWeekday = new Intl.DateTimeFormat("en-GB", {
 
 function utcDate(isoDate: string): Date {
   return new Date(isoDate + "T00:00:00Z");
-}
-
-function ordinalDay(day: number): string {
-  const mod100 = day % 100;
-  if (mod100 >= 11 && mod100 <= 13) return `${day}th`;
-  switch (day % 10) {
-    case 1: return `${day}st`;
-    case 2: return `${day}nd`;
-    case 3: return `${day}rd`;
-    default: return `${day}th`;
-  }
 }
 
 function isOverdueOccurrence(entry: BillOccurrence, today: string): boolean {
@@ -242,57 +230,6 @@ export function humanEntryTiming(entry: BillOccurrence, today: string): string {
   if (diff === 1) return `${prefix}Due tomorrow`;
   if (diff <= 6) return `${prefix}Due ${weekdayLong.format(utcDate(entry.date))}`;
   return `${prefix}In ${diff} days`;
-}
-
-export function humanDueHeadline(
-  entries: readonly BillOccurrence[],
-  today: string,
-  formatAmount: (minor: number, currency: Currency) => string,
-): string {
-  if (entries.length === 0) return "Quiet stretch — nothing due in the next 30 days.";
-
-  const overdue = entries.filter((entry) => isOverdueOccurrence(entry, today));
-  const upcoming = entries.filter((entry) => entry.date >= today);
-  const next = upcoming[0];
-
-  const describeUpcoming = (entry: BillOccurrence): string => {
-    const diff = daysUntil(today, entry.date);
-    if (diff >= 7) {
-      const sameMonth = entry.date.slice(0, 7) === today.slice(0, 7);
-      const when = sameMonth
-        ? `the ${ordinalDay(Number(entry.date.slice(-2)))}`
-        : shortDayMonth.format(utcDate(entry.date));
-      return `Quiet week — nothing due until ${when}.`;
-    }
-    const when = diff === 0
-      ? "today"
-      : diff === 1
-        ? "tomorrow"
-        : `on ${weekdayLong.format(utcDate(entry.date))}`;
-    if (entry.trialEnds && entry.amountInMinorUnits === null) {
-      return `${entry.bill.name} trial ends ${when}.`;
-    }
-    const amount = formatAmount(entry.amountInMinorUnits ?? 0, entry.bill.currency);
-    if (entry.trialEnds) {
-      return `${entry.bill.name} trial ends ${when} (${amount}).`;
-    }
-    return `${entry.bill.name} takes ${amount} ${when}.`;
-  };
-
-  if (overdue.length > 0) {
-    const first = overdue[0];
-    const lateDays = daysUntil(first.date, today);
-    const lateLabel = lateDays === 1 ? "1 day overdue" : `${lateDays} days overdue`;
-    if (next && daysUntil(today, next.date) <= 6) {
-      return `${first.bill.name} is ${lateLabel} · ${describeUpcoming(next)}`;
-    }
-    if (overdue.length > 1) {
-      return `${overdue.length} overdue bills — ${first.bill.name} is ${lateLabel}.`;
-    }
-    return `${first.bill.name} is ${lateLabel}.`;
-  }
-
-  return next ? describeUpcoming(next) : "Quiet stretch — nothing due in the next 30 days.";
 }
 
 export function humanReceiptLead(

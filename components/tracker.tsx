@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
 import {
   api,
@@ -7,14 +7,8 @@ import {
   accountBill,
   type AccountProfile,
 } from "../lib/tracker-api";
-import { agendaEntries, humanDueHeadline } from "../lib/dashboard";
 import { AppHeader } from "./app-header";
-import {
-  BillDashboard,
-  billDate,
-  billMoney,
-  deskStampDate,
-} from "./bill-dashboard";
+import { BillDashboard, billDate } from "./bill-dashboard";
 import { BillForm } from "./bill-form";
 import { localToday, useBillMutations } from "./use-bill-mutations";
 
@@ -90,12 +84,6 @@ export function Tracker({
     };
   }, [onExpired, reload, setBills, setError]);
 
-  const headline = useMemo(() => {
-    if (!ready || !today) return "";
-    if (bills.length === 0) return "Add your first bill to start tracking.";
-    return humanDueHeadline(agendaEntries(bills, today), today, billMoney);
-  }, [bills, ready, today]);
-
   return (
     <>
       <AppHeader
@@ -109,13 +97,7 @@ export function Tracker({
       />
       <main id="main" className="pulse-main" tabIndex={-1}>
         <div className="pulse-page-head">
-          <div>
-            <h1>My bills</h1>
-            <p className="pulse-page-sub">
-              {today ? deskStampDate(today) : ""}
-              {headline ? ` · ${headline}` : ""}
-            </p>
-          </div>
+          <h1>My bills</h1>
         </div>
 
         {accountMessage && (
