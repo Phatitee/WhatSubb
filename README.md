@@ -47,24 +47,19 @@ API ยืนยันตัวตนประกอบด้วย `POST /auth/
 
 ## สถานะของระบบ
 
-| Phase | สถานะและขอบเขต |
-|---|---|
-| 1 · Manual Tracker | มีเว็บใช้งานได้ เพิ่มรายการเองหลังเข้าสู่ระบบ รองรับ THB/USD และรอบรายเดือนหรือรายปี |
-| 2 · บัญชีและอีเมล | มี NestJS API สำหรับยืนยันอีเมล จัดการ session และ CRUD รายการตามบัญชีบน PostgreSQL มีหน้าแรก สมัครและเข้าสู่ระบบด้วยรหัสผ่านหรือ Google หน้า Tracker (`/app/`) ใช้ได้เฉพาะเมื่อเข้าสู่ระบบ |
-| 3 · Dashboard | อยู่ในแผนสำหรับเว็บ ครอบคลุมบิลใกล้ถึงกำหนด การทบทวน ประวัติยอดจ่าย และผลจำลองถ้าไม่ต่อ |
-| 4 · AI, Gmail และราคา | ข้อเสนอสำหรับอ่านอีเมล ให้ผู้ใช้ตรวจข้อมูลก่อนบันทึก และเทียบข้อเสนอราคา การเชื่อม Gmail สาธารณะขึ้นกับการตรวจตามสิทธิ์ที่ใช้จริง |
+Tracker ที่ `/app/` ใช้ NestJS API และ PostgreSQL เก็บรายการแยกตามบัญชี ผู้ใช้เข้าสู่ระบบด้วยอีเมลและรหัสผ่านหรือ Google และเปิดรายการจากหลายเครื่องได้ รองรับ THB/USD รอบจ่ายหลายรูปแบบ และวันสิ้นสุดช่วงทดลอง ดูงานที่กำลังทำและลำดับส่งมอบใน [WhatSubb Roadmap](outputs/whatsubb-roadmap.md)
 
 ## เอกสารและทางเริ่มงาน
 
 | เมื่อจะทำอะไร | เปิดเอกสาร |
 |---|---|
 | ดูขอบเขตฟีเจอร์ (C-xx, O-xx) และสูตรคำนวณ | [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit) |
-| เข้าใจข้อกำหนดหรือทบทวนสถาปัตยกรรม | [สารบัญ BRD และ Architecture Phase 1–4](outputs/whatsubb-phase-documents.md) |
-| เลือกงานตามลำดับ ดูสิ่งที่ต้องส่งมอบ | [Task Breakdown Phase 1–3](outputs/whatsubb-task-breakdown-phase-1-3.md) |
+| เลือกงานตามลำดับหรือดูสถานะฟีเจอร์ | [WhatSubb Roadmap](outputs/whatsubb-roadmap.md) |
+| ค้นเอกสารข้อกำหนดและสถาปัตยกรรมเดิม | [สารบัญเอกสาร](outputs/whatsubb-phase-documents.md) |
 | ดูเทสต์ที่รันได้ ผลล่าสุด และงานค้างก่อนเปิด pilot | [แผนทดสอบและส่งมอบ](outputs/whatsubb-quality-testing-plan.md) |
 | ให้ coding agent เริ่มหรือกลับมาทำต่อ | [AGENTS.md](AGENTS.md) และสกิลใน [`.claude/skills/`](.claude/skills) |
 
-โค้ดเว็บอยู่ใน [`app/`](app), [`components/`](components) และ [`lib/`](lib) ส่วน [`apps/api/`](apps/api) มี migrations และ integration tests สำหรับฐานข้อมูล Phase 2
+โค้ดเว็บอยู่ใน [`app/`](app), [`components/`](components) และ [`lib/`](lib) ส่วน [`apps/api/`](apps/api) มี migrations และ integration tests สำหรับฐานข้อมูลของ API
 
 ## รันเทสต์
 
@@ -77,4 +72,4 @@ API ยืนยันตัวตนประกอบด้วย `POST /auth/
 | `npm run test:account` | ตรวจ Tracker สอง session ด้วย Chromium, NestJS และ PostgreSQL จริง ต้องมี Docker, Chromium และ static build |
 | `npm run test:integration` | เทสต์ PostgreSQL 16 แบบแยกฐานข้อมูลผ่าน Testcontainers ต้องเปิด Docker ไม่ต้องตั้ง `DATABASE_URL` สำหรับคำสั่งนี้ |
 
-สำหรับ apply migrations กับฐานข้อมูลพัฒนาที่สร้างไว้แล้ว ให้ตั้ง `DATABASE_URL` ของฐานนั้นแล้วรัน `npm run db:migrate` ดูแบบจำลองและข้อบังคับใน [Architecture Phase 2](outputs/whatsubb-phase-2-architecture.md) ส่วน coverage ที่วางไว้สำหรับ Cucumber Phase 2–4 ดูใน [แผนทดสอบ](outputs/whatsubb-quality-testing-plan.md)
+สำหรับ apply migrations กับฐานข้อมูลพัฒนาที่สร้างไว้แล้ว ให้ตั้ง `DATABASE_URL` ของฐานนั้นแล้วรัน `npm run db:migrate` ดูแบบจำลองและข้อบังคับใน [Architecture Phase 2 ฉบับเก็บถาวร](outputs/archive/whatsubb-phase-2-architecture.md) และดูขอบเขตการทดสอบใน [แผนทดสอบ](outputs/whatsubb-quality-testing-plan.md)

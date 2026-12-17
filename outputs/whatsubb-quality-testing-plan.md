@@ -1,15 +1,15 @@
-# WhatSubb · แผนทดสอบและส่งมอบ Phase 1–4
+# WhatSubb · แผนทดสอบและบันทึกผลส่งมอบ
 
 **เป้าหมาย** ตรวจความถูกต้องของยอดเงิน วันบิล และข้อมูลแต่ละบัญชี ให้ทีมตรวจผลก่อนปล่อยงานและกลับมาทำต่อจากไฟล์นี้ได้
 
-**แนวทาง** ใช้รหัสข้อกำหนดผูกตัวอย่าง BDD เข้ากับเทสต์ที่ชั้นเหมาะกับความเสี่ยง ใช้ Cucumber กับกติกาที่ต้องการให้ Product และ QA อ่านร่วมกัน ใช้ Vitest ตรวจสูตร และใช้ Playwright ตรวจเส้นทางผ่านเว็บ เพิ่ม PostgreSQL จริง อีเมล sandbox และชุดประเมิน AI เมื่อเริ่มใช้ระบบนั้นในแต่ละ Phase
+**แนวทาง** ใช้รหัสข้อกำหนดผูกตัวอย่าง BDD เข้ากับเทสต์ที่ชั้นเหมาะกับความเสี่ยง ใช้ Cucumber กับกติกาที่ต้องการให้ Product และ QA อ่านร่วมกัน ใช้ Vitest ตรวจสูตร และใช้ Playwright ตรวจเส้นทางผ่านเว็บ ใช้ PostgreSQL จริงกับข้อกำหนดด้านข้อมูลและใช้ sandbox กับงานส่งอีเมล
 
-**เอกสารฐาน** [สารบัญ WhatSubb](./whatsubb-phase-documents.md) · [Task Breakdown Phase 1–3](./whatsubb-task-breakdown-phase-1-3.md) · [Phase 1 BRD](./subscription-hub-phase-1-brd.md) · [Phase 2 Specification](./whatsubb-phase-2-spec.md) · [Phase 3 BRD](./whatsubb-phase-3-brd.md) · [Phase 4 Notes](./whatsubb-phase-4-notes.md)
+**ลำดับส่งมอบ** ใช้ [WhatSubb Roadmap](./whatsubb-roadmap.md) รายการ QA ตาม Phase ด้านล่างเก็บไว้เป็นหลักฐานและเกณฑ์อ้างอิง เมื่อจะหยิบกรณีทดสอบเดิมมาใช้ ให้ตรวจขอบเขตและสถานะฟีเจอร์ใน Roadmap ก่อน ดูเอกสารเดิมจาก [สารบัญ WhatSubb](./whatsubb-phase-documents.md)
 
 ## จุดเริ่มเมื่อกลับมาทำต่อ
 
 - เปิด repository บน branch `develop` แล้วรัน `git status --short --branch` เพื่อเห็นไฟล์ที่กำลังทำและการเปลี่ยนแปลงเดิม
-- อ่านผลล่าสุดท้ายเอกสารแล้วเริ่มจากกล่องที่ยังว่าง งาน Phase 2–4 ตั้งต้นจาก Architecture และ feature หลักของแต่ละ Phase ชื่อตำแหน่งเทสต์ในช่วงเหล่านั้นเป็นตำแหน่งที่เสนอ ให้ปรับเมื่อจัดโครง monorepo จริง
+- เลือกงานจาก Roadmap แล้วตรวจผลล่าสุดท้ายเอกสารและชุดทดสอบที่มีใน repository
 - ก่อนพักอัปเดตกล่องเฉพาะงานที่มีหลักฐานแล้ว จดคำสั่ง ผล สิ่งที่ยังค้าง และไฟล์ที่จะทำต่อในท้ายเอกสาร
 
 ## Phase 1 · ชุดทดสอบบน Manual Tracker
@@ -18,7 +18,7 @@
 - [x] **QA1-02 · Cucumber** เก็บตัวอย่างระดับกติกาใน `tests/bdd/tracker.feature` และ `tests/bdd/tracker.steps.ts` ใช้ `cucumber.cjs` รัน spec ให้ step เรียกกติกาชุดเดียวกับ Tracker ตั้งชื่อฉากหรือ tag ให้ย้อนถึง BR ได้ เมื่อเพิ่มกติกาใหม่ให้ Product และ QA ยืนยันตัวอย่างก่อนเขียน step [Gherkin Reference](https://cucumber.io/docs/gherkin/reference/)
 - [x] **QA1-03 · เบราว์เซอร์** ใช้ `tests/e2e/tracker.spec.ts` และ `playwright.config.ts` ตรวจ `/tracker/` บน static build ผ่านทั้ง Chromium desktop และ mobile emulation ครอบคลุมเพิ่ม แก้ ลบ รีโหลด ย้ายข้อมูลเดิม และกรอกค้างไว้เมื่อลองบันทึกซ้ำหลัง `localStorage` ปฏิเสธ ตาม BR-01, BR-02 และ BR-05 [Playwright Test Best Practices](https://playwright.dev/docs/best-practices)
 - [x] **QA1-04 · Workflow** เพิ่ม `.github/workflows/quality.yml` กับ job `Phase 1 quality` ซึ่งติดตั้งจาก lockfile ตรวจทั้งสามชั้นและบิลด์เว็บ เก็บ trace ที่ล้มเหลวจากข้อมูลจำลอง ตรวจ YAML และขั้นตอนในเครื่องแล้ว การรันบน GitHub อยู่ใน QA1-06 [Playwright CI](https://playwright.dev/docs/ci)
-- [ ] **QA1-05 · ตรวจ release** ชุด Playwright ตรวจการใช้งานด้วยแป้นพิมพ์ ลิงก์จากหน้าแนะนำ และจอ 320 px แล้ว แก้การส่งโฟกัสจากลิงก์ข้ามไปเนื้อหา การคืนโฟกัสเมื่อปิดฟอร์ม และข้อความยืนยันที่ล้นหน้าจอ ผลตรวจ layout รอบล่าสุดอยู่ท้ายเอกสาร Product ยังต้องยืนยันเกณฑ์ Pilot และเก็บหลักฐานจากผู้ใช้จริง [Architecture Phase 1](./whatsubb-phase-1-architecture.md)
+- [ ] **QA1-05 · ตรวจ release** ชุด Playwright ตรวจการใช้งานด้วยแป้นพิมพ์ ลิงก์จากหน้าแนะนำ และจอ 320 px แล้ว แก้การส่งโฟกัสจากลิงก์ข้ามไปเนื้อหา การคืนโฟกัสเมื่อปิดฟอร์ม และข้อความยืนยันที่ล้นหน้าจอ ผลตรวจ layout รอบล่าสุดอยู่ท้ายเอกสาร Product ยังต้องยืนยันเกณฑ์ Pilot และเก็บหลักฐานจากผู้ใช้จริง [Architecture Phase 1](./archive/whatsubb-phase-1-architecture.md)
 - [ ] **QA1-06 · GitHub** ทั้ง Phase 1 quality และ PostgreSQL integration ผ่านใน push run ของ `develop` แล้ว ยังต้องยืนยัน required checks ใน PR และตรวจว่ากรณี check ล้มเหลวถูกบล็อกตามกติกาของ branch [ผลรัน GitHub Actions](https://github.com/Phatitee/WhatSubb/actions/runs/46166013901)
 
 **พร้อมสำหรับ pilot Phase 1** ให้ผู้เข้าทดลองแต่ละคนเปิด Tracker ในเบราว์เซอร์เดิม จับเวลาตั้งแต่เริ่มจนบันทึกบริการแรก แล้วให้ตอบว่าจ่ายเฉลี่ยต่อเดือนเท่าไรในแต่ละสกุลและบิลถัดไปคืออะไร บันทึกรหัสผู้เข้าร่วม ผลสำเร็จ เวลา และจุดที่ติดขัด โดยไม่เก็บชื่อบริการหรือยอดจ่ายส่วนตัว นำจำนวนผู้ทำสำเร็จเทียบกับข้อเสนอ 10 จาก 15 คน ผลจาก Playwright ใช้ตรวจ release ส่วนผลการใช้งานเก็บจากกลุ่ม pilot
@@ -48,7 +48,7 @@ npm run test:e2e
 
 ## Phase 2 · บัญชี ฐานข้อมูล Forward และอีเมลเตือน
 
-เริ่มจากบัญชีและซิงก์ → ย้ายรายการ Phase 1 → รับใบเสร็จ → แจ้งเตือน อ้างอิง [Architecture Phase 2](./whatsubb-phase-2-architecture.md)
+เริ่มจากบัญชีและซิงก์ → ย้ายรายการ Phase 1 → รับใบเสร็จ → แจ้งเตือน อ้างอิง [Architecture Phase 2](./archive/whatsubb-phase-2-architecture.md)
 
 | งาน | ชุดทดสอบและหลักฐานผ่าน |
 |---|---|
@@ -81,13 +81,13 @@ Scenario: P2-04 ใบเสร็จที่ยังรอตรวจคง�
 - [ ] **QA3-03 · ผลจำลองและสิทธิ์** ตัวอย่างแพ็กเกจ 1,200 บาทต่อปีแสดงเฉลี่ย 100 บาทต่อเดือนและยอดรอบ 1,200 บาทแยกกัน เมื่อไม่มีวันบิลจะแจ้งว่าประเมินยอดรอบไม่ได้ จบการจำลองแล้ว Tracker และ reminder ยังอ้างอิงรายการเดิม
 - [ ] **QA3-04 · เดินเส้นทางและรับ pilot** ใช้ Playwright ตรวจทบทวนและกลับมาเห็นสถานะจากอีก context ให้คนทดลองอธิบายว่ายอดมาจากใบเสร็จหรือการคาดการณ์และบันทึกผลตามเกณฑ์ใน BRD
 
-**ก่อนส่งต่อ Phase 4** สัญญาข้อมูลแยกใบเสร็จชำระแล้ว ประกาศราคา และผลจำลองชัดเจน ผลเทสต์ BR3-01 ถึง BR3-05 เชื่อมกับข้อกำหนดโดยตรง [Architecture Phase 3](./whatsubb-phase-3-architecture.md)
+**ก่อนส่งต่อ Phase 4** สัญญาข้อมูลแยกใบเสร็จชำระแล้ว ประกาศราคา และผลจำลองชัดเจน ผลเทสต์ BR3-01 ถึง BR3-05 เชื่อมกับข้อกำหนดโดยตรง [Architecture Phase 3](./archive/whatsubb-phase-3-architecture.md)
 
 ## Phase 4 · ประเมิน AI, Gmail และข้อมูลราคา
 
 - [ ] **QA4-01 · สร้างชุดอีเมลอ้างอิง** เก็บ fixture จำลองไทยและอังกฤษพร้อมชนิดเอกสารและคำตอบรายฟิลด์ เช่น ยอด สกุล รอบ วันที่จ่าย วันที่ต่อ และวันที่ราคาใหม่มีผล ใส่เอกสารไม่เกี่ยวข้อง ข้อมูลขาด และข้อความที่พยายามชี้นำโมเดล แยกชุดพัฒนาและชุดประเมินก่อนปรับ prompt
 - [ ] **QA4-02 · ทดสอบเครื่องอ่านและโมเดล** CI ใช้ผลจำลองของโมเดลเพื่อตรวจ schema, กติกาการยืนยัน, การลดข้อมูล และ fallback สร้างคำสั่ง `npm run eval:receipts` สำหรับรัน model evaluation แยกเมื่อเปลี่ยน prompt หรือโมเดล รายงานความถูกต้องรายฟิลด์ ค่าว่าง ค่าผิด false proposal อัตรายืนยันโดยไม่แก้ ต้นทุนและเวลา เทียบ baseline และให้ Product กำหนดเกณฑ์ผ่านก่อนเปิด pilot
-- [ ] **QA4-03 · Gmail sandbox** จำลองการยินยอม การยกเลิก สิทธิ์หมด ยกเลิกการเชื่อมระหว่าง job นำเข้า และลบหลักฐานจาก Gmail ตรวจด้วยบัญชีทดสอบที่อนุญาตและยืนยันว่า Gmail ที่ถูกตัดการเชื่อมไม่เริ่มดึงงานใหม่ ก่อนเปิดสาธารณะตรวจสิทธิ์ Google ตาม scope ที่ใช้จริงและเอกสาร PDPA [Architecture Phase 4](./whatsubb-phase-4-architecture.md)
+- [ ] **QA4-03 · Gmail sandbox** จำลองการยินยอม การยกเลิก สิทธิ์หมด ยกเลิกการเชื่อมระหว่าง job นำเข้า และลบหลักฐานจาก Gmail ตรวจด้วยบัญชีทดสอบที่อนุญาตและยืนยันว่า Gmail ที่ถูกตัดการเชื่อมไม่เริ่มดึงงานใหม่ ก่อนเปิดสาธารณะตรวจสิทธิ์ Google ตาม scope ที่ใช้จริงและเอกสาร PDPA [Architecture Phase 4](./archive/whatsubb-phase-4-architecture.md)
 - [ ] **QA4-04 · ข้อเสนอราคา** ใช้ snapshot ของข้อเสนอพร้อม expected result ตรวจต้นทุน 12 เดือน ยอดจ่ายล่วงหน้า โปรหมดอายุ ภาษีหรือค่าจัดส่งที่ยังไม่ทราบ แหล่งและเวลาที่ตรวจ สกุลเงินต่างกัน รวมถึงรุ่นและเงื่อนไขสมาชิกที่เทียบกันไม่ได้ ทดสอบว่า offer ที่ข้อมูลไม่พอไม่ถูกจัดเป็นตัวเลือกที่ยืนยันว่าประหยัด
 - [ ] **QA4-05 · ทดสอบแยกเส้นทาง** QA เปิดเดโม AI ผ่าน Forward และเทียบราคาได้โดยใช้ข้อมูลจำลอง ให้ Gmail สาธารณะมีเกณฑ์อนุมัติของตัวเอง และบันทึกไฟล์ผลประเมินกับเวอร์ชัน parser, prompt, model และราคา โดยให้ artifacts ใช้ข้อมูลที่อนุญาต
 
@@ -107,10 +107,10 @@ Scenario: P2-04 ใบเสร็จที่ยังรอตรวจคง�
 | Phase 2 | `npm run test:integration` ผ่าน 7 กรณีบน PostgreSQL 16 ด้วย Testcontainers ครอบคลุม migration ใหม่และอัปเกรด, constraints, rollback, concurrent import key และ backup/restore ยืนยัน `npm run db:migrate` จาก CLI บนฐานทดสอบและรันซ้ำได้ |
 | GitHub Actions | ทั้ง `Phase 1 quality` และ `PostgreSQL integration` ผ่านใน commit `0b2a669` บน `develop` การตรวจ required checks ใน PR อยู่ใน QA1-06 |
 | Dependency | `npm ci` และ `npm audit` ผ่านในเครื่อง ใช้ override เฉพาะ `glob` ที่มาจากเครื่องมือ migration และ Testcontainers จากนั้นรันชุด PostgreSQL ซ้ำบน lockfile ที่ติดตั้งสะอาด |
-| จุดตรวจครั้งต่อไป | QA1-05 เก็บผล pilot และทบทวนข้อสังเกตด้าน layout QA1-06 ตรวจ required checks ใน PR T2-04 ผ่านการตรวจด้วย `npm run test:account` บน Chromium สอง session กับ PostgreSQL 16 ครอบคลุม CRUD ข้ามเครื่อง การแก้ชนกัน สถานะโหลด ลองใหม่ และ session หมดอายุ C-16 ([Issue #4](https://github.com/Phatitee/WhatSubb/issues/4)) ตรวจตามแผนทดสอบ 20 แถวด้วย `npm run test:integration` กับ PostgreSQL จริง `npm run test:bdd` ที่ `tests/bdd/auth.feature` `npm run test:e2e` ที่ `tests/e2e/auth.spec.ts` และ `npm run test:account` บน Chromium กับ PostgreSQL งานถัดไปคือ T2-06 (T2-05 ยกเลิกแล้ว) |
+| จุดตรวจครั้งต่อไป | QA1-05 เก็บผล pilot และทบทวนข้อสังเกตด้าน layout QA1-06 ตรวจ required checks ใน PR T2-04 ผ่านการตรวจด้วย `npm run test:account` บน Chromium สอง session กับ PostgreSQL 16 ครอบคลุม CRUD ข้ามเครื่อง การแก้ชนกัน สถานะโหลด ลองใหม่ และ session หมดอายุ C-16 ([Issue #4](https://github.com/Phatitee/WhatSubb/issues/4)) ตรวจตามแผนทดสอบ 20 แถวด้วย `npm run test:integration` กับ PostgreSQL จริง `npm run test:bdd` ที่ `tests/bdd/auth.feature` `npm run test:e2e` ที่ `tests/e2e/auth.spec.ts` และ `npm run test:account` บน Chromium กับ PostgreSQL คิวงานปัจจุบันอ้างอิง Level 1 ใน Roadmap |
 
 **ผลทบทวน layout** Quick audit ของหน้าแรกที่ 1440 และ 390 px พบ 5 FAIL จากเดิม 8 จุด โดยข้อสะดุดจากแผ่นหลังใบเสร็จและตำแหน่งลิงก์ข้ามเมนูถูกปิดในรอบตรวจ สิ่งที่ยังเปิดคือวิธีตรวจ CTA ในส่วนคู่มือ ขนาดกล่องตัวอย่าง การจัดระดับบนของสองคอลัมน์ และโครงชั้น animation ในส่วนคู่มือสองข้อ Playwright ยืนยันว่าลิงก์ในคู่มือเปิด Tracker และลิงก์ข้ามเมนูส่งโฟกัสถึงเนื้อหาได้จริง QA1-05 ยังเปิดเพื่อเก็บผลจากคนทดลองใช้
 
-นำแผนนี้กลับมาใช้โดยเริ่มจาก `git status --short --branch` และข้อที่ยังไม่ถูกติ๊ก ตอนนี้ตรวจ Phase 1 และฐานข้อมูล Phase 2 ในเครื่องแล้ว งาน API, provider sandbox, GitHub required checks และการประเมิน AI อยู่ในช่วงส่งมอบถัดไป
+Tracker บน `/app/` ใช้บัญชีและ API แล้ว การตรวจรับรอบถัดไปตาม Level 1 ครอบคลุมแดชบอร์ด หมวดและตัวกรอง การยืนยันจ่าย ลบบัญชีเอง อีเมลเตือน ภาษาอังกฤษ และโลโก้ Tier 1 ตามขอบเขตใน Roadmap
 
 **15 ธันวาคม 2026 · T2-02 / T2-03** ทดสอบผ่าน HTTP กับ PostgreSQL 16 ด้วย `npm run test:integration` ครอบคลุมการยืนยันอีเมลพร้อมกัน อายุรหัสและ session, CSRF, logout, rate limit, CRUD สองบัญชี และ If-Match ขณะมีผู้แก้พร้อมกัน ใช้ตัวรับรหัสจำลองแทน SMTP ในชุดทดสอบ

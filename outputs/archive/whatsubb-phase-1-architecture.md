@@ -1,3 +1,5 @@
+> [WhatSubb Roadmap](../whatsubb-roadmap.md) ใช้แทนแผนฉบับนี้แล้ว เอกสารนี้เก็บไว้อ้างอิงย้อนหลัง
+
 # WhatSubb · สถาปัตยกรรม Phase 1
 **ปรับปรุง 15 ธันวาคม 2026** อ้างอิง [BRD Phase 1](./subscription-hub-phase-1-brd.md) และ [WhatSubb Feature List](https://docs.google.com/document/d/1539MLMcPieQia7dhxdEPGPSHD86GDEDA0mu23h5JjMU/edit) (C-01 ถึง C-15)
 
