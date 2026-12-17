@@ -38,6 +38,22 @@ const CYCLE_OPTIONS: { value: BillingCycle; label: string }[] = [
   { value: "one_time", label: "One-time" },
 ];
 
+const QUICK_TEMPLATES: {
+  name: string;
+  amount: string;
+  currency: Bill["currency"];
+  category: BillCategory;
+  cycle: BillingCycle;
+  logo?: string;
+}[] = [
+  { name: "YouTube Premium", amount: "159", currency: "THB", category: "subscription", cycle: "monthly", logo: "si:youtube" },
+  { name: "Netflix", amount: "349", currency: "THB", category: "subscription", cycle: "monthly", logo: "si:netflix" },
+  { name: "Spotify Premium", amount: "149", currency: "THB", category: "subscription", cycle: "monthly", logo: "si:spotify" },
+  { name: "Electricity (MEA)", amount: "1800", currency: "THB", category: "home_utilities", cycle: "variable" },
+  { name: "AIS Fibre Internet", amount: "599", currency: "THB", category: "home_utilities", cycle: "monthly" },
+  { name: "Car Insurance", amount: "12500", currency: "THB", category: "vehicle", cycle: "annual" },
+];
+
 const REMINDER_OFFSET_OPTIONS = [
   { value: 1, label: "1 day before" },
   { value: 3, label: "3 days before" },
@@ -190,6 +206,16 @@ export function BillForm({
           ? `domain:${normalizedDomain}`
           : null
         : logoMode;
+
+  function applyTemplate(tpl: (typeof QUICK_TEMPLATES)[number]) {
+    setName(tpl.name);
+    setAmount(tpl.amount);
+    setCurrency(tpl.currency);
+    setCategory(tpl.category);
+    setCycle(tpl.cycle);
+    setLogoMode(tpl.logo ?? "auto");
+    onError("");
+  }
 
   function handleCycleChange(nextCycle: BillingCycle) {
     setCycle(nextCycle);
@@ -404,168 +430,211 @@ export function BillForm({
   }
 
   return (
-    <form className="manual desk-form" onSubmit={handleSubmit}>
-      <div className="desk-form-head">
-        <h3>{editing ? "Edit bill" : "Add bill"}</h3>
-        <p>Amounts are stored in exact minor units and never mixed across currencies.</p>
+    <form className="pulse-form-card" onSubmit={handleSubmit}>
+      <div className="pulse-form-head">
+        <h2>{editing ? "Edit recurring bill" : "Add recurring bill"}</h2>
+        <p>
+          {editing
+            ? "Update billing amount, schedule, or reminder timing."
+            : "Pick a quick template or fill in your own billing details."}
+        </p>
       </div>
-      <label>
-        Bill name
-        <input
-          name="name"
-          ref={nameInput}
-          maxLength={120}
-          required
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-      </label>
-      <label>
-        Category
-        <select
-          name="category"
-          value={category}
-          onChange={(event) => setCategory(event.target.value as BillCategory)}
-        >
-          {BILL_CATEGORIES.map((slug) => (
-            <option key={slug} value={slug}>
-              {billCategoryLabel(slug)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Billing cycle
-        <select
-          name="cycle"
-          value={cycle}
-          onChange={(event) => handleCycleChange(event.target.value as BillingCycle)}
-        >
-          {CYCLE_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {cycle !== "custom_dates" && (
-        <label>
-          {cycle === "installments"
-            ? "Amount per bill (per installment)"
-            : cycle === "variable"
-              ? "Amount per bill (estimate)"
-              : cycle === "one_time"
-                ? "Amount per bill (one-time)"
-                : "Amount per bill"}
-          <input
-            name="amount"
-            type="number"
-            min=".01"
-            max={maxBillAmount}
-            step=".01"
-            required={cycle !== "variable" || parsedRecentPreview.length === 0}
-            value={amount}
-            onChange={(event) => setAmount(event.target.value)}
-          />
-        </label>
-      )}
-      <label>
-        Currency
-        <select
-          name="currency"
-          value={currency}
-          onChange={(event) => setCurrency(event.target.value as Bill["currency"])}
-        >
-          <option value="THB">THB</option>
-          <option value="USD">USD</option>
-        </select>
-      </label>
 
-      {(cycle === "every_n_months" || cycle === "every_n_years") && (
-        <label>
-          {cycle === "every_n_months" ? "Every how many months (N)" : "Every how many years (N)"}
+      {!editing && (
+        <div className="pulse-template-row" role="group" aria-label="Quick bill templates">
+          {QUICK_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.name}
+              type="button"
+              className="pulse-tpl-chip"
+              onClick={() => applyTemplate(tpl)}
+            >
+              <BillLogo name={tpl.name} logo={tpl.logo} size="xs" />
+              <span>{tpl.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="pulse-form-grid pulse-form-grid-2">
+        <label className="pulse-field pulse-form-span-2">
+          <span>Bill name</span>
           <input
-            name="cycleInterval"
-            type="number"
-            min={2}
-            max={maxCycleInterval}
-            step={1}
+            className="pulse-input"
+            name="name"
+            ref={nameInput}
+            placeholder="e.g. YouTube Premium, Home Rent"
+            maxLength={120}
             required
-            value={cycleInterval}
-            onChange={(event) => setCycleInterval(event.target.value)}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
           />
         </label>
-      )}
 
-      {cycle === "installments" && (
-        <>
-          <label>
-            Total installments
+        {cycle !== "custom_dates" && (
+          <label className="pulse-field">
+            <span>
+              {cycle === "installments"
+                ? "Amount per bill (per installment)"
+                : cycle === "variable"
+                  ? "Amount per bill (estimate)"
+                  : cycle === "one_time"
+                    ? "Amount per bill (one-time)"
+                    : "Amount per bill"}
+            </span>
             <input
-              name="installmentsTotal"
+              className="pulse-input pulse-tabular"
+              name="amount"
+              type="number"
+              placeholder="159.00"
+              min=".01"
+              max={maxBillAmount}
+              step=".01"
+              required={cycle !== "variable" || parsedRecentPreview.length === 0}
+              value={amount}
+              onChange={(event) => setAmount(event.target.value)}
+            />
+          </label>
+        )}
+
+        <label className="pulse-field">
+          <span>Currency</span>
+          <select
+            className="pulse-select"
+            name="currency"
+            value={currency}
+            onChange={(event) => setCurrency(event.target.value as Bill["currency"])}
+          >
+            <option value="THB">THB (฿)</option>
+            <option value="USD">USD ($)</option>
+          </select>
+        </label>
+
+        <label className="pulse-field">
+          <span>Category</span>
+          <select
+            className="pulse-select"
+            name="category"
+            value={category}
+            onChange={(event) => setCategory(event.target.value as BillCategory)}
+          >
+            {BILL_CATEGORIES.map((slug) => (
+              <option key={slug} value={slug}>
+                {billCategoryLabel(slug)}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="pulse-field">
+          <span>Billing cycle</span>
+          <select
+            className="pulse-select"
+            name="cycle"
+            value={cycle}
+            onChange={(event) => handleCycleChange(event.target.value as BillingCycle)}
+          >
+            {CYCLE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {(cycle === "every_n_months" || cycle === "every_n_years") && (
+          <label className="pulse-field pulse-form-span-2">
+            <span>
+              {cycle === "every_n_months"
+                ? "Every how many months (N)"
+                : "Every how many years (N)"}
+            </span>
+            <input
+              className="pulse-input pulse-tabular"
+              name="cycleInterval"
               type="number"
               min={2}
-              max={maxInstallmentsTotal}
+              max={maxCycleInterval}
               step={1}
               required
-              value={installmentsTotal}
-              onChange={(event) => setInstallmentsTotal(event.target.value)}
+              value={cycleInterval}
+              onChange={(event) => setCycleInterval(event.target.value)}
             />
           </label>
-          <label>
-            Installments paid
-            <input
-              name="installmentsPaid"
-              type="number"
-              min={0}
-              max={Math.max(0, Number(installmentsTotal) || maxInstallmentsTotal)}
-              step={1}
-              required
-              value={installmentsPaid}
-              onChange={(event) => setInstallmentsPaid(event.target.value)}
-            />
-          </label>
-        </>
-      )}
+        )}
 
-      {cycle === "variable" && (
-        <fieldset className="formSection">
-          <legend>Last 3 bills (optional · averaged as your estimate)</legend>
-          <div className="variableGrid">
-            {([0, 1, 2] as const).map((idx) => (
-              <label key={idx}>
-                Recent bill {idx + 1}
-                <input
-                  name={`variableRecent${idx + 1}`}
-                  type="number"
-                  min=".01"
-                  max={maxBillAmount}
-                  step=".01"
-                  value={recentAmounts[idx]}
-                  onChange={(event) => updateRecent(idx, event.target.value)}
-                />
-              </label>
-            ))}
-          </div>
-          {variablePreviewAvg !== null && (
-            <small className="formHint">
-              Estimate from {parsedRecentPreview.length} recent{" "}
-              {parsedRecentPreview.length === 1 ? "bill" : "bills"}:{" "}
-              {money(variablePreviewAvg / 100, currency)}/mo
-            </small>
-          )}
-        </fieldset>
-      )}
+        {cycle === "installments" && (
+          <>
+            <label className="pulse-field">
+              <span>Total installments</span>
+              <input
+                className="pulse-input pulse-tabular"
+                name="installmentsTotal"
+                type="number"
+                min={2}
+                max={maxInstallmentsTotal}
+                step={1}
+                required
+                value={installmentsTotal}
+                onChange={(event) => setInstallmentsTotal(event.target.value)}
+              />
+            </label>
+            <label className="pulse-field">
+              <span>Installments paid</span>
+              <input
+                className="pulse-input pulse-tabular"
+                name="installmentsPaid"
+                type="number"
+                min={0}
+                max={Math.max(0, Number(installmentsTotal) || maxInstallmentsTotal)}
+                step={1}
+                required
+                value={installmentsPaid}
+                onChange={(event) => setInstallmentsPaid(event.target.value)}
+              />
+            </label>
+          </>
+        )}
 
-      {cycle === "custom_dates" && (
-        <fieldset className="formSection">
-          <legend>Custom yearly dates & amounts</legend>
-          <div className="customDatesList">
+        {cycle === "variable" && (
+          <fieldset className="pulse-fieldset pulse-form-span-2">
+            <legend>Last 3 bills (optional · averaged as your estimate)</legend>
+            <div className="pulse-variable-grid">
+              {([0, 1, 2] as const).map((idx) => (
+                <label key={idx} className="pulse-field">
+                  <span>Recent bill {idx + 1}</span>
+                  <input
+                    className="pulse-input pulse-tabular"
+                    name={`variableRecent${idx + 1}`}
+                    type="number"
+                    min=".01"
+                    max={maxBillAmount}
+                    step=".01"
+                    value={recentAmounts[idx]}
+                    onChange={(event) => updateRecent(idx, event.target.value)}
+                  />
+                </label>
+              ))}
+            </div>
+            {variablePreviewAvg !== null && (
+              <small className="pulse-field-hint">
+                Estimate from {parsedRecentPreview.length} recent{" "}
+                {parsedRecentPreview.length === 1 ? "bill" : "bills"}:{" "}
+                {money(variablePreviewAvg / 100, currency)}/mo
+              </small>
+            )}
+          </fieldset>
+        )}
+
+        {cycle === "custom_dates" && (
+          <fieldset className="pulse-fieldset pulse-form-span-2">
+            <legend>Custom yearly dates &amp; amounts</legend>
             {customRows.map((row, idx) => (
-              <div key={row.id} className="customDateRow">
-                <label>
-                  Month (entry {idx + 1})
+              <div key={row.id} className="pulse-custom-date-row">
+                <label className="pulse-field">
+                  <span>Month (entry {idx + 1})</span>
                   <select
+                    className="pulse-select"
                     value={row.month}
                     onChange={(event) =>
                       updateCustomRow(row.id, { month: Number(event.target.value) })
@@ -578,9 +647,10 @@ export function BillForm({
                     ))}
                   </select>
                 </label>
-                <label>
-                  Day (entry {idx + 1})
+                <label className="pulse-field">
+                  <span>Day (entry {idx + 1})</span>
                   <input
+                    className="pulse-input pulse-tabular"
                     type="number"
                     min={1}
                     max={maxDayForMonth(row.month)}
@@ -592,9 +662,10 @@ export function BillForm({
                     }
                   />
                 </label>
-                <label>
-                  Amount (entry {idx + 1})
+                <label className="pulse-field">
+                  <span>Amount (entry {idx + 1})</span>
                   <input
+                    className="pulse-input pulse-tabular"
                     type="number"
                     min=".01"
                     max={maxBillAmount}
@@ -609,155 +680,161 @@ export function BillForm({
                 {customRows.length > 1 && (
                   <button
                     type="button"
-                    className="iconButton"
+                    className="pulse-btn-icon"
                     aria-label={`Remove custom date ${idx + 1}`}
                     onClick={() => removeCustomRow(row.id)}
                   >
-                    <TrashIcon />
+                    <TrashIcon size={16} aria-hidden="true" />
                   </button>
                 )}
               </div>
             ))}
-          </div>
-          <div className="customDatesFooter">
-            <button
-              type="button"
-              className="secondary"
-              disabled={customRows.length >= maxCustomDueDates}
-              onClick={addCustomRow}
-            >
-              <PlusIcon />
-              Add date
-            </button>
-            {customPreviewSum > 0 && (
-              <small className="formHint">
-                Yearly total {money(customPreviewSum / 100, currency)} · average{" "}
-                {money(
-                  roundHalfUpMinorUnits(BigInt(customPreviewSum), BigInt(12)) / 100,
-                  currency,
-                )}
-                /mo
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                disabled={customRows.length >= maxCustomDueDates}
+                onClick={addCustomRow}
+              >
+                <PlusIcon size={15} aria-hidden="true" />
+                Add date
+              </button>
+              {customPreviewSum > 0 && (
+                <small className="pulse-field-hint pulse-tabular">
+                  Yearly total {money(customPreviewSum / 100, currency)} · avg{" "}
+                  {money(
+                    roundHalfUpMinorUnits(BigInt(customPreviewSum), BigInt(12)) / 100,
+                    currency,
+                  )}
+                  /mo
+                </small>
+              )}
+            </div>
+          </fieldset>
+        )}
+
+        {cycle !== "custom_dates" && (
+          <label className="pulse-field">
+            <span>Next billing date (optional)</span>
+            <input
+              className="pulse-input"
+              name="nextBillingDate"
+              type="date"
+              value={nextBillingDate}
+              onChange={(event) => setNextBillingDate(event.target.value)}
+            />
+            {trialEndDate && (
+              <small className="pulse-field-hint">
+                Enter the first real charge date after the trial ends.
               </small>
             )}
-          </div>
-        </fieldset>
-      )}
-
-      {cycle !== "custom_dates" && (
-        <label>
-          Next billing date (optional)
-          <input
-            name="nextBillingDate"
-            type="date"
-            value={nextBillingDate}
-            onChange={(event) => setNextBillingDate(event.target.value)}
-          />
-          {trialEndDate && (
-            <small className="formHint">
-              Enter the first real charge date after the trial ends.
-            </small>
-          )}
-        </label>
-      )}
-
-      {cycle !== "one_time" && (
-        <label>
-          Trial end date (optional)
-          <input
-            name="trialEndDate"
-            type="date"
-            value={trialEndDate}
-            onChange={(event) => setTrialEndDate(event.target.value)}
-          />
-          <small className="formHint">
-            Stored separately from the first charge date so you get warned first.
-          </small>
-        </label>
-      )}
-
-      <div className="desk-form-reminders">
-        <label className="desk-check-row">
-          <input
-            type="checkbox"
-            checked={remindersEnabled}
-            onChange={(event) => setRemindersEnabled(event.target.checked)}
-          />
-          <span>Email reminder before due date</span>
-        </label>
-        {remindersEnabled && (
-          <label className="desk-offset-select">
-            Send reminder
-            <select
-              name="reminderDays"
-              value={reminderDays}
-              onChange={(event) => setReminderDays(Number(event.target.value))}
-            >
-              {REMINDER_OFFSET_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
           </label>
         )}
-      </div>
 
-      <details className="desk-logo-picker" open={Boolean(editing?.logo)}>
-        <summary>
-          <BillLogo name={name || "Bill"} logo={previewLogo} />
-          <span>Change logo</span>
-        </summary>
-        <div className="desk-logo-controls">
-          <label>
-            Logo source
-            <select
-              name="logoMode"
-              value={logoMode}
-              onChange={(event) => setLogoMode(event.target.value)}
-            >
-              <option value="auto">Automatic (match name or initials)</option>
-              {BUNDLED_LOGOS.map((brand) => (
-                <option key={brand.slug} value={`si:${brand.slug}`}>
-                  {brand.label}
-                </option>
-              ))}
-              <option value="domain">Website domain (fetched via WhatSubb)</option>
-            </select>
+        {cycle !== "one_time" && (
+          <label className="pulse-field">
+            <span>Trial end date (optional)</span>
+            <input
+              className="pulse-input"
+              name="trialEndDate"
+              type="date"
+              value={trialEndDate}
+              onChange={(event) => setTrialEndDate(event.target.value)}
+            />
+            <small className="pulse-field-hint">
+              We alert you before the first real charge.
+            </small>
           </label>
-          {logoMode === "domain" && (
-            <label>
-              Provider website domain
-              <input
-                name="logoDomain"
-                type="text"
-                placeholder="mea.or.th"
-                value={logoDomain}
-                onChange={(event) => setLogoDomain(event.target.value)}
-              />
-              <small className="formHint">
-                Fetched privately through WhatSubb and cached. Falls back to initials if unavailable.
-              </small>
+        )}
+
+        <div className="pulse-form-reminders pulse-form-span-2">
+          <label className="pulse-check-label">
+            <input
+              type="checkbox"
+              checked={remindersEnabled}
+              onChange={(event) => setRemindersEnabled(event.target.checked)}
+            />
+            <span>Email reminder before due date</span>
+          </label>
+          {remindersEnabled && (
+            <label className="pulse-field">
+              <span>Send reminder</span>
+              <select
+                className="pulse-select"
+                name="reminderDays"
+                value={reminderDays}
+                onChange={(event) => setReminderDays(Number(event.target.value))}
+              >
+                {REMINDER_OFFSET_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
             </label>
           )}
         </div>
-      </details>
+
+        <details className="pulse-logo-details pulse-form-span-2" open={Boolean(editing?.logo)}>
+          <summary>
+            <BillLogo name={name || "Bill"} logo={previewLogo} size="sm" />
+            <span>Change logo</span>
+          </summary>
+          <div className="pulse-logo-controls">
+            <label className="pulse-field">
+              <span>Logo source</span>
+              <select
+                className="pulse-select"
+                name="logoMode"
+                value={logoMode}
+                onChange={(event) => setLogoMode(event.target.value)}
+              >
+                <option value="auto">Automatic (match name or initials)</option>
+                {BUNDLED_LOGOS.map((brand) => (
+                  <option key={brand.slug} value={`si:${brand.slug}`}>
+                    {brand.label}
+                  </option>
+                ))}
+                <option value="domain">Website domain (fetched via WhatSubb)</option>
+              </select>
+            </label>
+            {logoMode === "domain" && (
+              <label className="pulse-field">
+                <span>Provider website domain</span>
+                <input
+                  className="pulse-input"
+                  name="logoDomain"
+                  type="text"
+                  placeholder="mea.or.th"
+                  value={logoDomain}
+                  onChange={(event) => setLogoDomain(event.target.value)}
+                />
+                <small className="pulse-field-hint">
+                  Fetched privately through WhatSubb and cached. Falls back to initials if unavailable.
+                </small>
+              </label>
+            )}
+          </div>
+        </details>
+      </div>
 
       {error && (
-        <p role="alert" className="message formError">
+        <p role="alert" className="pulse-banner pulse-banner-alert" style={{ marginTop: 14, marginBottom: 0 }}>
           {error}
         </p>
       )}
-      <div className="actions">
-        <button disabled={busy || stale} className="primary">
-          Save bill
-        </button>
+
+      <div className="pulse-form-actions">
         <button
           type="button"
           disabled={busy}
-          className="secondary"
+          className="pulse-btn pulse-btn-surface"
           onClick={onCancel}
         >
           Cancel
+        </button>
+        <button type="submit" disabled={busy || stale} className="pulse-btn pulse-btn-accent">
+          Save bill
         </button>
       </div>
     </form>

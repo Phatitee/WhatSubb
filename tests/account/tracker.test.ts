@@ -62,23 +62,23 @@ async function signUpAndVerify(
   password: string,
 ) {
   await page.goto(origin + "/login/?mode=signup");
-  await page.getByLabel("ชื่อที่แสดง").fill(name);
-  await page.getByLabel("อีเมล").fill(email);
-  await page.getByLabel("รหัสผ่าน", { exact: true }).fill(password);
+  await page.getByLabel("Display name").fill(name);
+  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "สร้างบัญชี" }).click();
-  await browserExpect(page.getByLabel("รหัสยืนยัน 6 หลัก")).toBeVisible();
-  await page.getByLabel("รหัสยืนยัน 6 หลัก").fill(inbox.get(email)!);
-  await page.getByRole("button", { name: "ยืนยันและเข้าสู่ระบบ" }).click();
+  await page.getByRole("button", { name: "Create account" }).click();
+  await browserExpect(page.getByLabel("6-digit verification code")).toBeVisible();
+  await page.getByLabel("6-digit verification code").fill(inbox.get(email)!);
+  await page.getByRole("button", { name: "Verify and sign in" }).click();
   await browserExpect(page).toHaveURL(origin + "/app/");
   await browserExpect(page.getByRole("button", { name })).toBeVisible();
 }
 
 async function signIn(page: Page, email: string, password: string, name: string) {
   await page.goto(origin + "/login/");
-  await page.getByLabel("อีเมล").fill(email);
-  await page.getByLabel("รหัสผ่าน", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
+  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await browserExpect(page).toHaveURL(origin + "/app/");
   await browserExpect(page.getByRole("button", { name })).toBeVisible();
 }
@@ -102,11 +102,14 @@ it("signs up, verifies, synchronizes two sessions, protects stale edits, and sig
     await a.getByLabel("Bill name").fill("Shared");
     await a.getByLabel("Amount per bill").fill("129");
     await a.getByRole("button", { name: "Save bill" }).click();
+
+    await a.goto(origin + "/app/bills/");
     await browserExpect(
       a.getByRole("button", { name: "Edit Shared" }),
     ).toBeVisible();
 
     await signIn(b, "tracker@example.test", "correct-horse", "Ploy");
+    await b.goto(origin + "/app/bills/");
     await b.getByRole("button", { name: "Edit Shared" }).click();
     await b.getByLabel("Amount per bill").fill("199");
 
@@ -185,6 +188,8 @@ it("shows loading and retry separately from an empty account and redirects to /l
     await page.getByLabel("Bill name").fill("Private bill");
     await page.getByLabel("Amount per bill").fill("75");
     await page.getByRole("button", { name: "Save bill" }).click();
+
+    await page.goto(origin + "/app/bills/");
     await page.getByRole("button", { name: "Edit Private bill" }).click();
 
     await pool.query(
@@ -193,7 +198,7 @@ it("shows loading and retry separately from an empty account and redirects to /l
     );
     await page.getByRole("button", { name: "Save bill" }).click();
     await browserExpect(page).toHaveURL(origin + "/login/?reason=expired");
-    await browserExpect(page.getByRole("status")).toContainText("เซสชันหมดอายุ");
+    await browserExpect(page.getByRole("status")).toContainText("Your session expired");
     await browserExpect(
       page.getByText("Private bill", { exact: true }),
     ).toHaveCount(0);
@@ -208,22 +213,22 @@ it("opens verify on unverified password sign-in and completes forgot password fl
   try {
     const email = "recover@example.test";
     await page.goto(origin + "/login/?mode=signup");
-    await page.getByLabel("ชื่อที่แสดง").fill("Mint");
-    await page.getByLabel("อีเมล").fill(email);
-    await page.getByLabel("รหัสผ่าน", { exact: true }).fill("initial-pass");
+    await page.getByLabel("Display name").fill("Mint");
+    await page.getByLabel("Email address").fill(email);
+    await page.getByLabel("Password", { exact: true }).fill("initial-pass");
     await page.getByRole("checkbox").check();
-    await page.getByRole("button", { name: "สร้างบัญชี" }).click();
-    await browserExpect(page.getByLabel("รหัสยืนยัน 6 หลัก")).toBeVisible();
+    await page.getByRole("button", { name: "Create account" }).click();
+    await browserExpect(page.getByLabel("6-digit verification code")).toBeVisible();
     const firstCode = inbox.get(email)!;
 
     await page.goto(origin + "/login/");
-    await page.getByLabel("อีเมล").fill(email);
-    await page.getByLabel("รหัสผ่าน", { exact: true }).fill("initial-pass");
-    await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
-    await browserExpect(page.getByLabel("รหัสยืนยัน 6 หลัก")).toBeVisible();
+    await page.getByLabel("Email address").fill(email);
+    await page.getByLabel("Password", { exact: true }).fill("initial-pass");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await browserExpect(page.getByLabel("6-digit verification code")).toBeVisible();
     const resentCode = inbox.get(email)!;
-    await page.getByLabel("รหัสยืนยัน 6 หลัก").fill(resentCode);
-    await page.getByRole("button", { name: "ยืนยันและเข้าสู่ระบบ" }).click();
+    await page.getByLabel("6-digit verification code").fill(resentCode);
+    await page.getByRole("button", { name: "Verify and sign in" }).click();
     await browserExpect(page).toHaveURL(origin + "/app/");
     await browserExpect(page.getByRole("button", { name: "Mint" })).toBeVisible();
 
@@ -231,20 +236,20 @@ it("opens verify on unverified password sign-in and completes forgot password fl
     await page.getByRole("menuitem", { name: "Sign out" }).click();
     await browserExpect(page).toHaveURL(origin + "/login/");
 
-    await page.getByRole("button", { name: "ลืมรหัสผ่าน?" }).click();
-    await page.getByLabel("อีเมล").fill(email);
-    await page.getByRole("button", { name: "ส่งรหัส 6 หลัก" }).click();
-    await browserExpect(page.getByLabel("รหัสยืนยัน 6 หลัก")).toBeVisible();
+    await page.getByRole("button", { name: "Forgot password?" }).click();
+    await page.getByLabel("Email address").fill(email);
+    await page.getByRole("button", { name: "Send 6-digit code" }).click();
+    await browserExpect(page.getByLabel("6-digit verification code")).toBeVisible();
     const resetCode = inbox.get(email)!;
     if (resetCode === firstCode) {
       // fine if coincidentally equal, still valid for reset_password purpose
     }
-    await page.getByLabel("รหัสยืนยัน 6 หลัก").fill(resetCode);
-    await page.getByRole("button", { name: "ถัดไป" }).click();
-    await browserExpect(page.getByLabel("รหัสผ่านใหม่", { exact: true })).toBeVisible();
-    await page.getByLabel("รหัสผ่านใหม่", { exact: true }).fill("updated-pass-9");
+    await page.getByLabel("6-digit verification code").fill(resetCode);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await browserExpect(page.getByLabel("New password", { exact: true })).toBeVisible();
+    await page.getByLabel("New password", { exact: true }).fill("updated-pass-9");
     await page
-      .getByRole("button", { name: "บันทึกรหัสผ่านใหม่และเข้าสู่ระบบ" })
+      .getByRole("button", { name: "Save new password and sign in" })
       .click();
     await browserExpect(page).toHaveURL(origin + "/app/");
     await browserExpect(page.getByRole("button", { name: "Mint" })).toBeVisible();
@@ -277,12 +282,12 @@ it("saves and synchronizes new billing cycles and trial dates across account ses
     await a.getByLabel("Trial end date").fill("2099-12-18");
     await a.getByLabel("Next billing date").fill("2099-12-20");
     await a.getByRole("button", { name: "Save bill" }).click();
-    await browserExpect(a.locator(".billList article").filter({ hasText: "ทดลองสตรีมมิ่ง" })).toContainText("Trial ends");
 
     await signIn(b, "cycles-sync@example.test", "correct-horse", "Cycle");
     await browserExpect(
       b.getByRole("region", { name: "Monthly average" }),
     ).toContainText("฿2,349.00");
+    await b.goto(origin + "/app/bills/");
     await browserExpect(b.locator(".billList")).toContainText("ค่าเทอมบัญชี");
     await browserExpect(b.locator(".billList")).toContainText("ทดลองสตรีมมิ่ง");
     await browserExpect(b.locator(".billList")).toContainText("Trial ends 18 December 2099");

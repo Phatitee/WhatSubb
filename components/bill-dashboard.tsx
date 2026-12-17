@@ -2,11 +2,13 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   ArrowCounterClockwiseIcon,
-  CalendarBlankIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
   CaretLeftIcon,
   CaretRightIcon,
   CheckIcon,
   PencilSimpleIcon,
+  TrashIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import { billMonogram, resolveBillLogo } from "../lib/bill-logos";
@@ -23,7 +25,6 @@ import {
   agendaEntries,
   agendaTotalsByCurrency,
   billCategory,
-  calendarEntries,
   categoryAverages,
   forecastMonths,
   forecastPeakSummary,
@@ -31,7 +32,6 @@ import {
   humanReceiptLead,
   monthStart,
   rangeEntries,
-  stampAngle,
   weekDays,
   weekStart,
   type BillOccurrence,
@@ -40,6 +40,15 @@ import { api, type PaymentRecord, type TrackerBill } from "../lib/tracker-api";
 
 const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const currencies = ["THB", "USD"] as const;
+const CATEGORY_BAR_COLORS = [
+  "#C6FF3D",
+  "#5EEAD4",
+  "#94A3B8",
+  "#FDE047",
+  "#86EFAC",
+  "#A7F3D0",
+  "#CBD5E1",
+] as const;
 
 function dateFormatter(options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...options });
@@ -48,12 +57,15 @@ function dateFormatter(options: Intl.DateTimeFormatOptions) {
 const dayMonth = dateFormatter({ day: "numeric", month: "short" });
 const fullDate = dateFormatter({ day: "numeric", month: "long", year: "numeric" });
 const monthYear = dateFormatter({ month: "long", year: "numeric" });
+const shortMonthYear = dateFormatter({ month: "short", year: "numeric" });
 const shortMonth = dateFormatter({ month: "short" });
 const shortWeekday = dateFormatter({ weekday: "short" });
 const weekdayShortDate = dateFormatter({ weekday: "short", day: "numeric", month: "short", year: "numeric" });
+const weekdayDayMonth = dateFormatter({ weekday: "short", day: "numeric", month: "short" });
 const utc = (date: string) => new Date(date + "T00:00:00Z");
 
 export const billDate = (date: string) => fullDate.format(utc(date));
+export const billShortDate = (date: string) => dayMonth.format(utc(date));
 export const deskStampDate = (date: string) => weekdayShortDate.format(utc(date));
 export const billMoney = (amount: number, currency: Bill["currency"]) => money(amount / 100, currency);
 
@@ -69,15 +81,67 @@ export function slipMoney(amount: number, currency: Bill["currency"]): string {
   return `${symbol}${major.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 }
 
-export function BillLogo({ name, logo }: { name: string; logo?: string | null }) {
+export function cycleLabel(bill: Bill): string {
+  switch (bill.cycle) {
+    case "monthly":
+      return "Monthly";
+    case "annual":
+      return "Yearly";
+    case "weekly":
+      return "Weekly";
+    case "every_n_months":
+      return `Every ${bill.cycleInterval} months`;
+    case "every_n_years":
+      return `Every ${bill.cycleInterval} years`;
+    case "installments":
+      return `${bill.installmentsPaid ?? 0}/${bill.installmentsTotal} installments`;
+    case "variable":
+      return "Monthly estimate";
+    case "custom_dates":
+      return `${bill.customDates?.length ?? 0} dates per year`;
+    case "one_time":
+      return "One-time";
+  }
+}
+
+export function BillLogo({
+  name,
+  logo,
+  size = "md",
+}: {
+  name: string;
+  logo?: string | null;
+  size?: "xs" | "sm" | "md" | "lg";
+}) {
   const source = resolveBillLogo(name, logo);
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const isImage = Boolean(source && source !== failedSource);
+  const sizeClass =
+    size === "xs"
+      ? " pulse-logo-xs"
+      : size === "sm"
+        ? " pulse-logo-sm"
+        : size === "lg"
+          ? " pulse-logo-lg"
+          : "";
+  const imgSize = size === "xs" ? 13 : size === "sm" ? 18 : size === "lg" ? 28 : 22;
   return (
-    <span className="desk-logo" data-kind={isImage ? "brand" : "monogram"} aria-hidden="true">
-      {isImage && source
-        ? <img src={source} alt="" width="18" height="18" onError={() => setFailedSource(source)} />
-        : billMonogram(name)}
+    <span
+      className={`pulse-logo${sizeClass}`}
+      data-kind={isImage ? "brand" : "monogram"}
+      aria-hidden="true"
+    >
+      {isImage && source ? (
+        <img
+          src={source}
+          alt=""
+          width={imgSize}
+          height={imgSize}
+          onError={() => setFailedSource(source)}
+        />
+      ) : (
+        billMonogram(name)
+      )}
     </span>
   );
 }
@@ -111,13 +175,14 @@ function parseAmountInput(raw: string): number | null {
   return isValidMinorAmount(minor) ? minor : null;
 }
 
-export function BillReceipt({
+export function BillDetail({
   selection,
   currentBill,
   today,
   busy,
   onClose,
   onEditBill,
+  onDeleteBill,
   onMarkPaid,
   onUndoPayment,
 }: {
@@ -127,11 +192,12 @@ export function BillReceipt({
   busy?: boolean;
   onClose: () => void;
   onEditBill?: (bill: TrackerBill, trigger: HTMLButtonElement) => void;
+  onDeleteBill?: (bill: TrackerBill) => Promise<void> | void;
   onMarkPaid?: (bill: TrackerBill, input: MarkPaidInput) => Promise<MarkPaidOutcome | null>;
   onUndoPayment?: (bill: TrackerBill, paymentId?: string) => Promise<TrackerBill | null>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const paper = useRef<HTMLDivElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
   const skipFocusReturn = useRef(false);
   const { entry, trigger } = selection;
   const bill = currentBill;
@@ -139,7 +205,7 @@ export function BillReceipt({
   const tone = entryTone(entry, today);
 
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
-  const [stamped, setStamped] = useState<MarkPaidOutcome | null>(null);
+  const [recorded, setRecorded] = useState<MarkPaidOutcome | null>(null);
   const [paying, setPaying] = useState(false);
   const [localError, setLocalError] = useState("");
   const [actualAmount, setActualAmount] = useState(() => {
@@ -151,21 +217,17 @@ export function BillReceipt({
 
   useEffect(() => {
     const modal = dialog.current;
-    const sheet = paper.current;
-    if (!modal || !sheet) return;
+    const container = sheet.current;
+    if (!modal || !container) return;
     if (!modal.open) modal.showModal();
 
     if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      const from = trigger.getBoundingClientRect();
-      const to = sheet.getBoundingClientRect();
-      const x = from.left + from.width / 2 - (to.left + to.width / 2);
-      const y = from.top + from.height / 2 - (to.top + to.height / 2);
-      const motion = sheet.animate(
+      const motion = container.animate(
         [
-          { transform: `translate(${x}px, ${y}px) scale(.24) rotate(-3deg)`, opacity: 0.35 },
+          { transform: "translateY(14px) scale(0.97)", opacity: 0.4 },
           { transform: "none", opacity: 1 },
         ],
-        { duration: 290, easing: "cubic-bezier(.18,.78,.26,1)" },
+        { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
       );
       return () => motion.cancel();
     }
@@ -188,7 +250,7 @@ export function BillReceipt({
 
   const currentScheduledDue = getNextDueDate(bill, today);
   const recordedForOccurrence =
-    stamped?.payment ??
+    recorded?.payment ??
     payments.find((p) => p.scheduledDueDate && p.scheduledDueDate === entry.date) ??
     null;
   const canPayOccurrence =
@@ -197,10 +259,18 @@ export function BillReceipt({
     !isBillClosed(bill) &&
     entry.amountInMinorUnits !== null &&
     (!currentScheduledDue || currentScheduledDue === entry.date);
-  const nextDueAfterPayment = stamped
-    ? getNextDueDate(stamped.subscription, today)
+  const nextDueAfterPayment = recorded
+    ? getNextDueDate(recorded.subscription, today)
     : null;
-  const closedAfterPayment = stamped ? isBillClosed(stamped.subscription) : false;
+  const closedAfterPayment = recorded ? isBillClosed(recorded.subscription) : false;
+
+  const reminderOffset = bill.reminderOffsets?.[0] ?? 3;
+  const reminderSummary =
+    bill.remindersEnabled === false
+      ? "Paused"
+      : reminderOffset === 0
+        ? "On due date"
+        : `${reminderOffset} ${reminderOffset === 1 ? "day" : "days"} before`;
 
   async function handleMarkPaid() {
     if (!onMarkPaid || paying) return;
@@ -222,7 +292,7 @@ export function BillReceipt({
         ...(amountOverride !== undefined ? { amountInMinorUnits: amountOverride } : {}),
       });
       if (outcome) {
-        setStamped(outcome);
+        setRecorded(outcome);
         setPayments((prev) => [
           outcome.payment,
           ...prev.filter((p) => p.id !== outcome.payment.id),
@@ -240,7 +310,7 @@ export function BillReceipt({
     try {
       const restored = await onUndoPayment(bill, paymentId);
       if (restored) {
-        setStamped(null);
+        setRecorded(null);
         setPayments((prev) => prev.filter((p) => p.id !== paymentId));
       }
     } finally {
@@ -248,11 +318,25 @@ export function BillReceipt({
     }
   }
 
+  const badgeClass = recordedForOccurrence
+    ? "pulse-badge pulse-badge-paid"
+    : tone === "late"
+      ? "pulse-badge pulse-badge-overdue"
+      : tone === "trial"
+        ? "pulse-badge pulse-badge-trial"
+        : tone === "today"
+          ? "pulse-badge pulse-badge-lime"
+          : "pulse-badge pulse-badge-soft";
+
+  const badgeLabel = recordedForOccurrence
+    ? `Paid ${dayMonth.format(utc(recordedForOccurrence.paidOn))}`
+    : humanEntryTiming(entry, today);
+
   return (
     <dialog
-      className="desk-receipt"
+      className="pulse-dialog"
       ref={dialog}
-      aria-labelledby="receipt-name"
+      aria-labelledby="bill-detail-name"
       onClose={() => {
         if (!skipFocusReturn.current && trigger.isConnected) {
           trigger.focus({ preventScroll: true });
@@ -263,165 +347,208 @@ export function BillReceipt({
         if (event.target === event.currentTarget) dialog.current?.close();
       }}
     >
-      <div ref={paper} className="desk-receipt-paper" data-tone={tone}>
-        <div className="desk-receipt-meta">
-          <span>WHATSUBB // BILL SLIP</span>
+      <div ref={sheet} className="pulse-dialog-sheet">
+        <div className="pulse-dialog-bar">
           <button
             type="button"
-            className="desk-icon"
-            aria-label="Close receipt"
+            className="pulse-btn pulse-btn-sm pulse-btn-surface"
+            aria-label="Close bill detail"
             autoFocus
             onClick={() => dialog.current?.close()}
           >
-            <XIcon size={17} />
+            <ArrowLeftIcon size={15} aria-hidden="true" />
+            Back
           </button>
-        </div>
-
-        <div className="desk-receipt-head">
-          <BillLogo name={bill.name} logo={bill.logo} />
-          <div>
-            <h2 id="receipt-name">{bill.name}</h2>
-            <p className="desk-receipt-lead">{humanReceiptLead(entry, today, billMoney)}</p>
+          <div style={{ display: "flex", gap: 8 }}>
+            {onEditBill && (
+              <button
+                type="button"
+                className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                onClick={() => {
+                  skipFocusReturn.current = true;
+                  dialog.current?.close();
+                  onEditBill(bill, trigger);
+                }}
+              >
+                <PencilSimpleIcon size={15} aria-hidden="true" />
+                Edit bill
+              </button>
+            )}
+            <button
+              type="button"
+              className="pulse-btn-icon"
+              aria-label="Close"
+              onClick={() => dialog.current?.close()}
+            >
+              <XIcon size={17} aria-hidden="true" />
+            </button>
           </div>
         </div>
 
-        <dl className="desk-receipt-ledger">
-          <div>
-            <dt>Due date</dt>
-            <dd><time dateTime={entry.date}>{billDate(entry.date)}</time></dd>
+        <div className="pulse-card">
+          <div className="pulse-detail-hero">
+            <BillLogo name={bill.name} logo={bill.logo} size="lg" />
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <span className={badgeClass}>{badgeLabel}</span>
+              <h2 id="bill-detail-name" className="pulse-detail-heading">
+                {bill.name}
+              </h2>
+              <p className="pulse-page-sub" style={{ marginTop: 2 }}>
+                {billCategory(bill)} · {cycleLabel(bill)}
+              </p>
+            </div>
           </div>
-          <div>
-            <dt>Status</dt>
-            <dd data-tone={recordedForOccurrence ? "paid" : tone}>
-              {recordedForOccurrence
-                ? `Paid ${dayMonth.format(utc(recordedForOccurrence.paidOn))}`
-                : humanEntryTiming(entry, today)}
-            </dd>
-          </div>
-          <div>
-            <dt>Category</dt>
-            <dd>{billCategory(bill)}</dd>
-          </div>
+
           {entry.amountInMinorUnits !== null && (
-            <div className="desk-receipt-total">
-              <dt>{isEstimatedBill(bill) ? "Estimated total" : "Amount due"}</dt>
-              <dd>
-                {billMoney(
-                  recordedForOccurrence?.amountInMinorUnits ?? entry.amountInMinorUnits,
-                  currency,
-                )}{" "}
-                <span>{currency}</span>
-              </dd>
+            <p className="pulse-detail-price">
+              {billMoney(
+                recordedForOccurrence?.amountInMinorUnits ?? entry.amountInMinorUnits,
+                currency,
+              )}
+              <span>{currency}</span>
+            </p>
+          )}
+          <p className="pulse-detail-lead">{humanReceiptLead(entry, today, billMoney)}</p>
+
+          {recordedForOccurrence && (
+            <div className="pulse-paid-confirm" role="status">
+              <div>
+                <strong>
+                  Paid · {dayMonth.format(utc(recordedForOccurrence.paidOn))}
+                </strong>
+                <span>
+                  {recorded
+                    ? closedAfterPayment
+                      ? "All payments complete — bill is now closed."
+                      : nextDueAfterPayment
+                        ? `Next due ${billDate(nextDueAfterPayment)}`
+                        : "Payment recorded."
+                    : "Payment recorded for this billing date."}
+                </span>
+              </div>
+              {onUndoPayment && payments[0]?.id === recordedForOccurrence.id && (
+                <button
+                  type="button"
+                  className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                  disabled={busy || paying}
+                  onClick={() => void handleUndo(recordedForOccurrence.id)}
+                >
+                  <ArrowCounterClockwiseIcon size={15} aria-hidden="true" />
+                  Undo payment
+                </button>
+              )}
             </div>
           )}
-        </dl>
 
-        {recordedForOccurrence ? (
-          <div className="desk-stamp-block">
-            <p
-              className="desk-stamp desk-paid-stamp"
-              style={{
-                "--stamp-angle": `${stampAngle(bill.id + ":" + recordedForOccurrence.id)}deg`,
-              } as CSSProperties}
-            >
-              PAID · <time dateTime={recordedForOccurrence.paidOn}>{dayMonth.format(utc(recordedForOccurrence.paidOn))}</time>
+          {canPayOccurrence && isEstimatedBill(bill) && (
+            <label className="pulse-field" style={{ marginBottom: 12 }}>
+              <span>Actual amount paid ({currency})</span>
+              <input
+                className="pulse-input pulse-tabular"
+                type="number"
+                min=".01"
+                step=".01"
+                value={actualAmount}
+                onChange={(event) => setActualAmount(event.target.value)}
+              />
+            </label>
+          )}
+
+          {localError && (
+            <p role="alert" className="pulse-banner pulse-banner-alert">
+              {localError}
             </p>
-            {stamped && (
-              <p className="desk-stamp-next">
-                {closedAfterPayment
-                  ? "All payments complete — bill is now closed."
-                  : nextDueAfterPayment
-                    ? `Next due ${billDate(nextDueAfterPayment)}`
-                    : "Payment recorded."}
-              </p>
+          )}
+
+          <div className="pulse-detail-actions">
+            {canPayOccurrence && (
+              <button
+                type="button"
+                className="pulse-btn pulse-btn-accent"
+                disabled={busy || paying}
+                onClick={() => void handleMarkPaid()}
+              >
+                <CheckIcon size={16} weight="bold" aria-hidden="true" />
+                Mark as paid
+              </button>
+            )}
+            {onDeleteBill && (
+              <button
+                type="button"
+                className="pulse-btn pulse-btn-danger-outline"
+                disabled={busy || paying}
+                onClick={async () => {
+                  await onDeleteBill(bill);
+                  dialog.current?.close();
+                }}
+              >
+                <TrashIcon size={16} aria-hidden="true" />
+                Delete
+              </button>
             )}
           </div>
-        ) : tone === "late" ? (
-          <p
-            className="desk-stamp desk-overdue-stamp"
-            style={{ "--stamp-angle": `${stampAngle(bill.id + ":" + entry.date)}deg` } as CSSProperties}
-          >
-            OVERDUE
-          </p>
-        ) : null}
 
-        {canPayOccurrence && isEstimatedBill(bill) && (
-          <label className="desk-receipt-actual">
-            <span>Actual amount paid ({currency})</span>
-            <input
-              type="number"
-              min=".01"
-              step=".01"
-              value={actualAmount}
-              onChange={(event) => setActualAmount(event.target.value)}
-            />
-          </label>
-        )}
-
-        {localError && <p role="alert" className="desk-receipt-error">{localError}</p>}
-
-        <div className="desk-receipt-actions">
-          {canPayOccurrence && (
-            <button
-              type="button"
-              className="desk-receipt-pay"
-              disabled={busy || paying}
-              onClick={() => void handleMarkPaid()}
-            >
-              <CheckIcon size={15} weight="bold" aria-hidden="true" />
-              Mark as paid
-            </button>
-          )}
-          {recordedForOccurrence && onUndoPayment && payments[0]?.id === recordedForOccurrence.id && (
-            <button
-              type="button"
-              className="desk-receipt-edit"
-              disabled={busy || paying}
-              onClick={() => void handleUndo(recordedForOccurrence.id)}
-            >
-              <ArrowCounterClockwiseIcon size={15} aria-hidden="true" />
-              Undo payment
-            </button>
-          )}
-          {onEditBill && (
-            <button
-              type="button"
-              className="desk-receipt-edit"
-              onClick={() => {
-                skipFocusReturn.current = true;
-                dialog.current?.close();
-                onEditBill(bill, trigger);
-              }}
-            >
-              <PencilSimpleIcon size={15} aria-hidden="true" />
-              Edit bill
-            </button>
-          )}
+          <dl className="pulse-info-grid">
+            <div className="pulse-info-cell">
+              <dt>Due date</dt>
+              <dd>
+                <time dateTime={entry.date}>{billDate(entry.date)}</time>
+              </dd>
+            </div>
+            <div className="pulse-info-cell">
+              <dt>Billing cycle</dt>
+              <dd>{cycleLabel(bill)}</dd>
+            </div>
+            <div className="pulse-info-cell">
+              <dt>Reminder</dt>
+              <dd>{reminderSummary}</dd>
+            </div>
+            <div className="pulse-info-cell">
+              <dt>Category</dt>
+              <dd>{billCategory(bill)}</dd>
+            </div>
+          </dl>
         </div>
 
         {payments.length > 0 && (
-          <div className="desk-receipt-history">
-            <h3>Payment history</h3>
-            <ul>
-              {payments.slice(0, 4).map((payment, index) => (
-                <li key={payment.id}>
-                  <span>
-                    <time dateTime={payment.paidOn}>{dayMonth.format(utc(payment.paidOn))}</time>
+          <div className="pulse-card">
+            <div className="pulse-section-head" style={{ marginBottom: 4 }}>
+              <h3 className="pulse-section-title">Payment history</h3>
+              <span className="pulse-badge pulse-badge-soft">
+                {payments.length} {payments.length === 1 ? "record" : "records"}
+              </span>
+            </div>
+            <ul className="pulse-history-list">
+              {payments.slice(0, 6).map((payment, index) => (
+                <li key={payment.id} className="pulse-history-row">
+                  <div className="pulse-history-date">
+                    <strong>
+                      <time dateTime={payment.paidOn}>{billDate(payment.paidOn)}</time>
+                    </strong>
                     {payment.scheduledDueDate && (
-                      <small>for {dayMonth.format(utc(payment.scheduledDueDate))}</small>
+                      <small>Scheduled for {dayMonth.format(utc(payment.scheduledDueDate))}</small>
                     )}
-                  </span>
-                  <strong>{billMoney(payment.amountInMinorUnits, payment.currency)}</strong>
-                  {index === 0 && onUndoPayment && (!recordedForOccurrence || recordedForOccurrence.id !== payment.id) && (
-                    <button
-                      type="button"
-                      className="desk-history-undo"
-                      disabled={busy || paying}
-                      onClick={() => void handleUndo(payment.id)}
-                    >
-                      Undo
-                    </button>
-                  )}
+                  </div>
+                  <div className="pulse-history-right">
+                    <div style={{ textAlign: "right" }}>
+                      <strong className="pulse-tabular" style={{ display: "block", fontSize: 15 }}>
+                        {billMoney(payment.amountInMinorUnits, payment.currency)}
+                      </strong>
+                      <span className="pulse-badge pulse-badge-paid">Paid</span>
+                    </div>
+                    {index === 0 &&
+                      onUndoPayment &&
+                      (!recordedForOccurrence || recordedForOccurrence.id !== payment.id) && (
+                        <button
+                          type="button"
+                          className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                          disabled={busy || paying}
+                          onClick={() => void handleUndo(payment.id)}
+                        >
+                          Undo
+                        </button>
+                      )}
+                  </div>
                 </li>
               ))}
             </ul>
@@ -432,10 +559,14 @@ export function BillReceipt({
   );
 }
 
+export const BillReceipt = BillDetail;
+
 export function FullMonthCalendar({
   month,
   today,
   entries,
+  selectedDate,
+  onSelectDate,
   direction,
   onNavigate,
   onReceipt,
@@ -443,6 +574,8 @@ export function FullMonthCalendar({
   month: string;
   today: string;
   entries: BillOccurrence<TrackerBill>[];
+  selectedDate?: string | null;
+  onSelectDate?: (date: string) => void;
   direction: "next" | "previous" | undefined;
   onNavigate: (month: string) => void;
   onReceipt: OpenReceipt;
@@ -461,105 +594,319 @@ export function FullMonthCalendar({
   const monthChargeCount = entries.length;
 
   return (
-    <section className="desk-calendar desk-calendar-full" aria-labelledby="desk-calendar-title">
-      <div className="desk-calendar-head">
+    <section
+      className="pulse-card pulse-calendar-full"
+      aria-labelledby="pulse-calendar-title"
+    >
+      <div className="pulse-cal-header">
         <div>
-          <h2 id="desk-calendar-title" aria-live="polite" aria-atomic="true">
+          <h2
+            id="pulse-calendar-title"
+            className="pulse-section-title"
+            style={{ fontSize: 20 }}
+            aria-live="polite"
+            aria-atomic="true"
+          >
             {monthYear.format(utc(month))}
           </h2>
-          <p className="desk-calendar-sub">
-            {monthChargeCount === 0
-              ? "Nothing scheduled this month"
-              : `${monthChargeCount} scheduled ${monthChargeCount === 1 ? "event" : "events"}`}
-            {totals.size > 0 && (
-              <>
-                {" · "}
-                {currencies
+          <p className="pulse-section-sub pulse-tabular">
+            {totals.size > 0
+              ? currencies
                   .filter((code) => totals.has(code))
                   .map((code) => `${billMoney(totals.get(code)!, code)} ${code}`)
-                  .join(" + ")}
-              </>
-            )}
+                  .join(" · ") + " due"
+              : monthChargeCount === 0
+                ? "Nothing scheduled this month"
+                : `${monthChargeCount} scheduled ${monthChargeCount === 1 ? "event" : "events"}`}
           </p>
         </div>
-        <div className="desk-month-nav" aria-label="Calendar navigation" role="group">
+        <div className="pulse-week-controls" aria-label="Calendar navigation" role="group">
           <button
             type="button"
-            className="desk-icon"
+            className="pulse-btn-icon"
             aria-label="Previous month"
             onClick={() => onNavigate(shiftCalendarMonths(month, -1))}
           >
-            <CaretLeftIcon size={16} />
+            <CaretLeftIcon size={16} aria-hidden="true" />
           </button>
           <button
             type="button"
-            className="desk-today"
-            onClick={() => onNavigate(monthStart(today))}
+            className="pulse-btn pulse-btn-sm pulse-btn-surface"
+            onClick={() => {
+              onNavigate(monthStart(today));
+              onSelectDate?.(today);
+            }}
           >
             Today
           </button>
           <button
             type="button"
-            className="desk-icon"
+            className="pulse-btn-icon"
             aria-label="Next month"
             onClick={() => onNavigate(next)}
           >
-            <CaretRightIcon size={16} />
+            <CaretRightIcon size={16} aria-hidden="true" />
           </button>
         </div>
       </div>
-      <div className="desk-calendar-window">
-        <div className="desk-calendar-sheet" key={month} data-direction={direction}>
-          <div className="desk-weekdays" aria-hidden="true">
-            {weekdays.map((day) => <span key={day}>{day}</span>)}
+
+      <div className="pulse-cal-window">
+        <div className="pulse-cal-sheet" key={month} data-direction={direction}>
+          <div className="pulse-cal-weekdays" aria-hidden="true">
+            {weekdays.map((day) => (
+              <span key={day}>{day}</span>
+            ))}
           </div>
-          <div className="desk-days">
+          <div className="pulse-cal-grid">
             {Array.from({ length: cellCount }, (_, index) => {
               const date = shiftCalendarDays(month, index - offset);
               const outside = date < month || date >= next;
               const isToday = date === today;
-              const items = dayEntries.get(date);
+              const isSelected = !outside && selectedDate === date;
+              const items = outside ? undefined : dayEntries.get(date);
               return (
                 <div
                   key={date}
-                  className="desk-day"
+                  className="pulse-cal-cell"
                   data-outside={outside || undefined}
                   data-today={isToday || undefined}
+                  data-selected={isSelected || undefined}
                   aria-hidden={outside || undefined}
+                  onClick={() => {
+                    if (!outside) onSelectDate?.(date);
+                  }}
                 >
-                  <time dateTime={date} aria-current={isToday ? "date" : undefined}>
+                  <time
+                    className="pulse-cal-num"
+                    dateTime={date}
+                    aria-current={isToday ? "date" : undefined}
+                  >
                     {Number(date.slice(-2))}
                   </time>
-                  {items?.map((entry) => (
-                    <button
-                      key={entry.bill.id + (entry.trialEnds ? "-trial" : "")}
-                      type="button"
-                      className="desk-chip"
-                      data-tone={entryTone(entry, today)}
-                      aria-label={`View ${entry.bill.name} on ${billDate(date)}`}
-                      aria-haspopup="dialog"
-                      onClick={(event) => onReceipt(entry, event.currentTarget)}
-                    >
-                      <BillLogo name={entry.bill.name} logo={entry.bill.logo} />
-                      <span className="desk-chip-name">{entry.bill.name}</span>
-                    </button>
-                  ))}
+                  {items && items.length > 0 && (
+                    <div className="pulse-cal-icons">
+                      {items.map((entry) => (
+                        <button
+                          key={entry.bill.id + (entry.trialEnds ? "-trial" : "")}
+                          type="button"
+                          className="pulse-cal-chip"
+                          data-tone={entryTone(entry, today)}
+                          aria-label={`View ${entry.bill.name} on ${billDate(date)}`}
+                          aria-haspopup="dialog"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onSelectDate?.(date);
+                            onReceipt(entry, event.currentTarget);
+                          }}
+                        >
+                          <BillLogo name={entry.bill.name} logo={entry.bill.logo} size="xs" />
+                          <span className="pulse-cal-chip-label">{entry.bill.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
         </div>
       </div>
-      <div className="desk-calendar-legend" aria-hidden="true">
-        <span><i data-tone="charge" /> Scheduled</span>
-        <span><i data-tone="late" /> Overdue</span>
-        <span><i data-tone="trial" /> Trial ends</span>
+
+      <div className="pulse-cal-legend" aria-hidden="true">
+        <span>
+          <i data-tone="today" /> Neon tile = Today
+        </span>
+        <span>
+          <i data-tone="late" /> Red badge = Overdue
+        </span>
+        <span>
+          <i data-tone="trial" /> Amber badge = Trial ends
+        </span>
       </div>
     </section>
   );
 }
 
-function ScheduleStripSection({
+function SpendingSummaryCard({
+  bills,
+  agenda,
+  currency,
+  presentCurrencies,
+  onSelectCurrency,
+}: {
+  bills: readonly Bill[];
+  agenda: readonly BillOccurrence[];
+  currency: Bill["currency"];
+  presentCurrencies: readonly Bill["currency"][];
+  onSelectCurrency: (currency: Bill["currency"]) => void;
+}) {
+  const averages = useMemo(() => categoryAverages(bills), [bills]);
+  const totals = useMemo(() => monthlyTotalMinorUnitsByCurrency(bills), [bills]);
+  const next30ByCurrency = useMemo(() => agendaTotalsByCurrency(agenda), [agenda]);
+
+  const activeTotal = totals.get(currency) ?? 0;
+  const activeNext30 = next30ByCurrency.get(currency) ?? 0;
+  const otherCurrencies = presentCurrencies.filter((code) => code !== currency);
+  const categoriesMap = averages.get(currency);
+  const categoryRows = categoriesMap
+    ? [...categoriesMap].sort(([, first], [, second]) => second - first)
+    : [];
+
+  return (
+    <section
+      className="pulse-card-dark pulse-home-summary"
+      aria-labelledby="pulse-average-title"
+    >
+      <div className="pulse-hero-top">
+        <h2 className="pulse-hero-label">
+          <span id="pulse-average-title">Monthly average</span> · {currency}
+        </h2>
+        {presentCurrencies.length > 1 && (
+          <div className="pulse-seg pulse-seg-dark" role="group" aria-label="Summary currency">
+            {presentCurrencies.map((code) => (
+              <button
+                key={code}
+                type="button"
+                className="pulse-seg-btn"
+                aria-pressed={code === currency}
+                onClick={() => onSelectCurrency(code)}
+              >
+                {code}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <p className="pulse-hero-amount">
+        {billMoney(activeTotal, currency)}
+        <span className="pulse-hero-unit">/mo</span>
+      </p>
+
+      <div className="pulse-hero-subrow">
+        <span>
+          Next 30 days cash: <strong>{billMoney(activeNext30, currency)}</strong>
+        </span>
+        {otherCurrencies.map((code) => {
+          const otherAvg = totals.get(code) ?? 0;
+          return (
+            <span key={code}>
+              Also {billMoney(otherAvg, code)}/mo ({code})
+            </span>
+          );
+        })}
+      </div>
+
+      {categoryRows.length > 0 && activeTotal > 0 && (
+        <>
+          <div className="pulse-cat-bar" aria-hidden="true">
+            {categoryRows.map(([cat, amount], index) => {
+              const pct = Math.max(4, Math.round((amount / activeTotal) * 100));
+              return (
+                <span
+                  key={cat}
+                  className="pulse-cat-bar-seg"
+                  style={{
+                    width: `${pct}%`,
+                    backgroundColor: CATEGORY_BAR_COLORS[index % CATEGORY_BAR_COLORS.length],
+                  }}
+                />
+              );
+            })}
+          </div>
+          <dl className="pulse-cat-legend">
+            {categoryRows.slice(0, 6).map(([cat, amount], index) => (
+              <div key={cat} className="pulse-cat-leg-item">
+                <dt className="pulse-cat-leg-name">
+                  <span
+                    className="pulse-cat-leg-dot"
+                    style={{
+                      backgroundColor: CATEGORY_BAR_COLORS[index % CATEGORY_BAR_COLORS.length],
+                    }}
+                    aria-hidden="true"
+                  />
+                  <span>{cat}</span>
+                </dt>
+                <dd className="pulse-cat-leg-val">{billMoney(amount, currency)}</dd>
+              </div>
+            ))}
+          </dl>
+        </>
+      )}
+    </section>
+  );
+}
+
+function ForecastCard({
+  bills,
+  today,
+  currency,
+}: {
+  bills: readonly Bill[];
+  today: string;
+  currency: Bill["currency"];
+}) {
+  const months = useMemo(() => forecastMonths(bills, today), [bills, today]);
+  const amounts = months.map(({ totals }) => totals.get(currency) ?? 0);
+  const ceiling = Math.max(1, ...amounts);
+  const peak = useMemo(
+    () => forecastPeakSummary(months, currency, billMoney),
+    [months, currency],
+  );
+
+  return (
+    <section
+      className="pulse-card pulse-home-forecast"
+      aria-labelledby="pulse-forecast-title"
+    >
+      <div className="pulse-section-head">
+        <div>
+          <h2 id="pulse-forecast-title" className="pulse-section-title">
+            12-month forecast
+          </h2>
+          <p className="pulse-section-sub">{peak.headline}</p>
+        </div>
+        <span className="pulse-badge pulse-badge-soft">{currency}</span>
+      </div>
+
+      <ol className="pulse-forecast-bars">
+        {months.map(({ month }, index) => {
+          const amount = amounts[index];
+          const isPeak = peak.peakIndex === index;
+          const isCurrent = index === 0;
+          const heightPct = amount === 0 ? 12 : Math.round(18 + (amount / ceiling) * 82);
+          return (
+            <li key={month} data-month={month} className="pulse-f-item">
+              <a
+                href={`/app/calendar/?month=${month}`}
+                className="pulse-f-col"
+                data-peak={isPeak || undefined}
+                data-current={!isPeak && isCurrent ? true : undefined}
+                title={`${monthYear.format(utc(month))}: ${billMoney(amount, currency)} ${currency}`}
+                aria-label={`${monthYear.format(utc(month))}, ${billMoney(amount, currency)} ${currency}${isPeak ? ", heaviest month" : ""}`}
+              >
+                <span className="pulse-f-bar-wrap" aria-hidden="true">
+                  {isPeak && (
+                    <span className="pulse-f-peak-tag">{slipMoney(amount, currency)}</span>
+                  )}
+                  <span
+                    className="pulse-f-bar"
+                    style={{ height: `${heightPct}%` } as CSSProperties}
+                  />
+                </span>
+                <time className="pulse-f-month" dateTime={month.slice(0, 7)}>
+                  {shortMonth.format(utc(month))}
+                </time>
+              </a>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
+function ScheduleColumn({
   bills,
   today,
   agenda,
@@ -594,7 +941,6 @@ function ScheduleStripSection({
   const visibleEntries = useMemo(() => {
     if (!selectedDay) return agenda;
     const dayItems = rangeEntries(bills, selectedDay, shiftCalendarDays(selectedDay, 1));
-    // Also include overdue bill if the user tapped its overdue date
     const overdueMatch = agenda.filter(
       (entry) =>
         entry.date === selectedDay &&
@@ -603,7 +949,6 @@ function ScheduleStripSection({
     return [...overdueMatch, ...dayItems];
   }, [selectedDay, agenda, bills]);
 
-  const subtotals = useMemo(() => agendaTotalsByCurrency(visibleEntries), [visibleEntries]);
   const firstUpcomingIdx = useMemo(
     () => visibleEntries.findIndex((entry) => entry.date >= today),
     [visibleEntries, today],
@@ -621,55 +966,54 @@ function ScheduleStripSection({
   }
 
   return (
-    <section className="desk-schedule" aria-labelledby="desk-schedule-title">
-      <div className="desk-schedule-head">
+    <section
+      className="pulse-home-schedule"
+      aria-label="Upcoming schedule"
+    >
+      <div className="pulse-section-head" style={{ marginBottom: 0 }}>
         <div>
-          <h2 id="desk-schedule-title">Upcoming schedule</h2>
-          <p className="desk-schedule-sub">
-            {selectedDay
-              ? `Showing ${billDate(selectedDay)}`
-              : `Next 30 days · ${dayMonth.format(utc(today))} – ${dayMonth.format(utc(shiftCalendarDays(today, 29)))}`}
-          </p>
+          <h2 className="pulse-section-title">
+            This week · {shortMonthYear.format(utc(weekMonday))}
+          </h2>
         </div>
-        <div className="desk-schedule-controls">
-          <div className="desk-week-nav" role="group" aria-label="Week navigation">
+        <div className="pulse-week-controls">
+          <div className="pulse-week-controls" role="group" aria-label="Week navigation">
             <button
               type="button"
-              className="desk-icon"
+              className="pulse-btn-icon"
               aria-label="Previous week"
               onClick={() => setWeekMonday(shiftCalendarDays(weekMonday, -7))}
             >
-              <CaretLeftIcon size={16} />
+              <CaretLeftIcon size={15} aria-hidden="true" />
             </button>
             <button
               type="button"
-              className="desk-today"
+              className="pulse-btn pulse-btn-sm pulse-btn-surface"
               onClick={jumpToday}
             >
               Today
             </button>
             <button
               type="button"
-              className="desk-icon"
+              className="pulse-btn-icon"
               aria-label="Next week"
               onClick={() => setWeekMonday(shiftCalendarDays(weekMonday, 7))}
             >
-              <CaretRightIcon size={16} />
+              <CaretRightIcon size={15} aria-hidden="true" />
             </button>
           </div>
           <a
             href={`/app/calendar/?month=${monthStart(activeDay)}`}
-            className="desk-calendar-launch"
+            className="pulse-section-link"
             aria-label="Open full calendar"
-            title="Open full month calendar"
           >
-            <CalendarBlankIcon size={18} aria-hidden="true" />
-            <span>Full calendar</span>
+            Full calendar
+            <ArrowRightIcon size={14} weight="bold" aria-hidden="true" />
           </a>
         </div>
       </div>
 
-      <div className="desk-week-strip" role="group" aria-label="Week days">
+      <div className="pulse-week-strip" role="group" aria-label="Week days">
         {days.map((iso) => {
           const isToday = iso === today;
           const isSelected = selectedDay ? iso === selectedDay : isToday;
@@ -678,19 +1022,22 @@ function ScheduleStripSection({
             <button
               key={iso}
               type="button"
-              className="desk-week-day"
+              className="pulse-day-chip"
               aria-pressed={isSelected}
               aria-current={isToday ? "date" : undefined}
               data-today={isToday || undefined}
-              data-has-items={dayItems.length > 0 || undefined}
               aria-label={`${billDate(iso)}${dayItems.length ? `, ${dayItems.length} ${dayItems.length === 1 ? "bill" : "bills"}` : ""}`}
               onClick={() => selectDay(iso)}
             >
-              <span className="desk-week-dow">{shortWeekday.format(utc(iso))}</span>
-              <strong className="desk-week-num">{Number(iso.slice(-2))}</strong>
-              <span className="desk-week-dots" aria-hidden="true">
+              <span className="pulse-day-dow">{shortWeekday.format(utc(iso))}</span>
+              <strong className="pulse-day-num">{Number(iso.slice(-2))}</strong>
+              <span className="pulse-day-dots" aria-hidden="true">
                 {dayItems.slice(0, 3).map((item, idx) => (
-                  <i key={item.bill.id + idx} data-tone={entryTone(item, today)} />
+                  <i
+                    key={item.bill.id + idx}
+                    className="pulse-day-dot"
+                    data-tone={entryTone(item, today)}
+                  />
                 ))}
               </span>
             </button>
@@ -698,257 +1045,115 @@ function ScheduleStripSection({
         })}
       </div>
 
-      <section className="desk-agenda desk-timeline-roll" aria-labelledby="desk-agenda-title">
-        <div className="desk-roll-meta">
-          <span id="desk-agenda-title">
-            {selectedDay ? `DAY SLIP // ${dayMonth.format(utc(selectedDay)).toUpperCase()}` : "NEXT 30 DAYS // THERMAL ROLL"}
-          </span>
-          <span className="desk-roll-meta-right">
-            {selectedDay && (
-              <button
-                type="button"
-                className="desk-roll-reset"
-                onClick={() => setSelectedDay(null)}
-              >
-                Show all 30 days
-              </button>
-            )}
-            <span>
-              {String(visibleEntries.length).padStart(2, "0")}{" "}
-              {visibleEntries.length === 1 ? "ITEM" : "ITEMS"}
-            </span>
-          </span>
-        </div>
-
-        {visibleEntries.length ? (
-          <>
-            <ul className="desk-roll-list">
-              {!selectedDay && !hasOverdueBeforeNow && !onlyOverdue && (
-                <li className="desk-now-divider" aria-hidden="true">
-                  <span>Now · {dayMonth.format(utc(today))}</span>
-                  <i />
-                </li>
-              )}
-              {visibleEntries.map((entry, index) => {
-                const tone = entryTone(entry, today);
-                const isNextDue = !selectedDay && index === firstUpcomingIdx;
-                const showNowBefore = hasOverdueBeforeNow && index === firstUpcomingIdx;
-                return (
-                  <Fragment key={entry.bill.id + entry.date + (entry.trialEnds ? "-t" : "")}>
-                    {showNowBefore && (
-                      <li className="desk-now-divider" aria-hidden="true">
-                        <span>Now · {dayMonth.format(utc(today))}</span>
-                        <i />
-                      </li>
-                    )}
-                    <li className={isNextDue ? "desk-roll-next" : undefined} data-next={isNextDue || undefined}>
-                      <button
-                        type="button"
-                        aria-haspopup="dialog"
-                        aria-label={`View ${entry.bill.name} on ${billDate(entry.date)}`}
-                        onClick={(event) => onReceipt(entry, event.currentTarget)}
-                      >
-                        <BillLogo name={entry.bill.name} logo={entry.bill.logo} />
-                        <span className="desk-agenda-name">
-                          {isNextDue && <em className="desk-next-eyebrow">Next due</em>}
-                          <strong>{entry.bill.name}</strong>
-                          <small data-tone={tone}>{humanEntryTiming(entry, today)}</small>
-                        </span>
-                        <span className="desk-roll-leader" aria-hidden="true" />
-                        <span className="desk-agenda-amount">
-                          {entry.amountInMinorUnits !== null
-                            ? <strong>{billMoney(entry.amountInMinorUnits, entry.bill.currency)}</strong>
-                            : <strong className="desk-trial-zero">Trial</strong>}
-                          <time dateTime={entry.date}>{dayMonth.format(utc(entry.date))}</time>
-                        </span>
-                      </button>
-                    </li>
-                  </Fragment>
-                );
-              })}
-              {onlyOverdue && (
-                <li className="desk-now-divider" aria-hidden="true">
-                  <span>Now · {dayMonth.format(utc(today))}</span>
-                  <i />
-                </li>
-              )}
-            </ul>
-            {subtotals.size > 0 && (
-              <div className="desk-roll-totals">
-                {currencies.map((currency) => {
-                  const amount = subtotals.get(currency);
-                  if (amount === undefined) return null;
-                  return (
-                    <div key={currency} className="desk-roll-subtotal">
-                      <span>{selectedDay ? `Day total (${currency})` : `30-day total (${currency})`}</span>
-                      <strong>{billMoney(amount, currency)}</strong>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="desk-agenda-empty-wrap">
-            <p className="desk-agenda-empty">
-              {selectedDay
-                ? `Nothing due on ${billDate(selectedDay)}.`
-                : "Quiet stretch — nothing due in the next 30 days."}
-            </p>
-            {selectedDay && (
-              <button
-                type="button"
-                className="desk-receipt-edit"
-                onClick={() => setSelectedDay(null)}
-              >
-                Show next 30 days
-              </button>
-            )}
-          </div>
-        )}
-        <div className="desk-roll-foot" aria-hidden="true">
-          <span className="desk-roll-barcode" />
-          <span>TAP ANY LINE TO INSPECT SLIP</span>
-        </div>
-      </section>
-    </section>
-  );
-}
-
-function MonthlyAverage({ bills }: { bills: readonly Bill[] }) {
-  const averages = categoryAverages(bills);
-  const totals = monthlyTotalMinorUnitsByCurrency(bills);
-  return (
-    <section className="desk-average" aria-labelledby="desk-average-title">
-      <header className="desk-section-head">
-        <h2 id="desk-average-title">Monthly average</h2>
-        <p>Yearly commitments smoothed into a monthly baseline.</p>
-      </header>
-      {totals.size === 0 && (
-        <div className="desk-average-currency">
-          <p className="desk-average-total">
-            <strong>฿0.00</strong> <small>THB / mo</small>
-          </p>
+      {selectedDay && (
+        <div className="pulse-day-filter-bar">
+          <span>Showing {billDate(selectedDay)}</span>
+          <button
+            type="button"
+            className="pulse-section-link"
+            onClick={() => setSelectedDay(null)}
+          >
+            Show next 30 days
+          </button>
         </div>
       )}
-      {currencies.map((currency) => {
-        const categories = averages.get(currency);
-        const total = totals.get(currency);
-        if (!categories || total === undefined) return null;
-        const rows = [...categories].sort(([, first], [, second]) => second - first);
-        return (
-          <div key={currency} className="desk-average-currency">
-            <p className="desk-average-total">
-              <strong>{billMoney(total, currency)}</strong> <small>{currency} / mo</small>
-            </p>
-            <dl className="desk-category-list">
-              {rows.map(([category, amount]) => {
-                const share = total > 0 ? Math.max(4, Math.round((amount / total) * 100)) : 0;
-                return (
-                  <div key={category} className="desk-category-row">
-                    <dt>{category}</dt>
-                    <dd>{billMoney(amount, currency)}</dd>
-                    <span className="desk-category-rule" aria-hidden="true">
-                      <i style={{ "--share": `${share}%` } as CSSProperties} />
-                    </span>
-                  </div>
-                );
-              })}
-            </dl>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
 
-function Forecast({ bills, today }: {
-  bills: readonly Bill[];
-  today: string;
-}) {
-  const months = useMemo(() => forecastMonths(bills, today), [bills, today]);
-  const present = currencies.filter((currency) => bills.some((bill) => bill.currency === currency));
-  const [selected, setSelected] = useState<Bill["currency"] | null>(null);
-  const currency = selected && present.includes(selected) ? selected : present[0] ?? "THB";
-  const amounts = months.map(({ totals }) => totals.get(currency) ?? 0);
-  const ceiling = Math.max(1, ...amounts);
-  const total = amounts.reduce((sum, amount) => sum + amount, 0);
-  const peak = useMemo(
-    () => forecastPeakSummary(months, currency, billMoney),
-    [months, currency],
-  );
-  const startYear = today.slice(0, 4);
-
-  return (
-    <section className="desk-forecast" aria-labelledby="desk-forecast-title">
-      <header className="desk-forecast-head">
-        <div className="desk-section-head">
-          <h2 id="desk-forecast-title">12-month forecast</h2>
-          <p>{peak.headline}</p>
+      {bills.length === 0 ? (
+        <div className="pulse-card" style={{ textAlign: "center", padding: "28px 20px" }}>
+          <p className="pulse-page-sub" style={{ margin: 0 }}>
+            Add your first bill to see what you’ll owe each month.
+          </p>
         </div>
-        {present.length > 1 && (
-          <div className="desk-currencies" role="group" aria-label="Forecast currency">
-            {present.map((code) => (
-              <button
-                key={code}
-                type="button"
-                aria-pressed={code === currency}
-                onClick={() => setSelected(code)}
-              >
-                {code}
-              </button>
-            ))}
-          </div>
-        )}
-      </header>
-      <ol className="desk-forecast-months">
-        {months.map(({ month }, index) => {
-          const amount = amounts[index];
-          const high = total > 0 && amount * 12 > total;
-          const isPeak = peak.peakIndex === index;
-          const lengthPct = amount === 0 ? 18 : Math.round(28 + (amount / ceiling) * 72);
-          const monthYearCode = month.slice(0, 4);
-          const showYear = index === 0 || (month.slice(5, 7) === "01" && monthYearCode !== startYear);
-          return (
-            <li key={month} data-month={month}>
-              <a
-                href={`/app/calendar/?month=${month}`}
-                className="desk-slip-btn"
-                data-high={high || undefined}
-                data-peak={isPeak || undefined}
-                data-empty={amount === 0 || undefined}
-                title={`${monthYear.format(utc(month))}: ${billMoney(amount, currency)} ${currency}`}
-                aria-label={`${monthYear.format(utc(month))}, ${billMoney(amount, currency)} ${currency}${isPeak ? ", heaviest month" : high ? ", above average" : ""}`}
-              >
-                <span className="desk-slip-head">
-                  <time dateTime={month.slice(0, 7)}>{shortMonth.format(utc(month))}</time>
-                  {showYear && <small>&apos;{monthYearCode.slice(-2)}</small>}
-                </span>
-                <span className="desk-slip-track" aria-hidden="true">
-                  <span
-                    className="desk-slip-paper"
-                    style={{ "--slip-length": `${lengthPct}%` } as CSSProperties}
-                  >
-                    {isPeak && (
-                      <span
-                        className="desk-peak-tag"
-                        style={{ "--stamp-angle": `${stampAngle("peak:" + month)}deg` } as CSSProperties}
-                      >
-                        PEAK
-                      </span>
+      ) : visibleEntries.length === 0 ? (
+        <div className="pulse-card" style={{ textAlign: "center", padding: "24px 18px" }}>
+          <p className="pulse-page-sub" style={{ margin: 0 }}>
+            {selectedDay
+              ? `Nothing due on ${billDate(selectedDay)}.`
+              : "Quiet stretch — nothing due in the next 30 days."}
+          </p>
+        </div>
+      ) : (
+        <div className="pulse-stack">
+          {!selectedDay && !hasOverdueBeforeNow && !onlyOverdue && (
+            <div className="pulse-now-divider" aria-hidden="true">
+              Now · {weekdayDayMonth.format(utc(today))}
+            </div>
+          )}
+
+          {visibleEntries.map((entry, index) => {
+            const tone = entryTone(entry, today);
+            const isNextUp = !selectedDay && index === firstUpcomingIdx;
+            const showNowBefore = hasOverdueBeforeNow && index === firstUpcomingIdx;
+            const statusText = humanEntryTiming(entry, today);
+            return (
+              <Fragment key={entry.bill.id + entry.date + (entry.trialEnds ? "-t" : "")}>
+                {showNowBefore && (
+                  <div className="pulse-now-divider" aria-hidden="true">
+                    Now · {weekdayDayMonth.format(utc(today))}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="pulse-bill-card"
+                  data-tone={tone}
+                  data-next={isNextUp || undefined}
+                  aria-haspopup="dialog"
+                  aria-label={`View ${entry.bill.name} on ${billDate(entry.date)}`}
+                  onClick={(event) => onReceipt(entry, event.currentTarget)}
+                >
+                  <BillLogo name={entry.bill.name} logo={entry.bill.logo} />
+                  <div className="pulse-bill-mid">
+                    <div className="pulse-bill-name-row">
+                      <span className="pulse-bill-name">{entry.bill.name}</span>
+                      {tone === "late" && (
+                        <span className="pulse-badge pulse-badge-overdue">{statusText}</span>
+                      )}
+                      {tone === "trial" && (
+                        <span className="pulse-badge pulse-badge-trial">
+                          Trial ends {dayMonth.format(utc(entry.date))}
+                        </span>
+                      )}
+                      {isNextUp && tone !== "trial" && (
+                        <span className="pulse-badge pulse-badge-lime">Next up</span>
+                      )}
+                    </div>
+                    <div className="pulse-bill-meta">
+                      {dayMonth.format(utc(entry.date))} · {billCategory(entry.bill)}
+                      {isEstimatedBill(entry.bill) ? " · Est." : ""}
+                    </div>
+                  </div>
+                  <div className="pulse-bill-right">
+                    {entry.amountInMinorUnits !== null ? (
+                      <>
+                        <span className="pulse-bill-price">
+                          {billMoney(entry.amountInMinorUnits, entry.bill.currency)}
+                        </span>
+                        <span className="pulse-bill-subprice">{entry.bill.currency}</span>
+                      </>
+                    ) : (
+                      <span className="pulse-badge pulse-badge-trial">Free trial</span>
                     )}
-                    <span className="desk-slip-amount">{slipMoney(amount, currency)}</span>
-                  </span>
-                </span>
-              </a>
-            </li>
-          );
-        })}
-      </ol>
-      {total > 0 && (
-        <p className="desk-forecast-key">
-          Longer slips mark heavier months in {currency}. Select any month to open its full calendar.
-        </p>
+                  </div>
+                </button>
+              </Fragment>
+            );
+          })}
+
+          {onlyOverdue && (
+            <div className="pulse-now-divider" aria-hidden="true">
+              Now · {weekdayDayMonth.format(utc(today))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {bills.length > 0 && (
+        <a
+          href="/app/bills/"
+          className="pulse-btn pulse-btn-surface pulse-btn-full"
+        >
+          View all {bills.length} {bills.length === 1 ? "bill" : "bills"}
+        </a>
       )}
     </section>
   );
@@ -959,6 +1164,7 @@ export function BillDashboard({
   today,
   busy,
   onEditBill,
+  onDeleteBill,
   onMarkPaid,
   onUndoPayment,
 }: {
@@ -966,36 +1172,55 @@ export function BillDashboard({
   today: string;
   busy?: boolean;
   onEditBill?: (bill: TrackerBill, trigger: HTMLButtonElement) => void;
+  onDeleteBill?: (bill: TrackerBill) => Promise<void> | void;
   onMarkPaid?: (bill: TrackerBill, input: MarkPaidInput) => Promise<MarkPaidOutcome | null>;
   onUndoPayment?: (bill: TrackerBill, paymentId?: string) => Promise<TrackerBill | null>;
 }) {
-  const [receipt, setReceipt] = useState<ReceiptSelection | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<ReceiptSelection | null>(null);
+  const presentCurrencies = useMemo(
+    () => currencies.filter((code) => bills.some((bill) => bill.currency === code)),
+    [bills],
+  );
+  const [selectedCurrency, setSelectedCurrency] = useState<Bill["currency"] | null>(null);
+  const activeCurrency: Bill["currency"] =
+    selectedCurrency && presentCurrencies.includes(selectedCurrency)
+      ? selectedCurrency
+      : presentCurrencies[0] ?? "THB";
+
   const agenda = useMemo(() => agendaEntries(bills, today), [bills, today]);
-  const onReceipt: OpenReceipt = (entry, trigger) => setReceipt({ entry, trigger });
-  const activeReceiptBill = receipt
-    ? bills.find((item) => item.id === receipt.entry.bill.id) ?? receipt.entry.bill
+  const onReceipt: OpenReceipt = (entry, trigger) => setSelectedDetail({ entry, trigger });
+  const activeDetailBill = selectedDetail
+    ? bills.find((item) => item.id === selectedDetail.entry.bill.id) ?? selectedDetail.entry.bill
     : null;
 
   return (
     <>
-      <div className="desk-insights desk-summary-top">
-        <MonthlyAverage bills={bills} />
-        <Forecast bills={bills} today={today} />
+      <div className="pulse-home-grid">
+        <SpendingSummaryCard
+          bills={bills}
+          agenda={agenda}
+          currency={activeCurrency}
+          presentCurrencies={presentCurrencies}
+          onSelectCurrency={setSelectedCurrency}
+        />
+        <ForecastCard bills={bills} today={today} currency={activeCurrency} />
+        <ScheduleColumn
+          bills={bills}
+          today={today}
+          agenda={agenda}
+          onReceipt={onReceipt}
+        />
       </div>
-      <ScheduleStripSection
-        bills={bills}
-        today={today}
-        agenda={agenda}
-        onReceipt={onReceipt}
-      />
-      {receipt && activeReceiptBill && (
-        <BillReceipt
-          selection={receipt}
-          currentBill={activeReceiptBill}
+
+      {selectedDetail && activeDetailBill && (
+        <BillDetail
+          selection={selectedDetail}
+          currentBill={activeDetailBill}
           today={today}
           busy={busy}
-          onClose={() => setReceipt(null)}
+          onClose={() => setSelectedDetail(null)}
           onEditBill={onEditBill}
+          onDeleteBill={onDeleteBill}
           onMarkPaid={onMarkPaid}
           onUndoPayment={onUndoPayment}
         />

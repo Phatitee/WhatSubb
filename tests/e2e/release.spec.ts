@@ -49,14 +49,17 @@ test("the skip link moves keyboard focus to the content on landing, login, and a
   page,
 }) => {
   await mockAuth(page, false);
-  for (const route of ["/", "/login/"]) {
-    await page.goto(route);
-    await page.keyboard.press("Tab");
-    const skipLink = page.getByRole("link", { name: "ข้ามไปเนื้อหา" });
-    await expect(skipLink).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("main")).toBeFocused();
-  }
+  await page.goto("/");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "ข้ามไปเนื้อหา" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
+
+  await page.goto("/login/");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Skip to sign in" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
 
   await page.unrouteAll();
   await mockAuth(page, true);
@@ -94,7 +97,7 @@ test("the landing CTA opens sign up from the landing page", async ({ page }) => 
   await cta.focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/login\/\?mode=signup$/);
-  await expect(page.getByRole("heading", { name: "สร้างบัญชีใหม่" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
 });
 
 test("the landing example, login, and app stay within a narrow dark viewport", async ({
@@ -130,6 +133,9 @@ test("the landing example, login, and app stay within a narrow dark viewport", a
   await page.getByLabel("Amount per bill").fill("99999999");
   await page.getByLabel("Next billing date").fill("2099-12-31");
   await page.getByRole("button", { name: "Save bill" }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  await page.goto("/app/bills/");
   await expect(page.getByRole("button", { name: /^Edit / })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   const billRow = page.locator(".billList article").first();

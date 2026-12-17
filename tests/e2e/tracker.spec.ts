@@ -52,7 +52,7 @@ async function installMockAccountApi(
   let paySeq = 1;
 
   await page.route("**/api/v1/logos*", async (route) => {
-    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#c8331f"/></svg>';
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#1E5A0A"/></svg>';
     await route.fulfill({
       status: 200,
       contentType: "image/svg+xml",
@@ -288,19 +288,23 @@ test("[BR-01, BR-02, BR-05] add, edit, and delete a manual subscription", async 
   await page.getByRole("button", { name: "Save bill" }).click();
   await expect(summary).toContainText("฿100.00");
 
-  await page.reload();
+  await page.goto("/app/bills/");
   await page.getByRole("button", { name: "Edit Cloud storage" }).click();
   await page.getByLabel("Amount per bill").fill("2400");
   await page.getByRole("button", { name: "Save bill" }).click();
-  await expect(summary).toContainText("฿200.00");
 
+  await page.goto("/app/");
+  await expect(page.getByRole("region", { name: "Monthly average" })).toContainText("฿200.00");
+
+  await page.goto("/app/bills/");
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "Delete Cloud storage" }).click();
-  await expect(summary).toContainText("฿0.00");
-  await page.reload();
   await expect(
     page.getByRole("button", { name: "Edit Cloud storage" }),
   ).toHaveCount(0);
+
+  await page.goto("/app/");
+  await expect(page.getByRole("region", { name: "Monthly average" })).toContainText("฿0.00");
 });
 
 test("[BR-05] keeps form input after a failed save so the user can retry", async ({
@@ -358,7 +362,6 @@ test("[C-03] adds and displays all billing cycle types with accurate monthly ave
   await page.getByLabel("Recent bill 3").fill("1800");
   await page.getByRole("button", { name: "Save bill" }).click();
   await expect(summary).toContainText("฿2,233.33");
-  await expect(page.locator(".billList article").filter({ hasText: "ค่าไฟ" })).toContainText("Estimate");
 
   // Custom dates (May 15 = 15,000, Nov 15 = 15,000 -> +2,500.00 = 4,733.33 THB/month)
   await page.getByRole("button", { name: "Add bill" }).click();
@@ -368,7 +371,6 @@ test("[C-03] adds and displays all billing cycle types with accurate monthly ave
   await page.getByLabel("Amount (entry 2)").fill("15000");
   await page.getByRole("button", { name: "Save bill" }).click();
   await expect(summary).toContainText("฿4,733.33");
-  await expect(page.locator(".billList article").filter({ hasText: "ค่าเทอม" })).toContainText("2 dates per year");
 
   // Installments (closed: 10/10 -> excluded from average)
   await page.getByRole("button", { name: "Add bill" }).click();
@@ -379,7 +381,6 @@ test("[C-03] adds and displays all billing cycle types with accurate monthly ave
   await page.getByLabel("Installments paid").fill("10");
   await page.getByRole("button", { name: "Save bill" }).click();
   await expect(summary).toContainText("฿4,733.33");
-  await expect(page.locator(".billList article").filter({ hasText: "ผ่อนประกันรถ" })).toContainText("Closed");
 
   // One-time 5,000 THB due in the future -> excluded from average, shown in bill list
   await page.getByRole("button", { name: "Add bill" }).click();
@@ -389,11 +390,13 @@ test("[C-03] adds and displays all billing cycle types with accurate monthly ave
   await page.getByLabel("Next billing date").fill("2099-12-20");
   await page.getByRole("button", { name: "Save bill" }).click();
   await expect(summary).toContainText("฿4,733.33");
-  await expect(page.locator(".billList article").filter({ hasText: "ซ่อมรถ" })).toContainText("20 December 2099");
 
-  // Reload and confirm all items persist cleanly
-  await page.reload();
-  await expect(summary).toContainText("฿4,733.33");
+  // Verify all cycle metadata on /app/bills/
+  await page.goto("/app/bills/");
+  await expect(page.locator(".billList article").filter({ hasText: "ค่าไฟ" })).toContainText("Estimate");
+  await expect(page.locator(".billList article").filter({ hasText: "ค่าเทอม" })).toContainText("2 dates per year");
+  await expect(page.locator(".billList article").filter({ hasText: "ผ่อนประกันรถ" })).toContainText("Closed");
+  await expect(page.locator(".billList article").filter({ hasText: "ซ่อมรถ" })).toContainText("20 December 2099");
   await expect(page.getByRole("button", { name: "Edit ค่าเทอม" })).toBeVisible();
 });
 
@@ -418,13 +421,15 @@ test("[C-04] stores trial end date separately from first charge date and shows t
   const schedule = page.getByRole("region", { name: "Upcoming schedule" });
   await expect(schedule).toContainText("Streaming Trial");
   await expect(schedule).toContainText("Trial ends");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  await page.goto("/app/bills/");
   await expect(page.locator(".billList article").filter({ hasText: "Streaming Trial" })).toContainText("Trial ends 8 February 2028");
   await expect(page.locator(".billList article").filter({ hasText: "Streaming Trial" })).toContainText("First charge 10 February 2028");
-
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
-test("[C-22, C-24] shows summary above week-strip schedule, opens a receipt, and navigates full /app/calendar/", async ({ page }) => {
+test("[C-22, C-24] shows summary above week-strip schedule, opens bill detail, and navigates full /app/calendar/", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2028-01-31T12:00:00"));
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 320, height: 720 });
@@ -435,14 +440,15 @@ test("[C-22, C-24] shows summary above week-strip schedule, opens a receipt, and
   await page.getByLabel("Amount per bill").fill("249");
   await page.getByLabel("Next billing date").fill("2028-01-31");
   await page.getByRole("button", { name: "Save bill" }).click();
+  await expect(page.getByLabel("Bill name")).toHaveCount(0);
 
-  // Spending summary appears above the upcoming schedule strip
+  // Spending summary appears above the upcoming schedule strip on mobile
   const summaryBox = await page.getByRole("region", { name: "Monthly average" }).boundingBox();
   const schedule = page.getByRole("region", { name: "Upcoming schedule" });
   const scheduleBox = await schedule.boundingBox();
   expect(summaryBox!.y).toBeLessThan(scheduleBox!.y);
 
-  // Horizontal 7-day strip + receipt open with keyboard & reduced motion
+  // Horizontal 7-day strip + bill detail modal with keyboard & reduced motion
   const weekGroup = schedule.getByRole("group", { name: "Week days" });
   await expect(weekGroup.locator("button")).toHaveCount(7);
   await expect(weekGroup.getByRole("button", { name: /31 January 2028/ })).toHaveAttribute("aria-pressed", "true");
@@ -451,10 +457,10 @@ test("[C-22, C-24] shows summary above week-strip schedule, opens a receipt, and
   await expect(january.locator("img")).toHaveAttribute("src", "/brands/netflix.svg");
   await january.focus();
   await page.keyboard.press("Enter");
-  const receipt = page.getByRole("dialog", { name: "Netflix" });
-  await expect(receipt).toBeVisible();
-  await expect(receipt).toContainText("฿249.00");
-  expect(await receipt.evaluate((element) => element.getAnimations({ subtree: true }).length)).toBe(0);
+  const detail = page.getByRole("dialog", { name: "Netflix" });
+  await expect(detail).toBeVisible();
+  await expect(detail).toContainText("฿249.00");
+  expect(await detail.evaluate((element) => element.getAnimations({ subtree: true }).length)).toBe(0);
   await page.keyboard.press("Escape");
   await expect(january).toBeFocused();
 
@@ -465,7 +471,7 @@ test("[C-22, C-24] shows summary above week-strip schedule, opens a receipt, and
 
   await forecast.locator('[data-month="2028-03-01"] a').click();
   await expect(page).toHaveURL(/\/app\/calendar\/\?month=2028-03-01$/);
-  const fullCal = page.locator(".desk-calendar-full");
+  const fullCal = page.locator(".pulse-calendar-full");
   await expect(fullCal.getByRole("heading", { name: "March 2028" })).toBeVisible();
   await expect(fullCal.getByRole("button", { name: "View Netflix on 31 March 2028" })).toBeVisible();
   await fullCal.getByRole("button", { name: "Previous month" }).click();
@@ -474,7 +480,7 @@ test("[C-22, C-24] shows summary above week-strip schedule, opens a receipt, and
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
-test("[C-05, C-08, Logos] filters by category, saves a tier-2 domain logo, stamps PAID and undoes payment", async ({ page }) => {
+test("[C-05, C-08, Logos] filters by category on /app/bills/, saves a tier-2 domain logo, marks paid and undoes payment", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2028-01-31T12:00:00"));
   await installMockAccountApi(page);
   await page.goto("/app/");
@@ -498,10 +504,23 @@ test("[C-05, C-08, Logos] filters by category, saves a tier-2 domain logo, stamp
   await page.getByLabel("Provider website domain").fill("mea.or.th");
   await page.getByRole("button", { name: "Save bill" }).click();
 
+  // Open Netflix detail from schedule, mark as paid -> Paid confirmation + advanced next due date, then undo
+  const schedule = page.getByRole("region", { name: "Upcoming schedule" });
+  await schedule.getByRole("button", { name: "View Netflix on 31 January 2028" }).click();
+  const detail = page.getByRole("dialog", { name: "Netflix" });
+  await detail.getByRole("button", { name: "Mark as paid" }).click();
+  await expect(detail).toContainText("Paid");
+  await expect(detail).toContainText("Next due 29 February 2028");
+  await detail.getByRole("button", { name: "Undo payment" }).click();
+  await expect(detail.getByRole("button", { name: "Mark as paid" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Visit /app/bills/ to verify domain logo, category filter bar, and search
+  await page.getByRole("link", { name: "View all 2 bills" }).click();
+  await expect(page).toHaveURL(/\/app\/bills\/$/);
   const elecRow = page.locator(".billList article").filter({ hasText: "Electricity" });
   await expect(elecRow.locator("img")).toHaveAttribute("src", "/api/v1/logos?domain=mea.or.th");
 
-  // Category filter bar filters using persisted API categories
   const filter = page.getByRole("group", { name: "Filter bills by category" });
   await filter.getByRole("button", { name: /Home & utilities/ }).click();
   await expect(page.locator(".billList article")).toHaveCount(1);
@@ -509,19 +528,14 @@ test("[C-05, C-08, Logos] filters by category, saves a tier-2 domain logo, stamp
   await filter.getByRole("button", { name: /All/ }).click();
   await expect(page.locator(".billList article")).toHaveCount(2);
 
-  // Open Netflix receipt from schedule roll, mark as paid -> hand-stamped PAID + advanced next due date, then undo
-  const schedule = page.getByRole("region", { name: "Upcoming schedule" });
-  await schedule.getByRole("button", { name: "View Netflix on 31 January 2028" }).click();
-  const receipt = page.getByRole("dialog", { name: "Netflix" });
-  await receipt.getByRole("button", { name: "Mark as paid" }).click();
-  await expect(receipt).toContainText("PAID");
-  await expect(receipt).toContainText("Next due 29 February 2028");
-  await receipt.getByRole("button", { name: "Undo payment" }).click();
-  await expect(receipt.getByRole("button", { name: "Mark as paid" })).toBeVisible();
-  await page.keyboard.press("Escape");
+  await page.getByLabel("Search bills").fill("Netflix");
+  await expect(page.locator(".billList article")).toHaveCount(1);
+  await page.getByLabel("Search bills").fill("");
+  await expect(page.locator(".billList article")).toHaveCount(2);
 
-  // Calendar button opens the dedicated full calendar route
-  await schedule.getByRole("link", { name: "Open full calendar" }).click();
+  // Calendar tab opens the dedicated full calendar route
+  await page.goto("/app/");
+  await page.getByRole("region", { name: "Upcoming schedule" }).getByRole("link", { name: "Open full calendar" }).click();
   await expect(page).toHaveURL(/\/app\/calendar\//);
   await expect(page.getByRole("heading", { name: "Bill calendar" })).toBeVisible();
 });

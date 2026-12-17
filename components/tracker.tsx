@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useMemo, useState, useRef, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
 import {
   api,
   ApiError,
@@ -10,33 +11,15 @@ import {
   type TrackerBill,
 } from "../lib/tracker-api";
 import {
-  ArrowCounterClockwiseIcon,
-  CheckIcon,
-  PencilSimpleIcon,
-  TrashIcon,
-} from "@phosphor-icons/react";
-import {
   DEFAULT_BILL_CATEGORY,
   type Bill,
-  type BillCategory,
   getNextDueDate,
   isBillClosed,
-  isEstimatedBill,
-  isInTrial,
-  monthlyAverageMinorUnits,
 } from "../lib/bills";
-import {
-  agendaEntries,
-  billCategory,
-  billCategoryLabel,
-  billCategorySlug,
-  humanDueHeadline,
-  stampAngle,
-} from "../lib/dashboard";
+import { agendaEntries, humanDueHeadline } from "../lib/dashboard";
 import { AppHeader } from "./app-header";
 import {
   BillDashboard,
-  BillLogo,
   billDate,
   billMoney,
   deskStampDate,
@@ -54,29 +37,6 @@ function localToday() {
   ].join("-");
 }
 
-function cycleLabel(bill: Bill): string {
-  switch (bill.cycle) {
-    case "monthly":
-      return "Monthly";
-    case "annual":
-      return "Yearly";
-    case "weekly":
-      return "Weekly";
-    case "every_n_months":
-      return `Every ${bill.cycleInterval} months`;
-    case "every_n_years":
-      return `Every ${bill.cycleInterval} years`;
-    case "installments":
-      return `${bill.installmentsPaid ?? 0}/${bill.installmentsTotal} installments paid`;
-    case "variable":
-      return "Monthly estimate";
-    case "custom_dates":
-      return `${bill.customDates?.length ?? 0} dates per year`;
-    case "one_time":
-      return "One-time";
-  }
-}
-
 type LastPaymentNotice = {
   billId: string;
   billName: string;
@@ -85,7 +45,13 @@ type LastPaymentNotice = {
   closed: boolean;
 };
 
-export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessage }: {
+export function Tracker({
+  account,
+  onExpired,
+  onLogout,
+  logoutBusy,
+  accountMessage,
+}: {
   account: AccountProfile;
   onExpired: () => void;
   onLogout: () => void;
@@ -102,7 +68,6 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<TrackerBill | null>(null);
   const [formOpen, setFormOpen] = useState(false);
-  const [categoryFilter, setCategoryFilter] = useState<"all" | BillCategory>("all");
   const [today, setToday] = useState("");
   const nameInput = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -155,31 +120,9 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
 
   const headline = useMemo(() => {
     if (!ready || !today) return "";
-    if (bills.length === 0) return "Your desk is clear — add your first bill to start tracking.";
+    if (bills.length === 0) return "Add your first bill to start tracking.";
     return humanDueHeadline(agendaEntries(bills, today), today, billMoney);
   }, [bills, ready, today]);
-
-  const categoryCounts = useMemo(() => {
-    const counts = new Map<BillCategory, number>();
-    for (const bill of bills) {
-      const slug = billCategorySlug(bill);
-      counts.set(slug, (counts.get(slug) ?? 0) + 1);
-    }
-    return counts;
-  }, [bills]);
-
-  const activeCategoryFilter =
-    categoryFilter === "all" || categoryCounts.has(categoryFilter)
-      ? categoryFilter
-      : "all";
-
-  const filteredBills = useMemo(
-    () =>
-      activeCategoryFilter === "all"
-        ? bills
-        : bills.filter((bill) => billCategorySlug(bill) === activeCategoryFilter),
-    [bills, activeCategoryFilter],
-  );
 
   function openForm(bill: TrackerBill | null, trigger: HTMLButtonElement) {
     formTrigger.current = trigger;
@@ -187,6 +130,28 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
     setFormOpen(true);
     setError("");
     setNotice("");
+  }
+
+  async function mutate(action: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await action();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) {
+        onExpired();
+        return;
+      }
+      if (e instanceof ApiError && (e.status === 412 || e.status === 404)) {
+        setStale(true);
+        setError("This bill changed on another device. Load the latest bills before editing.");
+      } else {
+        setError("Couldn’t save. Check your connection and try again.");
+      }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function submitBill(item: Bill) {
@@ -231,28 +196,6 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
       setPaidBanner(null);
       setNotice(editing ? "Changes saved." : saved.name + " added.");
     });
-  }
-
-  async function mutate(action: () => Promise<void>) {
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      await action();
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
-        onExpired();
-        return;
-      }
-      if (e instanceof ApiError && (e.status === 412 || e.status === 404)) {
-        setStale(true);
-        setError("This bill changed on another device. Load the latest bills before editing.");
-      } else {
-        setError("Couldn’t save. Check your connection and try again.");
-      }
-    } finally {
-      setBusy(false);
-    }
   }
 
   async function markPaid(
@@ -338,59 +281,31 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
         account={account}
         onLogout={onLogout}
         busy={logoutBusy}
-        activeNav="overview"
+        activeNav="schedule"
         addButton={addButton}
         addDisabled={!ready || busy || stale}
         onAdd={(event) => openForm(null, event.currentTarget)}
       />
-      <main id="main" className="desk-wrap desk-main" tabIndex={-1}>
-        <div className="desk-intro">
-          <div className="desk-intro-copy">
-            <h1 id="desk-title">Bill overview</h1>
-            {headline && <p className="desk-headline">{headline}</p>}
-          </div>
-          {today && (
-            <time className="desk-today-stamp" dateTime={today}>
-              {deskStampDate(today)}
-            </time>
-          )}
-        </div>
-        {accountMessage && <p role="alert" className="message desk-alert">{accountMessage}</p>}
-        <p role="status" className={notice ? "message desk-notice" : "sr"}>{notice}</p>
-        {paidBanner && (
-          <div role="status" className="desk-paid-banner">
-            <span
-              className="desk-stamp desk-stamp-mini"
-              style={{
-                "--stamp-angle": `${stampAngle(paidBanner.payment.id)}deg`,
-              } as CSSProperties}
-            >
-              PAID
-            </span>
-            <p>
-              <strong>{paidBanner.billName}</strong>{" "}
-              ({billMoney(paidBanner.payment.amountInMinorUnits, paidBanner.payment.currency)})
-              {" · "}
-              {paidBanner.closed
-                ? "Bill closed"
-                : paidBanner.nextDueDate
-                  ? `Next due ${billDate(paidBanner.nextDueDate)}`
-                  : "Payment recorded"}
+      <main id="main" className="pulse-main" tabIndex={-1}>
+        <div className="pulse-page-head">
+          <div>
+            <h1>My bills</h1>
+            <p className="pulse-page-sub">
+              {today ? deskStampDate(today) : ""}
+              {headline ? ` · ${headline}` : ""}
             </p>
-            <button
-              type="button"
-              className="desk-undo-btn"
-              disabled={busy || stale}
-              onClick={() => {
-                const target = bills.find((item) => item.id === paidBanner.billId);
-                if (target) void undoPayment(target, paidBanner.payment.id);
-              }}
-            >
-              <ArrowCounterClockwiseIcon size={14} aria-hidden="true" />
-              Undo
-            </button>
           </div>
+        </div>
+
+        {accountMessage && (
+          <p role="alert" className="pulse-banner pulse-banner-alert">
+            {accountMessage}
+          </p>
         )}
+        <p role="status" className={notice ? "pulse-banner pulse-banner-notice" : "sr"}>
+          {notice}
+        </p>
+
         {formOpen && (
           <BillForm
             key={editing?.id ?? "new"}
@@ -407,153 +322,75 @@ export function Tracker({ account, onExpired, onLogout, logoutBusy, accountMessa
             onSubmit={submitBill}
           />
         )}
-        {error && !formOpen && <p role="alert" className="message desk-alert">{error}</p>}
-        {(stale || (!ready && error)) && (
-          <button
-            className="secondary desk-reload"
-            onClick={() => {
-              setFormOpen(false);
-              setEditing(null);
-              setStale(false);
-              setReload((n) => n + 1);
-            }}
-          >
-            {stale ? "Load latest bills" : "Try again"}
-          </button>
+
+        {error && !formOpen && (
+          <p role="alert" className="pulse-banner pulse-banner-alert">
+            {error}
+          </p>
         )}
+
+        {(stale || (!ready && error)) && (
+          <div style={{ marginBottom: 16 }}>
+            <button
+              type="button"
+              className="pulse-btn pulse-btn-surface"
+              onClick={() => {
+                setFormOpen(false);
+                setEditing(null);
+                setStale(false);
+                setReload((n) => n + 1);
+              }}
+            >
+              {stale ? "Load latest bills" : "Try again"}
+            </button>
+          </div>
+        )}
+
         {ready && today ? (
           <BillDashboard
             bills={bills}
             today={today}
             busy={busy || stale}
             onEditBill={(bill, trigger) => openForm(bill, trigger)}
+            onDeleteBill={remove}
             onMarkPaid={markPaid}
             onUndoPayment={undoPayment}
           />
         ) : (
-          !error && <p role="status" className="desk-loading">Loading your bills…</p>
-        )}
-        {ready && (
-          <section id="bill-list" className="billList desk-bills" aria-labelledby="desk-bill-list-title">
-            <header className="desk-bills-head">
-              <div>
-                <h2 id="desk-bill-list-title">Your bills</h2>
-              </div>
-              {bills.length > 0 && (
-                <span className="desk-bills-count">
-                  {filteredBills.length === bills.length
-                    ? `${bills.length} ${bills.length === 1 ? "bill" : "bills"}`
-                    : `${filteredBills.length} of ${bills.length} bills`}
-                </span>
-              )}
-            </header>
-            {categoryCounts.size > 1 && (
-              <div className="desk-category-filter" role="group" aria-label="Filter bills by category">
-                <button
-                  type="button"
-                  aria-pressed={activeCategoryFilter === "all"}
-                  onClick={() => setCategoryFilter("all")}
-                >
-                  All <span>{bills.length}</span>
-                </button>
-                {[...categoryCounts.entries()].map(([slug, count]) => (
-                  <button
-                    key={slug}
-                    type="button"
-                    aria-pressed={activeCategoryFilter === slug}
-                    onClick={() => setCategoryFilter(slug)}
-                  >
-                    {billCategoryLabel(slug)} <span>{count}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-            {bills.length === 0 && (
-              <p className="desk-bills-empty">Add your first bill to see what you’ll owe each month.</p>
-            )}
-            {filteredBills.map((bill) => {
-              const closed = isBillClosed(bill);
-              const estimated = isEstimatedBill(bill);
-              const trial = !closed && isInTrial(bill, today) ? bill.trialEndDate : undefined;
-              const due = getNextDueDate(bill, today);
-              const average = monthlyAverageMinorUnits(bill);
-              const amount = estimated ? average : bill.amountInMinorUnits;
-              return (
-                <article key={bill.id} className="desk-bill" data-closed={closed || undefined}>
-                  <div className="desk-bill-info">
-                    <BillLogo name={bill.name} logo={bill.logo} />
-                    <div className="desk-bill-title">
-                      <strong>{bill.name}</strong>
-                      <small>{billCategory(bill)} · {cycleLabel(bill)}</small>
-                    </div>
-                  </div>
-                  <div className="desk-bill-date">
-                    {trial ? (
-                      <>
-                        <strong data-tone="trial">Trial ends {billDate(trial)}</strong>
-                        {due && <small>First charge {billDate(due)}</small>}
-                      </>
-                    ) : closed ? (
-                      <span className="desk-bill-muted">Closed</span>
-                    ) : due ? (
-                      <time dateTime={due} data-overdue={due < today || undefined}>
-                        {due < today && "Overdue · "}{billDate(due)}
-                      </time>
-                    ) : (
-                      <span className="desk-bill-muted">No due date</span>
-                    )}
-                  </div>
-                  <div className="desk-bill-amount">
-                    <strong>{billMoney(amount, bill.currency)} <small>{bill.currency}</small></strong>
-                    {estimated
-                      ? <small>Estimate</small>
-                      : !closed && bill.cycle !== "monthly" && bill.cycle !== "one_time" &&
-                        <small>{billMoney(average, bill.currency)} / mo</small>}
-                  </div>
-                  <div className="desk-bill-actions">
-                    {!closed && today && (
-                      <button
-                        type="button"
-                        disabled={busy || stale}
-                        className="desk-pay-btn"
-                        aria-label={`Mark ${bill.name} paid`}
-                        onClick={() =>
-                          void markPaid(bill, {
-                            paidOn: today,
-                            ...(due ? { dueDate: due } : {}),
-                          })
-                        }
-                      >
-                        <CheckIcon size={14} weight="bold" aria-hidden="true" />
-                        <span>Paid</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={busy || stale}
-                      className="desk-icon"
-                      aria-label={"Edit " + bill.name}
-                      onClick={(event) => openForm(bill, event.currentTarget)}
-                    >
-                      <PencilSimpleIcon size={17} />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy || stale}
-                      className="desk-icon"
-                      aria-label={"Delete " + bill.name}
-                      onClick={() => void remove(bill)}
-                    >
-                      <TrashIcon size={17} />
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </section>
+          !error && (
+            <p role="status" className="pulse-loading-card">
+              Loading your bills…
+            </p>
+          )
         )}
       </main>
-      <footer className="desk-wrap desk-footer">
+
+      {paidBanner && (
+        <div role="status" className="pulse-toast">
+          <p>
+            Marked <strong>{paidBanner.billName}</strong> paid ·{" "}
+            {paidBanner.closed
+              ? "Bill closed"
+              : paidBanner.nextDueDate
+                ? `Next due ${billDate(paidBanner.nextDueDate)}`
+                : "Recorded"}
+          </p>
+          <button
+            type="button"
+            className="pulse-toast-undo"
+            disabled={busy || stale}
+            onClick={() => {
+              const target = bills.find((item) => item.id === paidBanner.billId);
+              if (target) void undoPayment(target, paidBanner.payment.id);
+            }}
+          >
+            <ArrowCounterClockwiseIcon size={13} weight="bold" aria-hidden="true" />
+            Undo
+          </button>
+        </div>
+      )}
+
+      <footer className="pulse-footer">
         <small>Product logos identify services and belong to their respective owners.</small>
       </footer>
     </>

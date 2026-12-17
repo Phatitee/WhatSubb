@@ -43,11 +43,15 @@ test("Row 17: without a session, /app/ and /tracker/ send you to /login/", async
 
   await page.goto("/app/");
   await expect(page).toHaveURL(/\/login\/$/);
-  await expect(page.getByRole("heading", { name: "เข้าสู่ระบบ" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Know every bill before it hits" }),
+  ).toBeVisible();
 
   await page.goto("/tracker/");
   await expect(page).toHaveURL(/\/login\/$/);
-  await expect(page.getByRole("heading", { name: "เข้าสู่ระบบ" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Know every bill before it hits" }),
+  ).toBeVisible();
 });
 
 test("Row 18: with a session, opening / or /login/ goes straight to /app/", async ({
@@ -81,18 +85,22 @@ test("Row 19: landing and sign-in pages fit 320 px and sign-in works by keyboard
   ).toBeLessThanOrEqual(320);
 
   await page.goto("/login/");
-  await expect(page.getByRole("heading", { name: "เข้าสู่ระบบ" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Know every bill before it hits" }),
+  ).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(320);
 
-  const email = page.getByLabel("อีเมล");
-  const password = page.getByLabel("รหัสผ่าน", { exact: true });
-  const showToggle = page.getByRole("button", { name: "แสดงรหัสผ่าน" });
-  const submit = page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true });
-  const google = page.getByRole("link", { name: "เข้าสู่ระบบด้วย Google" });
+  const google = page.getByRole("link", { name: "Continue with Google" });
+  const email = page.getByLabel("Email address");
+  const password = page.getByLabel("Password", { exact: true });
+  const showToggle = page.getByRole("button", { name: "Show password" });
+  const submit = page.getByRole("button", { name: "Sign in", exact: true });
 
-  await email.focus();
+  await google.focus();
+  await expect(google).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(email).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(password).toBeFocused();
@@ -100,8 +108,6 @@ test("Row 19: landing and sign-in pages fit 320 px and sign-in works by keyboard
   await expect(showToggle).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(submit).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(google).toBeFocused();
 });
 
 test("Row 20: sign out from the account menu returns to /login/", async ({

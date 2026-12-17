@@ -1,29 +1,29 @@
 import type { Metadata } from "next";
+import "@fontsource/plus-jakarta-sans/400.css";
+import "@fontsource/plus-jakarta-sans/500.css";
+import "@fontsource/plus-jakarta-sans/600.css";
+import "@fontsource/plus-jakarta-sans/700.css";
+import "@fontsource/plus-jakarta-sans/800.css";
+import "../pulse-schedule.css";
 import { AuthFlow } from "../../components/auth-flow";
-import { Brand } from "../../components/brand";
 
 export const metadata: Metadata = {
-  title: "เข้าสู่ระบบ | WhatSubb",
-  description: "เข้าสู่ระบบหรือสร้างบัญชี WhatSubb เพื่อติดตามบิลสมาชิกของคุณ",
+  title: "Sign in | WhatSubb",
+  description: "Sign in or create a WhatSubb account to track your recurring bills.",
 };
 
 export default function LoginPage() {
   return (
-    <>
-      <header className="nav">
-        <a className="skip-link" href="#main">
-          ข้ามไปเนื้อหา
-        </a>
-        <div className="wrap navInner">
-          <Brand />
-          <a className="navTextLink" href="/">
-            กลับหน้าแรก
-          </a>
-        </div>
-      </header>
-      <main id="main" className="wrap authMain" tabIndex={-1}>
+    <div className="pulse-app" lang="en">
+      <a className="skip-link" href="#main">
+        Skip to sign in
+      </a>
+      <main id="main" className="pulse-auth-shell" tabIndex={-1}>
         <AuthFlow />
+        <a className="pulse-auth-back" href="/">
+          ← Back to home
+        </a>
       </main>
-    </>
+    </div>
   );
 }

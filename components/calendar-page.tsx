@@ -1,6 +1,6 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ArrowCounterClockwiseIcon, ArrowLeftIcon } from "@phosphor-icons/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
 import {
   DEFAULT_BILL_CATEGORY,
   getNextDueDate,
@@ -9,10 +9,10 @@ import {
 } from "../lib/bills";
 import { isValidIsoDate } from "../lib/cycles";
 import {
+  billCategory,
   calendarEntries,
   humanEntryTiming,
   monthStart,
-  stampAngle,
 } from "../lib/dashboard";
 import {
   accountBill,
@@ -25,18 +25,19 @@ import {
 } from "../lib/tracker-api";
 import { AppHeader } from "./app-header";
 import {
+  BillDetail,
   BillLogo,
-  BillReceipt,
   FullMonthCalendar,
   billDate,
   billMoney,
+  billShortDate,
   entryTone,
   type MarkPaidInput,
   type MarkPaidOutcome,
   type ReceiptSelection,
 } from "./bill-dashboard";
 import { BillForm } from "./bill-form";
-import { Brand } from "./brand";
+import { PulseBrand } from "./pulse-brand";
 
 function localToday() {
   const now = new Date();
@@ -54,10 +55,10 @@ function readInitialMonth(fallback: string): string {
   return fallback;
 }
 
-const shortDayMonth = new Intl.DateTimeFormat("en-GB", {
+const monthYearLabel = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
-  day: "numeric",
-  month: "short",
+  month: "long",
+  year: "numeric",
 });
 const utc = (date: string) => new Date(date + "T00:00:00Z");
 
@@ -75,6 +76,7 @@ export function CalendarPageView() {
   const [bills, setBills] = useState<TrackerBill[]>([]);
   const [today, setToday] = useState("");
   const [month, setMonth] = useState("");
+  const [selectedDate, setSelectedDate] = useState<string>("");
   const [direction, setDirection] = useState<"next" | "previous">();
   const [receipt, setReceipt] = useState<ReceiptSelection | null>(null);
   const [editing, setEditing] = useState<TrackerBill | null>(null);
@@ -126,7 +128,9 @@ export function CalendarPageView() {
   useEffect(() => {
     const t = localToday();
     setToday(t);
-    setMonth((prev) => prev || readInitialMonth(monthStart(t)));
+    const initMonth = readInitialMonth(monthStart(t));
+    setMonth((prev) => prev || initMonth);
+    setSelectedDate((prev) => prev || (initMonth === monthStart(t) ? t : initMonth));
     void loadAll();
     const bus =
       typeof BroadcastChannel === "function"
@@ -153,10 +157,25 @@ export function CalendarPageView() {
     [bills, month],
   );
 
+  const effectiveSelectedDate = useMemo(() => {
+    if (selectedDate && month && selectedDate.startsWith(month.slice(0, 7))) {
+      return selectedDate;
+    }
+    if (entries.length > 0) return entries[0].date;
+    if (month && today && today.startsWith(month.slice(0, 7))) return today;
+    return month;
+  }, [selectedDate, month, entries, today]);
+
+  const selectedDayEntries = useMemo(
+    () => entries.filter((entry) => entry.date === effectiveSelectedDate),
+    [entries, effectiveSelectedDate],
+  );
+
   function navigateMonth(next: string) {
     if (!month || next === month) return;
     setDirection(next > month ? "next" : "previous");
     setMonth(next);
+    setSelectedDate(next === monthStart(today) ? today : next);
   }
 
   function openForm(bill: TrackerBill | null, trigger: HTMLButtonElement) {
@@ -285,6 +304,17 @@ export function CalendarPageView() {
     return restored;
   }
 
+  async function remove(b: TrackerBill) {
+    if (!window.confirm("Delete " + b.name + "?")) return;
+    await mutate(async () => {
+      await api("/subscriptions/" + b.id, "DELETE", undefined, b.version);
+      setBills((items) => items.filter((item) => item.id !== b.id));
+      if (editing?.id === b.id) setFormOpen(false);
+      if (paidBanner?.billId === b.id) setPaidBanner(null);
+      setNotice("Bill deleted.");
+    });
+  }
+
   async function logout() {
     setBusy(true);
     try {
@@ -303,13 +333,15 @@ export function CalendarPageView() {
   if (mode === "loading") {
     return (
       <>
-        <header className="desk-header">
-          <div className="desk-wrap desk-header-inner">
-            <Brand href="/app/" label="WhatSubb home" />
+        <header className="pulse-header">
+          <div className="pulse-header-inner">
+            <PulseBrand href="/app/" label="WhatSubb home" />
           </div>
         </header>
-        <main id="main" className="desk-wrap desk-main" tabIndex={-1}>
-          <p role="status" className="desk-loading">Loading your calendar…</p>
+        <main id="main" className="pulse-main" tabIndex={-1}>
+          <p role="status" className="pulse-loading-card">
+            Loading your calendar…
+          </p>
         </main>
       </>
     );
@@ -318,14 +350,20 @@ export function CalendarPageView() {
   if (mode === "error" || !account) {
     return (
       <>
-        <header className="desk-header">
-          <div className="desk-wrap desk-header-inner">
-            <Brand href="/app/" label="WhatSubb home" />
+        <header className="pulse-header">
+          <div className="pulse-header-inner">
+            <PulseBrand href="/app/" label="WhatSubb home" />
           </div>
         </header>
-        <main id="main" className="desk-wrap desk-main" tabIndex={-1}>
-          <p role="alert" className="message desk-alert">Couldn’t load your calendar.</p>
-          <button type="button" className="secondary desk-reload" onClick={() => void loadAll()}>
+        <main id="main" className="pulse-main" tabIndex={-1}>
+          <p role="alert" className="pulse-banner pulse-banner-alert">
+            Couldn’t load your calendar.
+          </p>
+          <button
+            type="button"
+            className="pulse-btn pulse-btn-surface"
+            onClick={() => void loadAll()}
+          >
             Try again
           </button>
         </main>
@@ -333,7 +371,7 @@ export function CalendarPageView() {
     );
   }
 
-  const activeReceiptBill = receipt
+  const activeDetailBill = receipt
     ? bills.find((item) => item.id === receipt.entry.bill.id) ?? receipt.entry.bill
     : null;
 
@@ -348,53 +386,21 @@ export function CalendarPageView() {
         addDisabled={busy || stale}
         onAdd={(event) => openForm(null, event.currentTarget)}
       />
-      <main id="main" className="desk-wrap desk-main" tabIndex={-1}>
-        <div className="desk-intro">
-          <div className="desk-intro-copy">
-            <a className="desk-back-link" href="/app/">
-              <ArrowLeftIcon size={14} aria-hidden="true" />
-              Back to overview
-            </a>
+      <main id="main" className="pulse-main" tabIndex={-1}>
+        <div className="pulse-page-head">
+          <div>
             <h1>Bill calendar</h1>
-            <p className="desk-headline">
-              Tap any bill to inspect its slip, mark it paid, or undo a payment.
+            <p className="pulse-page-sub">
+              {entries.length} {entries.length === 1 ? "event" : "events"}
+              {month ? ` in ${monthYearLabel.format(utc(month))}` : ""}
             </p>
           </div>
         </div>
 
-        <p role="status" className={notice ? "message desk-notice" : "sr"}>{notice}</p>
-        {paidBanner && (
-          <div role="status" className="desk-paid-banner">
-            <span
-              className="desk-stamp desk-stamp-mini"
-              style={{ "--stamp-angle": `${stampAngle(paidBanner.payment.id)}deg` } as CSSProperties}
-            >
-              PAID
-            </span>
-            <p>
-              <strong>{paidBanner.billName}</strong>{" "}
-              ({billMoney(paidBanner.payment.amountInMinorUnits, paidBanner.payment.currency)})
-              {" · "}
-              {paidBanner.closed
-                ? "Bill closed"
-                : paidBanner.nextDueDate
-                  ? `Next due ${billDate(paidBanner.nextDueDate)}`
-                  : "Payment recorded"}
-            </p>
-            <button
-              type="button"
-              className="desk-undo-btn"
-              disabled={busy || stale}
-              onClick={() => {
-                const target = bills.find((item) => item.id === paidBanner.billId);
-                if (target) void undoPayment(target, paidBanner.payment.id);
-              }}
-            >
-              <ArrowCounterClockwiseIcon size={14} aria-hidden="true" />
-              Undo
-            </button>
-          </div>
-        )}
+        <p role="status" className={notice ? "pulse-banner pulse-banner-notice" : "sr"}>
+          {notice}
+        </p>
+
         {formOpen && (
           <BillForm
             key={editing?.id ?? "new"}
@@ -411,76 +417,158 @@ export function CalendarPageView() {
             onSubmit={submitBill}
           />
         )}
-        {error && !formOpen && <p role="alert" className="message desk-alert">{error}</p>}
+
+        {error && !formOpen && (
+          <p role="alert" className="pulse-banner pulse-banner-alert">
+            {error}
+          </p>
+        )}
 
         {month && today && (
-          <div className="desk-calendar-layout">
+          <div className="pulse-cal-layout">
             <FullMonthCalendar
               month={month}
               today={today}
               entries={entries}
+              selectedDate={effectiveSelectedDate}
+              onSelectDate={setSelectedDate}
               direction={direction}
               onNavigate={navigateMonth}
               onReceipt={(entry, trigger) => setReceipt({ entry, trigger })}
             />
-            <aside className="desk-agenda desk-month-roll" aria-labelledby="desk-month-roll-title">
-              <div className="desk-roll-meta">
-                <span id="desk-month-roll-title">MONTH LEDGER</span>
-                <span>{String(entries.length).padStart(2, "0")} {entries.length === 1 ? "ITEM" : "ITEMS"}</span>
+
+            <aside className="pulse-card" aria-labelledby="pulse-selected-day-title">
+              <div className="pulse-section-head">
+                <h2 id="pulse-selected-day-title" className="pulse-section-title">
+                  {effectiveSelectedDate ? billDate(effectiveSelectedDate) : "Selected day"}
+                </h2>
+                <span className="pulse-badge pulse-badge-soft">
+                  {selectedDayEntries.length}{" "}
+                  {selectedDayEntries.length === 1 ? "item" : "items"}
+                </span>
               </div>
-              {entries.length ? (
-                <ul className="desk-roll-list">
-                  {entries.map((entry) => {
+
+              {selectedDayEntries.length > 0 ? (
+                <div className="pulse-stack">
+                  {selectedDayEntries.map((entry) => {
                     const tone = entryTone(entry, today);
                     return (
-                      <li key={entry.bill.id + entry.date + (entry.trialEnds ? "-t" : "")}>
-                        <button
-                          type="button"
-                          aria-haspopup="dialog"
-                          onClick={(event) => setReceipt({ entry, trigger: event.currentTarget })}
-                        >
-                          <BillLogo name={entry.bill.name} logo={entry.bill.logo} />
-                          <span className="desk-agenda-name">
-                            <strong>{entry.bill.name}</strong>
-                            <small data-tone={tone}>{humanEntryTiming(entry, today)}</small>
-                          </span>
-                          <span className="desk-roll-leader" aria-hidden="true" />
-                          <span className="desk-agenda-amount">
-                            {entry.amountInMinorUnits !== null
-                              ? <strong>{billMoney(entry.amountInMinorUnits, entry.bill.currency)}</strong>
-                              : <strong className="desk-trial-zero">Trial</strong>}
-                            <time dateTime={entry.date}>{shortDayMonth.format(utc(entry.date))}</time>
-                          </span>
-                        </button>
-                      </li>
+                      <button
+                        key={entry.bill.id + entry.date + (entry.trialEnds ? "-t" : "")}
+                        type="button"
+                        className="pulse-bill-card"
+                        data-tone={tone}
+                        aria-haspopup="dialog"
+                        onClick={(event) =>
+                          setReceipt({ entry, trigger: event.currentTarget })
+                        }
+                      >
+                        <BillLogo name={entry.bill.name} logo={entry.bill.logo} />
+                        <div className="pulse-bill-mid">
+                          <div className="pulse-bill-name-row">
+                            <span className="pulse-bill-name">{entry.bill.name}</span>
+                          </div>
+                          <div className="pulse-bill-meta">
+                            {billCategory(entry.bill)} · {humanEntryTiming(entry, today)}
+                          </div>
+                        </div>
+                        <div className="pulse-bill-right">
+                          {entry.amountInMinorUnits !== null ? (
+                            <span className="pulse-bill-price">
+                              {billMoney(entry.amountInMinorUnits, entry.bill.currency)}
+                            </span>
+                          ) : (
+                            <span className="pulse-badge pulse-badge-trial">Trial</span>
+                          )}
+                        </div>
+                      </button>
                     );
                   })}
+                </div>
+              ) : (
+                <p className="pulse-page-sub" style={{ margin: "4px 0 0" }}>
+                  No bills scheduled on this day.
+                </p>
+              )}
+
+              <p className="pulse-eyebrow-label">All bills this month</p>
+              {entries.length > 0 ? (
+                <ul className="pulse-month-summary-list">
+                  {entries.map((entry) => (
+                    <li key={entry.bill.id + entry.date + (entry.trialEnds ? "-m" : "")}>
+                      <button
+                        type="button"
+                        className="pulse-month-summary-btn"
+                        aria-haspopup="dialog"
+                        onClick={(event) =>
+                          setReceipt({ entry, trigger: event.currentTarget })
+                        }
+                      >
+                        <strong>
+                          {entry.bill.name}{" "}
+                          <small style={{ fontWeight: 500, color: "var(--ink-muted)" }}>
+                            · {billShortDate(entry.date)}
+                          </small>
+                        </strong>
+                        <span>
+                          {entry.amountInMinorUnits !== null
+                            ? billMoney(entry.amountInMinorUnits, entry.bill.currency)
+                            : "Trial"}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
                 </ul>
               ) : (
-                <p className="desk-agenda-empty">Nothing due in this month.</p>
+                <p className="pulse-page-sub" style={{ margin: 0 }}>
+                  Nothing due in this month.
+                </p>
               )}
-              <div className="desk-roll-foot" aria-hidden="true">
-                <span className="desk-roll-barcode" />
-                <span>TAP ANY LINE TO INSPECT SLIP</span>
-              </div>
             </aside>
           </div>
         )}
 
-        {receipt && activeReceiptBill && (
-          <BillReceipt
+        {receipt && activeDetailBill && (
+          <BillDetail
             selection={receipt}
-            currentBill={activeReceiptBill}
+            currentBill={activeDetailBill}
             today={today}
             busy={busy || stale}
             onClose={() => setReceipt(null)}
             onEditBill={(bill, trigger) => openForm(bill, trigger)}
+            onDeleteBill={remove}
             onMarkPaid={markPaid}
             onUndoPayment={undoPayment}
           />
         )}
       </main>
-      <footer className="desk-wrap desk-footer">
+
+      {paidBanner && (
+        <div role="status" className="pulse-toast">
+          <p>
+            Marked <strong>{paidBanner.billName}</strong> paid ·{" "}
+            {paidBanner.closed
+              ? "Bill closed"
+              : paidBanner.nextDueDate
+                ? `Next due ${billShortDate(paidBanner.nextDueDate)}`
+                : "Recorded"}
+          </p>
+          <button
+            type="button"
+            className="pulse-toast-undo"
+            disabled={busy || stale}
+            onClick={() => {
+              const target = bills.find((item) => item.id === paidBanner.billId);
+              if (target) void undoPayment(target, paidBanner.payment.id);
+            }}
+          >
+            <ArrowCounterClockwiseIcon size={13} weight="bold" aria-hidden="true" />
+            Undo
+          </button>
+        </div>
+      )}
+
+      <footer className="pulse-footer">
         <small>Product logos identify services and belong to their respective owners.</small>
       </footer>
     </>

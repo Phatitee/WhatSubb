@@ -4,18 +4,35 @@ import {
   CalendarBlankIcon,
   CaretDownIcon,
   GearSixIcon,
+  ListBulletsIcon,
   PlusIcon,
   SignOutIcon,
-  UserCircleIcon,
 } from "@phosphor-icons/react";
 import type { AccountProfile } from "../lib/tracker-api";
-import { Brand } from "./brand";
+import { PulseBrand } from "./pulse-brand";
+
+export type AppNavTab = "schedule" | "bills" | "calendar" | "account";
+
+const NAV_ITEMS: { key: AppNavTab; label: string; href: string }[] = [
+  { key: "schedule", label: "Schedule", href: "/app/" },
+  { key: "bills", label: "Bills", href: "/app/bills/" },
+  { key: "calendar", label: "Calendar", href: "/app/calendar/" },
+  { key: "account", label: "Account", href: "/app/account/" },
+];
+
+function userInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return (parts[0]?.slice(0, 2) || "WS").toUpperCase();
+}
 
 export function AppHeader({
   account,
   onLogout,
   busy,
-  activeNav = "overview",
+  activeNav = "schedule",
   onAdd,
   addButton,
   addDisabled,
@@ -23,7 +40,7 @@ export function AppHeader({
   account: AccountProfile;
   onLogout: () => void;
   busy?: boolean;
-  activeNav?: "overview" | "calendar" | "account";
+  activeNav?: AppNavTab;
   onAdd?: MouseEventHandler<HTMLButtonElement>;
   addButton?: Ref<HTMLButtonElement>;
   addDisabled?: boolean;
@@ -54,90 +71,127 @@ export function AppHeader({
   }, [open]);
 
   return (
-    <header className="desk-header">
-      <a className="skip-link" href="#main">
-        Skip to bills
-      </a>
-      <div className="desk-wrap desk-header-inner">
-        <Brand href="/app/" label="WhatSubb home" />
-        <nav className="desk-nav" aria-label="Dashboard">
-          <a href="/app/" aria-current={activeNav === "overview" ? "page" : undefined}>Overview</a>
-          <a href="/app/calendar/" aria-current={activeNav === "calendar" ? "page" : undefined}>Calendar</a>
-          <a href="/app/#bill-list">Your bills</a>
-          <a href="/app/account/" aria-current={activeNav === "account" ? "page" : undefined}>Account</a>
-        </nav>
-        <div className="desk-header-actions">
-          <div className="accountMenu" ref={menuRef}>
-            <button
-              ref={triggerRef}
-              type="button"
-              className="accountTrigger"
-              aria-haspopup="menu"
-              aria-expanded={open}
-              onClick={() => setOpen((value) => !value)}
-            >
-              <UserCircleIcon size={19} aria-hidden="true" />
-              <span className="accountName">{account.name}</span>
-              <CaretDownIcon
-                size={13}
-                aria-hidden="true"
-                className={open ? "caretOpen" : undefined}
-              />
-            </button>
-            {open && (
-              <div className="accountDropdown" role="menu">
-                <div className="accountMeta">
-                  <strong>{account.name}</strong>
-                  <span>{account.email}</span>
+    <>
+      <header className="pulse-header">
+        <a className="skip-link" href="#main">
+          Skip to bills
+        </a>
+        <div className="pulse-header-inner">
+          <PulseBrand href="/app/" label="WhatSubb home" />
+
+          <nav className="pulse-desktop-tabs" aria-label="Primary">
+            {NAV_ITEMS.map((item) => (
+              <a
+                key={item.key}
+                href={item.href}
+                className="pulse-tab"
+                aria-current={activeNav === item.key ? "page" : undefined}
+              >
+                {item.label}
+              </a>
+            ))}
+          </nav>
+
+          <div className="pulse-header-actions">
+            <div className="pulse-account-menu" ref={menuRef}>
+              <button
+                ref={triggerRef}
+                type="button"
+                className="pulse-account-trigger"
+                aria-haspopup="menu"
+                aria-expanded={open}
+                onClick={() => setOpen((value) => !value)}
+              >
+                <span className="pulse-avatar" aria-hidden="true">
+                  {userInitials(account.name)}
+                </span>
+                <span className="pulse-account-name">{account.name}</span>
+                <CaretDownIcon
+                  size={13}
+                  aria-hidden="true"
+                  className={open ? "pulse-caret-open" : undefined}
+                />
+              </button>
+              {open && (
+                <div className="pulse-account-dropdown" role="menu">
+                  <div className="pulse-account-meta">
+                    <strong>{account.name}</strong>
+                    <span>{account.email}</span>
+                  </div>
+                  <a
+                    href="/app/bills/"
+                    role="menuitem"
+                    className="pulse-account-item"
+                    onClick={() => setOpen(false)}
+                  >
+                    <ListBulletsIcon size={17} aria-hidden="true" />
+                    All bills
+                  </a>
+                  <a
+                    href="/app/calendar/"
+                    role="menuitem"
+                    className="pulse-account-item"
+                    onClick={() => setOpen(false)}
+                  >
+                    <CalendarBlankIcon size={17} aria-hidden="true" />
+                    Full calendar
+                  </a>
+                  <a
+                    href="/app/account/"
+                    role="menuitem"
+                    className="pulse-account-item"
+                    onClick={() => setOpen(false)}
+                  >
+                    <GearSixIcon size={17} aria-hidden="true" />
+                    Account &amp; reminders
+                  </a>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="pulse-account-item pulse-account-item-danger"
+                    disabled={busy}
+                    onClick={() => {
+                      setOpen(false);
+                      onLogout();
+                    }}
+                  >
+                    <SignOutIcon size={17} aria-hidden="true" />
+                    Sign out
+                  </button>
                 </div>
-                <a
-                  href="/app/calendar/"
-                  role="menuitem"
-                  className="accountMenuItem"
-                  onClick={() => setOpen(false)}
-                >
-                  <CalendarBlankIcon size={17} aria-hidden="true" />
-                  Full calendar
-                </a>
-                <a
-                  href="/app/account/"
-                  role="menuitem"
-                  className="accountMenuItem"
-                  onClick={() => setOpen(false)}
-                >
-                  <GearSixIcon size={17} aria-hidden="true" />
-                  Account &amp; reminders
-                </a>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="accountMenuItem"
-                  disabled={busy}
-                  onClick={() => {
-                    setOpen(false);
-                    onLogout();
-                  }}
-                >
-                  <SignOutIcon size={17} aria-hidden="true" />
-                  Sign out
-                </button>
-              </div>
+              )}
+            </div>
+
+            {onAdd && (
+              <button
+                type="button"
+                className="pulse-add-cta"
+                ref={addButton}
+                disabled={addDisabled}
+                onClick={onAdd}
+              >
+                <PlusIcon size={16} weight="bold" aria-hidden="true" />
+                <span>Add bill</span>
+              </button>
             )}
           </div>
-          {onAdd && (
-            <button
-              type="button"
-              className="desk-add"
-              ref={addButton}
-              disabled={addDisabled}
-              onClick={onAdd}
-            >
-              <PlusIcon size={16} weight="bold" aria-hidden="true" />
-              <span>Add bill</span>
-            </button>
-          )}
         </div>
+      </header>
+
+      <div className="pulse-mobile-nav-wrap">
+        <nav className="pulse-mobile-nav" aria-label="Mobile navigation">
+          {NAV_ITEMS.map((item) => (
+            <a
+              key={item.key}
+              href={item.href}
+              className="pulse-mobile-tab"
+              aria-current={activeNav === item.key ? "page" : undefined}
+            >
+              {item.label}
+            </a>
+          ))}
+        </nav>
       </div>
-    </header>
+    </>
   );
 }

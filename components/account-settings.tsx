@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftIcon, BellIcon, EnvelopeSimpleIcon, TrashIcon, WarningIcon } from "@phosphor-icons/react";
+import { TrashIcon, WarningIcon } from "@phosphor-icons/react";
 import {
   formatMinorUnits,
   getNextDueAmountInMinorUnits,
@@ -17,7 +17,7 @@ import {
 } from "../lib/tracker-api";
 import { AppHeader } from "./app-header";
 import { BillLogo, billDate } from "./bill-dashboard";
-import { Brand } from "./brand";
+import { PulseBrand } from "./pulse-brand";
 
 const TIMEZONES = [
   "Asia/Bangkok",
@@ -36,6 +36,14 @@ function localToday() {
     String(now.getMonth() + 1).padStart(2, "0"),
     String(now.getDate()).padStart(2, "0"),
   ].join("-");
+}
+
+function userInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
+  return (parts[0]?.slice(0, 2) || "WS").toUpperCase();
 }
 
 export function AccountSettings() {
@@ -247,7 +255,6 @@ export function AccountSettings() {
     }
   }
 
-  // Pick the next bill with reminders enabled for the realistic email preview
   const previewTarget = useMemo(() => {
     const active = bills.filter(
       (b) => !isBillClosed(b) && (b.remindersEnabled ?? true),
@@ -269,13 +276,15 @@ export function AccountSettings() {
   if (mode === "loading") {
     return (
       <>
-        <header className="desk-header">
-          <div className="desk-wrap desk-header-inner">
-            <Brand href="/app/" label="WhatSubb home" />
+        <header className="pulse-header">
+          <div className="pulse-header-inner">
+            <PulseBrand href="/app/" label="WhatSubb home" />
           </div>
         </header>
-        <main id="main" className="desk-wrap desk-main" tabIndex={-1}>
-          <p role="status" className="desk-loading">Loading your account…</p>
+        <main id="main" className="pulse-main" tabIndex={-1}>
+          <p role="status" className="pulse-loading-card">
+            Loading your account…
+          </p>
         </main>
       </>
     );
@@ -284,14 +293,20 @@ export function AccountSettings() {
   if (mode === "error" || !account) {
     return (
       <>
-        <header className="desk-header">
-          <div className="desk-wrap desk-header-inner">
-            <Brand href="/app/" label="WhatSubb home" />
+        <header className="pulse-header">
+          <div className="pulse-header-inner">
+            <PulseBrand href="/app/" label="WhatSubb home" />
           </div>
         </header>
-        <main id="main" className="desk-wrap desk-main" tabIndex={-1}>
-          <p role="alert" className="message desk-alert">Couldn’t load your account.</p>
-          <button type="button" className="secondary desk-reload" onClick={() => void loadAll()}>
+        <main id="main" className="pulse-main" tabIndex={-1}>
+          <p role="alert" className="pulse-banner pulse-banner-alert">
+            Couldn’t load your account.
+          </p>
+          <button
+            type="button"
+            className="pulse-btn pulse-btn-surface"
+            onClick={() => void loadAll()}
+          >
             Try again
           </button>
         </main>
@@ -313,9 +328,6 @@ export function AccountSettings() {
   const previewSubject = previewIsTrial
     ? `WhatSubb reminder: ${previewBillName} trial ends on ${previewDueDate}`
     : `WhatSubb reminder: ${previewBillName} due on ${previewDueDate}`;
-  const previewHeadline = previewIsTrial
-    ? `${previewBillName} trial ends on ${previewDueDate}`
-    : `${previewBillName} is due on ${previewDueDate}`;
   const timezoneOptions = TIMEZONES.includes(account.timezone as (typeof TIMEZONES)[number])
     ? [...TIMEZONES]
     : [account.timezone, ...TIMEZONES];
@@ -328,41 +340,67 @@ export function AccountSettings() {
         busy={busy}
         activeNav="account"
       />
-      <main id="main" className="desk-wrap desk-main desk-account-main" tabIndex={-1}>
-        <div className="desk-intro">
-          <div className="desk-intro-copy">
-            <a className="desk-back-link" href="/app/">
-              <ArrowLeftIcon size={14} aria-hidden="true" />
-              Back to bill calendar
-            </a>
+      <main id="main" className="pulse-main" tabIndex={-1}>
+        <div className="pulse-page-head">
+          <div>
             <h1>Account &amp; reminders</h1>
-            <p className="desk-headline">
-              Signed in as {account.name} ({account.email}). Manage email reminders, your timezone, and data deletion.
-            </p>
+            <p className="pulse-page-sub">Reminders, timezone &amp; data</p>
           </div>
         </div>
 
-        {notice && <p role="status" className="message desk-notice">{notice}</p>}
-        {error && <p role="alert" className="message desk-alert">{error}</p>}
+        {notice && (
+          <p role="status" className="pulse-banner pulse-banner-notice">
+            {notice}
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="pulse-banner pulse-banner-alert">
+            {error}
+          </p>
+        )}
 
-        <section className="desk-account-section" aria-labelledby="reminders-heading">
-          <div className="desk-account-grid">
-            <div>
-              <header className="desk-section-head">
-                <h2 id="reminders-heading">Email reminders</h2>
-                <p>WhatSubb emails you at 09:00 local time before each bill or trial ends.</p>
-              </header>
+        <div className="pulse-settings-grid">
+          <div className="pulse-settings-col">
+            <section className="pulse-card" aria-label="Account profile">
+              <div className="pulse-profile-row">
+                <div className="pulse-profile-id">
+                  <span className="pulse-avatar pulse-avatar-lg" aria-hidden="true">
+                    {userInitials(account.name)}
+                  </span>
+                  <div>
+                    <strong>{account.name}</strong>
+                    <span>{account.email} · Synced across devices</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                  disabled={busy}
+                  onClick={() => void logout()}
+                >
+                  Sign out
+                </button>
+              </div>
+            </section>
 
-              <div className="desk-setting-row">
-                <div>
-                  <strong>Account reminder switch</strong>
+            <section className="pulse-card" aria-labelledby="reminders-heading">
+              <h2 id="reminders-heading" className="pulse-section-title">
+                Email reminders
+              </h2>
+              <p className="pulse-section-sub" style={{ marginBottom: 10 }}>
+                Delivered at 09:00 local time before each bill or free trial ends.
+              </p>
+
+              <div className="pulse-switch-row">
+                <div className="pulse-switch-info">
+                  <strong>Master reminder switch</strong>
                   <small>
                     {remindersOn
-                      ? `Sending reminders to ${account.email}`
+                      ? `Send reminders to ${account.email}`
                       : "All reminder emails are currently paused."}
                   </small>
                 </div>
-                <label className="desk-toggle">
+                <label className="pulse-toggle">
                   <input
                     type="checkbox"
                     aria-label="Enable account email reminders"
@@ -372,40 +410,43 @@ export function AccountSettings() {
                       void updateAccount({ remindersEnabled: event.target.checked })
                     }
                   />
-                  <span>{remindersOn ? "On" : "Paused"}</span>
+                  <span className="pulse-toggle-track" aria-hidden="true" />
                 </label>
               </div>
 
-              <div className="desk-setting-row">
-                <div>
+              <div className="pulse-switch-row" style={{ flexWrap: "wrap" }}>
+                <div className="pulse-switch-info">
                   <strong>Timezone</strong>
-                  <small>Used to schedule 09:00 reminder delivery.</small>
+                  <small>Used to schedule 09:00 delivery</small>
                 </div>
                 <select
                   aria-label="Account timezone"
-                  className="desk-inline-select"
+                  className="pulse-select"
+                  style={{ width: "auto", minWidth: 180, height: 40, fontSize: 13.5 }}
                   value={account.timezone}
                   disabled={busy}
                   onChange={(event) => void updateAccount({ timezone: event.target.value })}
                 >
                   {timezoneOptions.map((tz) => (
-                    <option key={tz} value={tz}>{tz}</option>
+                    <option key={tz} value={tz}>
+                      {tz}
+                    </option>
                   ))}
                 </select>
               </div>
 
               {bills.length > 0 && (
-                <div className="desk-bill-reminders">
-                  <h3>Per-bill switches</h3>
-                  <ul>
+                <>
+                  <p className="pulse-eyebrow-label">Per-bill alerts</p>
+                  <ul className="pulse-bill-alert-list">
                     {bills.map((bill) => {
                       const enabled = bill.remindersEnabled ?? true;
                       const offset = bill.reminderOffsets?.[0] ?? 3;
                       return (
-                        <li key={bill.id}>
-                          <div className="desk-bill-reminder-info">
-                            <BillLogo name={bill.name} logo={bill.logo} />
-                            <div>
+                        <li key={bill.id} className="pulse-switch-row">
+                          <div className="pulse-bill-alert-info">
+                            <BillLogo name={bill.name} logo={bill.logo} size="sm" />
+                            <div className="pulse-switch-info">
                               <strong>{bill.name}</strong>
                               <small>
                                 {offset === 0
@@ -414,7 +455,7 @@ export function AccountSettings() {
                               </small>
                             </div>
                           </div>
-                          <label className="desk-toggle">
+                          <label className="pulse-toggle">
                             <input
                               type="checkbox"
                               aria-label={`Email reminders for ${bill.name}`}
@@ -424,165 +465,160 @@ export function AccountSettings() {
                                 void toggleBillReminder(bill, event.target.checked)
                               }
                             />
-                            <span>{enabled ? "On" : "Off"}</span>
+                            <span className="pulse-toggle-track" aria-hidden="true" />
                           </label>
                         </li>
                       );
                     })}
                   </ul>
-                </div>
+                </>
               )}
-            </div>
+            </section>
+          </div>
 
-            <aside className="desk-email-preview" aria-labelledby="email-preview-heading">
-              <div className="desk-roll-meta">
-                <span>
-                  <EnvelopeSimpleIcon size={13} aria-hidden="true" /> REMINDER PREVIEW
+          <div className="pulse-settings-col">
+            <aside className="pulse-card-lime" aria-labelledby="email-preview-heading">
+              <div className="pulse-email-preview-head">
+                <span className="pulse-badge pulse-badge-lime">
+                  {remindersOn ? "Next scheduled email" : "Reminders paused"}
                 </span>
-                <span>{remindersOn ? "ACTIVE" : "PAUSED"}</span>
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--ink-green)" }}>
+                  09:00 · {account.timezone}
+                </span>
               </div>
-              <h3 id="email-preview-heading" className="sr">Reminder email preview</h3>
-              <dl className="desk-email-headers">
-                <div><dt>To</dt><dd>{account.email}</dd></div>
-                <div><dt>Subject</dt><dd>{previewSubject}</dd></div>
-                <div>
-                  <dt>Schedule</dt>
-                  <dd>
-                    <BellIcon size={12} aria-hidden="true" />{" "}
-                    {previewDays} {previewDays === 1 ? "day" : "days"} before at 09:00 ({account.timezone})
-                  </dd>
-                </div>
-              </dl>
-              <div className="desk-email-body">
-                <p><strong>{previewHeadline}</strong></p>
-                <p>Amount: <span>{previewAmount}</span></p>
-                <p>Due date: <span>{billDate(previewDueDate)}</span></p>
-                <p className="desk-email-cta">Manage this bill in WhatSubb → /app/</p>
+              <h3 id="email-preview-heading" className="pulse-email-preview-subject">
+                {previewSubject}
+              </h3>
+              <p className="pulse-email-preview-body">
+                {previewAmount} due on {billDate(previewDueDate)}. Scheduled{" "}
+                {previewDays} {previewDays === 1 ? "day" : "days"} before at 09:00.
+              </p>
+              <div className="pulse-email-preview-meta">
+                <span>
+                  <strong>To:</strong> {account.email}
+                </span>
               </div>
             </aside>
-          </div>
-        </section>
 
-        <section className="desk-account-section desk-danger-zone" aria-labelledby="deletion-heading">
-          <header className="desk-section-head">
-            <h2 id="deletion-heading">Data &amp; account deletion</h2>
-            <p>Both actions are permanent and recorded in the server deletion audit log.</p>
-          </header>
+            <section className="pulse-card" aria-labelledby="deletion-heading">
+              <h2 id="deletion-heading" className="pulse-section-title">
+                Data &amp; account deletion
+              </h2>
+              <p className="pulse-section-sub">
+                Both actions are permanent and logged in the deletion audit trail.
+              </p>
 
-          <div className="desk-danger-rows">
-            <div className="desk-danger-item">
-              <div>
-                <h3>Delete all bill data</h3>
-                <p>
-                  Permanently removes all {bills.length} {bills.length === 1 ? "bill" : "bills"}, payment history, and pending reminders. Your WhatSubb account stays open.
-                </p>
-              </div>
-              {!confirmDataOpen ? (
-                <button
-                  type="button"
-                  className="desk-danger-btn"
-                  disabled={busy}
-                  onClick={() => {
-                    setConfirmDataOpen(true);
-                    setConfirmAccountOpen(false);
-                    setError("");
-                  }}
-                >
-                  <TrashIcon size={15} aria-hidden="true" />
-                  Delete all data
-                </button>
-              ) : (
-                <div className="desk-confirm-box">
-                  <label>
-                    Type <strong>DELETE DATA</strong> to confirm
-                    <input
-                      type="text"
-                      value={confirmDataText}
-                      onChange={(event) => setConfirmDataText(event.target.value)}
-                      placeholder="DELETE DATA"
-                    />
-                  </label>
-                  <div className="desk-confirm-actions">
-                    <button
-                      type="button"
-                      className="desk-danger-btn desk-danger-solid"
-                      disabled={busy || confirmDataText.trim() !== "DELETE DATA"}
-                      onClick={() => void deleteAllData()}
-                    >
-                      Confirm delete all data
-                    </button>
-                    <button
-                      type="button"
-                      className="desk-receipt-edit"
-                      onClick={() => {
-                        setConfirmDataOpen(false);
-                        setConfirmDataText("");
-                      }}
-                    >
-                      Cancel
-                    </button>
+              <div className="pulse-danger-actions">
+                {!confirmDataOpen ? (
+                  <button
+                    type="button"
+                    className="pulse-btn pulse-btn-danger-outline pulse-btn-full"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirmDataOpen(true);
+                      setConfirmAccountOpen(false);
+                      setError("");
+                    }}
+                  >
+                    <TrashIcon size={16} aria-hidden="true" />
+                    Delete all data
+                  </button>
+                ) : (
+                  <div className="pulse-confirm-panel">
+                    <p>
+                      Permanently removes all {bills.length}{" "}
+                      {bills.length === 1 ? "bill" : "bills"}, payment history, and
+                      scheduled reminders. Your account stays open.
+                    </p>
+                    <label className="pulse-field">
+                      <span>Type DELETE DATA to confirm</span>
+                      <input
+                        className="pulse-input"
+                        type="text"
+                        value={confirmDataText}
+                        onChange={(event) => setConfirmDataText(event.target.value)}
+                        placeholder="DELETE DATA"
+                      />
+                    </label>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="pulse-btn pulse-btn-sm pulse-btn-danger-solid"
+                        disabled={busy || confirmDataText.trim() !== "DELETE DATA"}
+                        onClick={() => void deleteAllData()}
+                      >
+                        Confirm delete all data
+                      </button>
+                      <button
+                        type="button"
+                        className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                        onClick={() => {
+                          setConfirmDataOpen(false);
+                          setConfirmDataText("");
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
 
-            <div className="desk-danger-item">
-              <div>
-                <h3>Delete account</h3>
-                <p>
-                  Permanently deletes your account, bills, payment history, reminders, and active sessions. You can sign up again later with the same email.
-                </p>
-              </div>
-              {!confirmAccountOpen ? (
-                <button
-                  type="button"
-                  className="desk-danger-btn"
-                  disabled={busy}
-                  onClick={() => {
-                    setConfirmAccountOpen(true);
-                    setConfirmDataOpen(false);
-                    setError("");
-                  }}
-                >
-                  <WarningIcon size={15} aria-hidden="true" />
-                  Delete account
-                </button>
-              ) : (
-                <div className="desk-confirm-box">
-                  <label>
-                    Type <strong>DELETE ACCOUNT</strong> to confirm
-                    <input
-                      type="text"
-                      value={confirmAccountText}
-                      onChange={(event) => setConfirmAccountText(event.target.value)}
-                      placeholder="DELETE ACCOUNT"
-                    />
-                  </label>
-                  <div className="desk-confirm-actions">
-                    <button
-                      type="button"
-                      className="desk-danger-btn desk-danger-solid"
-                      disabled={busy || confirmAccountText.trim() !== "DELETE ACCOUNT"}
-                      onClick={() => void deleteAccount()}
-                    >
-                      Confirm delete account
-                    </button>
-                    <button
-                      type="button"
-                      className="desk-receipt-edit"
-                      onClick={() => {
-                        setConfirmAccountOpen(false);
-                        setConfirmAccountText("");
-                      }}
-                    >
-                      Cancel
-                    </button>
+                {!confirmAccountOpen ? (
+                  <button
+                    type="button"
+                    className="pulse-btn pulse-btn-danger-outline pulse-btn-full"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirmAccountOpen(true);
+                      setConfirmDataOpen(false);
+                      setError("");
+                    }}
+                  >
+                    <WarningIcon size={16} aria-hidden="true" />
+                    Delete account
+                  </button>
+                ) : (
+                  <div className="pulse-confirm-panel">
+                    <p>
+                      Permanently deletes your WhatSubb account, bills, payment
+                      history, reminders, and active sessions.
+                    </p>
+                    <label className="pulse-field">
+                      <span>Type DELETE ACCOUNT to confirm</span>
+                      <input
+                        className="pulse-input"
+                        type="text"
+                        value={confirmAccountText}
+                        onChange={(event) => setConfirmAccountText(event.target.value)}
+                        placeholder="DELETE ACCOUNT"
+                      />
+                    </label>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="pulse-btn pulse-btn-sm pulse-btn-danger-solid"
+                        disabled={busy || confirmAccountText.trim() !== "DELETE ACCOUNT"}
+                        onClick={() => void deleteAccount()}
+                      >
+                        Confirm delete account
+                      </button>
+                      <button
+                        type="button"
+                        className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                        onClick={() => {
+                          setConfirmAccountOpen(false);
+                          setConfirmAccountText("");
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            </section>
           </div>
-        </section>
+        </div>
       </main>
     </>
   );

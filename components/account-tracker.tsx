@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type AccountProfile } from "../lib/tracker-api";
-import { Brand } from "./brand";
+import { PulseBrand } from "./pulse-brand";
 import { Tracker } from "./tracker";
 
 export function AccountTracker() {
@@ -98,16 +98,18 @@ export function AccountTracker() {
   if (mode === "loading") {
     return (
       <>
-        <header className="nav">
+        <header className="pulse-header">
           <a className="skip-link" href="#main">
             Skip to bills
           </a>
-          <div className="wrap navInner">
-            <Brand href="/app/" label="WhatSubb home" />
+          <div className="pulse-header-inner">
+            <PulseBrand href="/app/" label="WhatSubb home" />
           </div>
         </header>
-        <main id="main" className="wrap tracker" tabIndex={-1}>
-          <p role="status">Checking your account…</p>
+        <main id="main" className="pulse-main" tabIndex={-1}>
+          <p role="status" className="pulse-loading-card">
+            Checking your account…
+          </p>
         </main>
       </>
     );
@@ -116,23 +118,24 @@ export function AccountTracker() {
   if (mode === "error" || !account) {
     return (
       <>
-        <header className="nav">
+        <header className="pulse-header">
           <a className="skip-link" href="#main">
             Skip to bills
           </a>
-          <div className="wrap navInner">
-            <Brand href="/app/" label="WhatSubb home" />
-            <a className="navAction" href="/login/">
+          <div className="pulse-header-inner">
+            <PulseBrand href="/app/" label="WhatSubb home" />
+            <a className="pulse-btn pulse-btn-sm pulse-btn-surface" href="/login/">
               Sign in
             </a>
           </div>
         </header>
-        <main id="main" className="wrap tracker" tabIndex={-1}>
-          <p role="alert" className="message">
+        <main id="main" className="pulse-main" tabIndex={-1}>
+          <p role="alert" className="pulse-banner pulse-banner-alert">
             Couldn’t check your account. Try again.
           </p>
           <button
-            className="secondary"
+            type="button"
+            className="pulse-btn pulse-btn-surface"
             onClick={() => {
               setMode("loading");
               void check();
@@ -146,7 +149,13 @@ export function AccountTracker() {
   }
 
   return (
-    <Tracker key={account.id} account={account} onExpired={expired}
-      onLogout={() => void logout()} logoutBusy={busy} accountMessage={message} />
+    <Tracker
+      key={account.id}
+      account={account}
+      onExpired={expired}
+      onLogout={() => void logout()}
+      logoutBusy={busy}
+      accountMessage={message}
+    />
   );
 }
