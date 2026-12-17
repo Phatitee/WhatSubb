@@ -5,6 +5,7 @@ import {
   getNextDueAmountInMinorUnits,
   getNextDueDate,
   isBillClosed,
+  nextCustomOccurrence,
   type BillingCycle,
   type CustomDueDate,
 } from "../../../lib/cycles";
@@ -182,7 +183,13 @@ export async function syncSubscriptionReminders(
   accountId: string,
   subscriptionId: string,
   now: Date,
+  mode: "mutation" | "worker" = "mutation",
 ): Promise<void> {
+  // Serialize reconciliation with changes to this bill and its reminder settings.
+  await db.query(
+    "SELECT id FROM subscriptions WHERE account_id = $1 AND id = $2 FOR NO KEY UPDATE",
+    [accountId, subscriptionId],
+  );
   const { rows } = await db.query<{
     timezone: string;
     account_reminders_enabled: boolean;
@@ -216,6 +223,7 @@ export async function syncSubscriptionReminders(
   );
   if (!rows.length) return;
   const row = rows[0];
+  if (mode === "worker" && row.cycle !== "custom_dates") return;
 
   const desired: {
     targetKind: "due_date" | "trial_end";
@@ -251,6 +259,12 @@ export async function syncSubscriptionReminders(
         : [...DEFAULT_REMINDER_OFFSETS];
 
       const todayLocal = todayInTimeZone(now, row.timezone);
+      const sendHour = Number(row.reminder_send_hour);
+      const todaySend = localDateTimeToUtc(todayLocal, sendHour, 0, row.timezone);
+      const firstSendDate =
+        todaySend < now || (mode === "worker" && todaySend.getTime() === now.getTime())
+          ? addDaysIso(todayLocal, 1)
+          : todayLocal;
       const targets: { targetKind: "due_date" | "trial_end"; targetDate: string }[] =
         [];
       const nextDue = getNextDueDate(cycleBill, todayLocal);
@@ -263,10 +277,22 @@ export async function syncSubscriptionReminders(
 
       for (const target of targets) {
         for (const daysBefore of offsets) {
-          const sendDate = addDaysIso(target.targetDate, -daysBefore);
+          let targetDate = target.targetDate;
+          if (customDates && target.targetKind === "due_date") {
+            // Each lead time can reach a different custom charge. Start at the
+            // first charge whose reminder can still be sent at the local hour.
+            const earliest = addDaysIso(firstSendDate, daysBefore);
+            const occurrence = nextCustomOccurrence(
+              customDates,
+              earliest > targetDate ? earliest : targetDate,
+            );
+            if (!occurrence) continue;
+            targetDate = occurrence.date;
+          }
+          const sendDate = addDaysIso(targetDate, -daysBefore);
           const scheduledFor = localDateTimeToUtc(
             sendDate,
-            Number(row.reminder_send_hour),
+            sendHour,
             0,
             row.timezone,
           );
@@ -275,14 +301,14 @@ export async function syncSubscriptionReminders(
           }
           desired.push({
             targetKind: target.targetKind,
-            targetDate: target.targetDate,
+            targetDate,
             daysBefore,
             scheduledFor,
             idempotencyKey: reminderIdempotencyKey(
               accountId,
               subscriptionId,
               target.targetKind,
-              target.targetDate,
+              targetDate,
               daysBefore,
             ),
           });
@@ -291,15 +317,18 @@ export async function syncSubscriptionReminders(
     }
   }
 
-  const desiredKeys = desired.map((item) => item.idempotencyKey);
-  await db.query(
-    `UPDATE reminder_jobs
-     SET status = 'cancelled', updated_at = $3
-     WHERE account_id = $1 AND subscription_id = $2
-       AND status = 'pending'
-       AND NOT (idempotency_key = ANY($4::text[]))`,
-    [accountId, subscriptionId, now, desiredKeys],
-  );
+  // A worker batch can leave other due offsets unclaimed. Let those jobs
+  // reach dispatch validation rather than cancelling them during a refill.
+  if (mode === "mutation") {
+    await db.query(
+      `UPDATE reminder_jobs
+       SET status = 'cancelled', updated_at = $3
+       WHERE account_id = $1 AND subscription_id = $2
+         AND status = 'pending'
+         AND NOT (idempotency_key = ANY($4::text[]))`,
+      [accountId, subscriptionId, now, desired.map((item) => item.idempotencyKey)],
+    );
+  }
 
   for (const job of desired) {
     await db.query(
@@ -412,6 +441,7 @@ export async function processDueReminders(
     unknown: 0,
   };
 
+  const customSubscriptions = new Set<string>();
   for (const job of claimed) {
     const state = await pool.query<{
       email: string;
@@ -450,6 +480,7 @@ export async function processDueReminders(
     );
 
     const row = state.rows[0];
+    if (row?.cycle === "custom_dates") customSubscriptions.add(job.subscription_id);
     let stillValid = false;
     let amountInMinorUnits = 0;
 
@@ -473,11 +504,17 @@ export async function processDueReminders(
         const todayLocal = todayInTimeZone(now, row.timezone);
         if (job.target_kind === "due_date") {
           const currentDue = getNextDueDate(cycleBill, todayLocal);
-          stillValid = currentDue === job.target_date;
-          amountInMinorUnits = getNextDueAmountInMinorUnits(
-            cycleBill,
-            todayLocal,
-          );
+          if (customDates) {
+            const occurrence = nextCustomOccurrence(customDates, job.target_date);
+            stillValid = currentDue !== null &&
+              job.target_date >= currentDue &&
+              job.target_date >= todayLocal &&
+              occurrence?.date === job.target_date;
+            amountInMinorUnits = occurrence?.amountInMinorUnits ?? 0;
+          } else {
+            stillValid = currentDue === job.target_date;
+            amountInMinorUnits = getNextDueAmountInMinorUnits(cycleBill, todayLocal);
+          }
         } else {
           stillValid = row.trial_end_date === job.target_date;
           amountInMinorUnits = row.amount_in_minor_units;
@@ -544,6 +581,26 @@ export async function processDueReminders(
       if (nextStatus === "unknown") summary.unknown++;
       else summary.failed++;
     }
+  }
+
+  // Also recover schedules that ran out before this worker version, or
+  // between recording a dispatch result and replenishing its successor.
+  const { rows: customBills } = await pool.query<{ id: string; account_id: string }>(
+    `SELECT s.id, s.account_id
+     FROM subscriptions s
+     JOIN accounts a ON a.id = s.account_id
+     WHERE s.cycle = 'custom_dates' AND s.reminders_enabled AND a.reminders_enabled
+       AND (s.id = ANY($1::uuid[]) OR NOT EXISTS (
+         SELECT 1 FROM reminder_jobs j
+         WHERE j.account_id = s.account_id AND j.subscription_id = s.id
+           AND j.target_kind = 'due_date' AND j.status IN ('pending', 'dispatching')
+       ))`,
+    [[...customSubscriptions]],
+  );
+  for (const bill of customBills) {
+    await transaction(pool, (db) =>
+      syncSubscriptionReminders(db, bill.account_id, bill.id, now, "worker"),
+    );
   }
 
   return summary;

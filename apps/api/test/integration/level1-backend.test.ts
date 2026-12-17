@@ -978,6 +978,59 @@ describe("Level 1 backend (C-05, C-08, C-19, C-20, Logos)", () => {
     }
   });
 
+  it("C-20: keeps reminding for custom dates without payments or edits", async () => {
+    currentNow = new Date("2028-02-01T00:00:00Z");
+    const cookie = await signupAndLogin("custom-reminders@example.test");
+    const created = await call(
+      "/subscriptions",
+      "POST",
+      {
+        name: "Tuition",
+        amountInMinorUnits: 60000,
+        currency: "THB",
+        cycle: "custom_dates",
+        customDates: [
+          { month: 3, day: 1, amountInMinorUnits: 10000 },
+          { month: 6, day: 1, amountInMinorUnits: 20000 },
+          { month: 9, day: 1, amountInMinorUnits: 30000 },
+        ],
+      },
+      { cookie },
+    );
+    expect(created.status).toBe(201);
+    const sub = await created.json();
+    const pending = async () => {
+      const response = await call(`/subscriptions/${sub.id}/reminders`, "GET", undefined, { cookie });
+      expect(response.status).toBe(200);
+      const { jobs } = (await response.json()) as {
+        jobs: { status: string; targetDate: string; scheduledFor: string }[];
+      };
+      return jobs
+        .filter((job) => job.status === "pending")
+        .map(({ targetDate, scheduledFor }) => [targetDate, scheduledFor]);
+    };
+    const mail: EmailMessage[] = [];
+    const run = (at: string) =>
+      processDueReminders(pool, async (message) => {
+        if (message.to === "custom-reminders@example.test") mail.push(message);
+      }, origin, new Date(at));
+
+    expect(await pending()).toEqual([["2028-03-01", "2028-02-27T02:00:00.000Z"]]);
+    await run("2028-02-27T02:00:00Z");
+    expect(await pending()).toEqual([["2028-06-01", "2028-05-29T02:00:00.000Z"]]);
+    await run("2028-02-27T02:00:00Z");
+    await run("2028-05-29T02:00:00Z");
+    expect(await pending()).toEqual([["2028-09-01", "2028-08-29T02:00:00.000Z"]]);
+
+    // A worker that missed the September window still queues the next year.
+    await run("2028-09-02T02:00:00Z");
+    expect(await pending()).toEqual([["2029-03-01", "2029-02-26T02:00:00.000Z"]]);
+    expect(mail.map(({ text }) => text)).toEqual([
+      expect.stringContaining("100.00 THB"),
+      expect.stringContaining("200.00 THB"),
+    ]);
+  });
+
   it("Logos: validates bill logo refs, enforces auth/rate-limit, blocks SSRF at connect time & redirects, sanitizes SVG, and caches with TTL", async () => {
     const cookie = await signupAndLogin("logos@example.test", "Logo User");
 
