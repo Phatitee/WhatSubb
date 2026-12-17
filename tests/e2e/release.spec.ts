@@ -51,7 +51,7 @@ test("the skip link moves keyboard focus to the content on landing, login, and a
   await mockAuth(page, false);
   await page.goto("/");
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("link", { name: "ข้ามไปเนื้อหา" })).toBeFocused();
+  await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("main")).toBeFocused();
 
@@ -93,7 +93,7 @@ test("keyboard users can open and cancel the manual form without losing their pl
 test("the landing CTA opens sign up from the landing page", async ({ page }) => {
   await mockAuth(page, false);
   await page.goto("/");
-  const cta = page.getByRole("link", { name: "เริ่มใช้งานฟรี" });
+  const cta = page.getByRole("link", { name: "Get started free" });
   await cta.focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/login\/\?mode=signup$/);
@@ -113,10 +113,10 @@ test("the landing example, login, and app stay within a narrow dark viewport", a
     .first()
     .evaluate((link) => link.getBoundingClientRect().height);
   expect(brandHeight).toBeGreaterThanOrEqual(44);
-  await page.getByRole("button", { name: "ลองเพิ่ม YouTube" }).click();
+  await page.getByRole("button", { name: "Try adding YouTube" }).click();
   await expect(page.getByText("฿667.00")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "เอา YouTube ออก" }),
+    page.getByRole("button", { name: "Remove YouTube" }),
   ).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
