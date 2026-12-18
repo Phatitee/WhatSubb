@@ -913,7 +913,18 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     // Clicking persistent Add bill from Account opens the add-bill form
     await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Account" }).click();
     await expect(page.getByRole("heading", { name: "Account & reminders" })).toBeVisible();
-    await page.getByRole("button", { name: "Add bill" }).click();
+
+    // Desktop header places Add bill to the left of the Account trigger, with matching Tab order
+    const desktopAddBtn = page.getByRole("button", { name: "Add bill" });
+    const desktopAccountBtn = page.locator(".pulse-account-trigger");
+    const desktopAddBox = (await desktopAddBtn.boundingBox())!;
+    const desktopAccountBox = (await desktopAccountBtn.boundingBox())!;
+    expect(desktopAddBox.x + desktopAddBox.width).toBeLessThanOrEqual(desktopAccountBox.x);
+    await desktopAddBtn.focus();
+    await page.keyboard.press("Tab");
+    await expect(desktopAccountBtn).toBeFocused();
+
+    await desktopAddBtn.click();
     await expect(page).toHaveURL(/\/app\/bills\/$/);
     await expect(page.getByLabel("Bill name")).toBeVisible();
     await page.getByRole("button", { name: "Cancel" }).click();
@@ -924,10 +935,19 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(150);
 
-    const mobileAddBeforeScroll = (await page.getByRole("button", { name: "Add bill" }).boundingBox())!;
+    const mobileAddBtn = page.getByRole("button", { name: "Add bill" });
+    const mobileAccountBtn = page.locator(".pulse-account-trigger");
+    const mobileAddBeforeScroll = (await mobileAddBtn.boundingBox())!;
+    const mobileAccountBox = (await mobileAccountBtn.boundingBox())!;
+    // Mobile header places Add bill to the left of the Account trigger, both inside 390px, matching Tab order
+    expect(mobileAddBeforeScroll.x + mobileAddBeforeScroll.width).toBeLessThanOrEqual(mobileAccountBox.x);
+    expect(mobileAccountBox.x + mobileAccountBox.width).toBeLessThanOrEqual(390);
+    await mobileAddBtn.focus();
+    await page.keyboard.press("Tab");
+    await expect(mobileAccountBtn).toBeFocused();
     await page.evaluate(() => window.scrollTo(0, 500));
     await page.waitForTimeout(80);
-    const mobileAddAfterScroll = (await page.getByRole("button", { name: "Add bill" }).boundingBox())!;
+    const mobileAddAfterScroll = (await mobileAddBtn.boundingBox())!;
     const mobileDockRect = (await page.locator(".pulse-mobile-nav").boundingBox())!;
     // Mobile Add bill stays fixed at top while scrolling and well clear of the bottom dock
     expect(Math.abs(mobileAddAfterScroll.y - mobileAddBeforeScroll.y)).toBeLessThanOrEqual(2);

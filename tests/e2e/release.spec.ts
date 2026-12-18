@@ -139,10 +139,13 @@ test("the landing example, login, and app stay within a narrow dark viewport", a
   await expect(page.getByRole("button", { name: /^Edit / })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
-  // Mobile header Add bill CTA stays strictly inside the viewport right edge
+  // Mobile header Add bill CTA and Account control stay ordered (Add bill left of Account) and inside the viewport
   const addRect = await page.getByRole("button", { name: "Add bill" }).boundingBox();
+  const accountRect = await page.locator(".pulse-account-trigger").boundingBox();
   expect(addRect).not.toBeNull();
-  expect(addRect!.x + addRect!.width).toBeLessThanOrEqual(320);
+  expect(accountRect).not.toBeNull();
+  expect(addRect!.x + addRect!.width).toBeLessThanOrEqual(accountRect!.x);
+  expect(accountRect!.x + accountRect!.width).toBeLessThanOrEqual(320);
 
   // Scrolling to bottom clears the fixed mobile pill navigation bar
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));

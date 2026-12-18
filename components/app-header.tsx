@@ -250,6 +250,23 @@ export function AppHeader({
           )}
 
           <div className="pulse-header-actions">
+            {showNav && (
+              <button
+                type="button"
+                className="pulse-add-cta"
+                ref={addButton}
+                disabled={Boolean(account && addDisabled)}
+                aria-disabled={!account || Boolean(addDisabled) || undefined}
+                onClick={(event) => {
+                  if (!account) return;
+                  onAdd?.(event);
+                }}
+              >
+                <PlusIcon size={18} weight="bold" aria-hidden="true" />
+                <span className="pulse-add-label">Add bill</span>
+              </button>
+            )}
+
             {account ? (
               <div className="pulse-account-menu" ref={menuRef}>
                 <button
@@ -324,23 +341,6 @@ export function AppHeader({
                 Sign in
               </a>
             ) : null}
-
-            {showNav && (
-              <button
-                type="button"
-                className="pulse-add-cta"
-                ref={addButton}
-                disabled={Boolean(account && addDisabled)}
-                aria-disabled={!account || Boolean(addDisabled) || undefined}
-                onClick={(event) => {
-                  if (!account) return;
-                  onAdd?.(event);
-                }}
-              >
-                <PlusIcon size={18} weight="bold" aria-hidden="true" />
-                <span className="pulse-add-label">Add bill</span>
-              </button>
-            )}
           </div>
         </div>
       </header>
