@@ -985,4 +985,74 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     await expect(page.getByRole("button", { name: "Add bill" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Monthly average" })).toContainText("฿1,738.00");
   });
+
+  test("Account avatar initials ignore parenthetical qualifiers and fit cleanly on desktop and mobile", async ({
+    page,
+  }) => {
+    const demoAccount = { ...ACCOUNT_A, name: "Ploy (Demo)" };
+    await page.route("**/api/v1/**", async (route) => {
+      const url = new URL(route.request().url());
+      const path = url.pathname;
+      if (path === "/api/v1/me") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(demoAccount) });
+      }
+      if (path === "/api/v1/subscriptions") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(FIXTURE_A_BILLS) });
+      }
+      if (path === "/api/v1/receipt-address") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            address: "rcpt-demo@receipts.whatsubb.local",
+            active: true,
+            verifiedSenderEmail: demoAccount.email,
+            emailVerified: true,
+            ocrConsentAccepted: true,
+            ocrConsentVersion: "v1-2026-12",
+            createdAt: "2026-12-17T06:00:00.000Z",
+            rotatedAt: null,
+            disabledAt: null,
+          }),
+        });
+      }
+      if (path === "/api/v1/documents") {
+        return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([]) });
+      }
+      if (path === "/api/v1/receipts/metrics") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            decisionsCount: 0,
+            confirmedCount: 0,
+            skippedCount: 0,
+            totalFieldsReviewed: 0,
+            editedFieldsCount: 0,
+            fixRate: null,
+            byField: {},
+          }),
+        });
+      }
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({}) });
+    });
+
+    for (const viewport of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.goto("/app/");
+      const avatar = page.locator(".pulse-account-trigger .pulse-avatar");
+      await expect(avatar).toBeVisible();
+      await expect(avatar).toHaveText("PL");
+      const fits = await avatar.evaluate((el) => el.scrollWidth <= el.clientWidth);
+      expect(fits).toBe(true);
+    }
+
+    await page.goto("/app/account/");
+    const profileAvatar = page.locator(".pulse-avatar-lg");
+    await expect(profileAvatar).toBeVisible();
+    await expect(profileAvatar).toHaveText("PL");
+  });
 });

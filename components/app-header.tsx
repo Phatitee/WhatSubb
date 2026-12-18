@@ -18,6 +18,7 @@ import {
   SignOutIcon,
 } from "@phosphor-icons/react";
 import type { AccountProfile } from "../lib/tracker-api";
+import { userInitials } from "../lib/user-initials";
 import { prefersReducedMotion } from "./loading-ui";
 import { PulseBrand } from "./pulse-brand";
 
@@ -29,14 +30,6 @@ const NAV_ITEMS: { key: AppNavTab; label: string; href: string }[] = [
   { key: "calendar", label: "Calendar", href: "/app/calendar/" },
   { key: "account", label: "Account", href: "/app/account/" },
 ];
-
-function userInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[1][0]).toUpperCase();
-  }
-  return (parts[0]?.slice(0, 2) || "WS").toUpperCase();
-}
 
 type IndicatorRect = {
   x: number;
