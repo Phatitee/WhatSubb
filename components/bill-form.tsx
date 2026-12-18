@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import { BUNDLED_LOGOS } from "../lib/bill-logos";
 import {
@@ -24,7 +24,9 @@ import {
 } from "../lib/bills";
 import { billCategoryLabel } from "../lib/dashboard";
 import type { TrackerBill } from "../lib/tracker-api";
+import { ReceiptEntry } from "./receipt-entry";
 import { BillLogo } from "./bill-dashboard";
+import { ActionLabel, prefersReducedMotion } from "./loading-ui";
 
 const CYCLE_OPTIONS: { value: BillingCycle; label: string }[] = [
   { value: "monthly", label: "Monthly" },
@@ -128,7 +130,10 @@ function initialLogoMode(logo?: string | null): string {
   return "auto";
 }
 
+export type Starter = "Netflix" | "Electricity (MEA)";
+
 export function BillForm({
+  starter,
   editing,
   busy,
   stale,
@@ -138,6 +143,7 @@ export function BillForm({
   onCancel,
   onSubmit,
 }: {
+  starter?: Starter;
   editing: TrackerBill | null;
   busy: boolean;
   stale: boolean;
@@ -147,16 +153,17 @@ export function BillForm({
   onCancel: () => void;
   onSubmit: (item: Bill) => Promise<void>;
 }) {
-  const [name, setName] = useState(editing?.name ?? "");
+  const template = !editing && starter ? QUICK_TEMPLATES.find(t => t.name === starter) : undefined;
+  const [name, setName] = useState(editing?.name ?? template?.name ?? "");
   const [category, setCategory] = useState<BillCategory>(
-    editing?.category ?? DEFAULT_BILL_CATEGORY,
+    editing?.category ?? template?.category ?? DEFAULT_BILL_CATEGORY,
   );
   const [currency, setCurrency] = useState<Bill["currency"]>(
-    editing?.currency ?? "THB",
+    editing?.currency ?? template?.currency ?? "THB",
   );
-  const [cycle, setCycle] = useState<BillingCycle>(editing?.cycle ?? "monthly");
+  const [cycle, setCycle] = useState<BillingCycle>(editing?.cycle ?? template?.cycle ?? "monthly");
   const [amount, setAmount] = useState(
-    editing ? formatMinorInput(editing.amountInMinorUnits) : "",
+    editing ? formatMinorInput(editing.amountInMinorUnits) : template?.amount ?? "",
   );
   const [nextBillingDate, setNextBillingDate] = useState(
     editing?.nextBillingDate ?? "",
@@ -189,11 +196,23 @@ export function BillForm({
 
   // Tier-1 / Tier-2 logo picker
   const [logoMode, setLogoMode] = useState<string>(() =>
-    initialLogoMode(editing?.logo),
+    initialLogoMode(editing?.logo ?? template?.logo),
   );
   const [logoDomain, setLogoDomain] = useState<string>(
     editing?.logo?.startsWith("domain:") ? editing.logo.slice(7) : "",
   );
+  const [autofilledFields, setAutofilledFields] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const autofillTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (autofillTimerRef.current !== null) {
+        window.clearTimeout(autofillTimerRef.current);
+      }
+    };
+  }, []);
 
   const normalizedDomain = logoDomain.trim()
     ? normalizePublicDomain(logoDomain.trim(), { allowTestTld: true })
@@ -215,6 +234,16 @@ export function BillForm({
     setCycle(tpl.cycle);
     setLogoMode(tpl.logo ?? "auto");
     onError("");
+    if (autofillTimerRef.current !== null) {
+      window.clearTimeout(autofillTimerRef.current);
+    }
+    if (!prefersReducedMotion()) {
+      setAutofilledFields(new Set(["name", "amount", "currency", "category", "cycle"]));
+      autofillTimerRef.current = window.setTimeout(() => {
+        setAutofilledFields(new Set());
+        autofillTimerRef.current = null;
+      }, 450);
+    }
   }
 
   function handleCycleChange(nextCycle: BillingCycle) {
@@ -438,11 +467,9 @@ export function BillForm({
     <form className="pulse-form-card" onSubmit={handleSubmit}>
       <div className="pulse-form-head">
         <h2>{editing ? "Edit recurring bill" : "Add recurring bill"}</h2>
-        <p>
-          {editing
-            ? "Update billing amount, schedule, or reminder timing."
-            : "Pick a quick template or fill in your own billing details."}
-        </p>
+        {editing
+          ? <p>Update billing amount, schedule, or reminder timing.</p>
+          : <ReceiptEntry onManual={() => nameInput.current?.focus()} />}
       </div>
 
       {!editing && (
@@ -465,7 +492,7 @@ export function BillForm({
         <label className="pulse-field pulse-form-span-2">
           <span>Bill name</span>
           <input
-            className="pulse-input"
+            className={`pulse-input${autofilledFields.has("name") ? " pulse-field-autofilled" : ""}`}
             name="name"
             ref={nameInput}
             placeholder="e.g. YouTube Premium, Home Rent"
@@ -488,7 +515,7 @@ export function BillForm({
                     : "Amount per bill"}
             </span>
             <input
-              className="pulse-input pulse-tabular"
+              className={`pulse-input pulse-tabular${autofilledFields.has("amount") ? " pulse-field-autofilled" : ""}`}
               name="amount"
               type="number"
               placeholder="159.00"
@@ -505,7 +532,7 @@ export function BillForm({
         <label className="pulse-field">
           <span>Currency</span>
           <select
-            className="pulse-select"
+            className={`pulse-select${autofilledFields.has("currency") ? " pulse-field-autofilled" : ""}`}
             name="currency"
             value={currency}
             onChange={(event) => setCurrency(event.target.value as Bill["currency"])}
@@ -518,7 +545,7 @@ export function BillForm({
         <label className="pulse-field">
           <span>Category</span>
           <select
-            className="pulse-select"
+            className={`pulse-select${autofilledFields.has("category") ? " pulse-field-autofilled" : ""}`}
             name="category"
             value={category}
             onChange={(event) => setCategory(event.target.value as BillCategory)}
@@ -534,8 +561,9 @@ export function BillForm({
         <label className="pulse-field">
           <span>Billing cycle</span>
           <select
-            className="pulse-select"
+            className={`pulse-select${autofilledFields.has("cycle") ? " pulse-field-autofilled" : ""}`}
             name="cycle"
+            style={{ scrollMarginBlock: 80 }}
             value={cycle}
             onChange={(event) => handleCycleChange(event.target.value as BillingCycle)}
           >
@@ -728,6 +756,12 @@ export function BillForm({
               value={nextBillingDate}
               onChange={(event) => setNextBillingDate(event.target.value)}
             />
+            {!nextBillingDate && (
+              <small className="pulse-field-hint">
+                {cycle !== "one_time" && "This bill counts toward your monthly average. "}
+                Add a date to schedule the charge and its reminder.
+              </small>
+            )}
             {trialEndDate && (
               <small className="pulse-field-hint">
                 Enter the first real charge date after the trial ends.
@@ -759,7 +793,9 @@ export function BillForm({
               checked={remindersEnabled}
               onChange={(event) => setRemindersEnabled(event.target.checked)}
             />
-            <span>Email reminder before due date</span>
+            <span>{!nextBillingDate && cycle !== "custom_dates"
+              ? "Email reminder once a due date is set"
+              : "Email reminder before due date"}</span>
           </label>
           {remindersEnabled && (
             <label className="pulse-field">
@@ -839,7 +875,7 @@ export function BillForm({
           Cancel
         </button>
         <button type="submit" disabled={busy || stale} className="pulse-btn pulse-btn-accent">
-          Save bill
+          <ActionLabel idle="Save bill" busy="Saving…" isBusy={busy} />
         </button>
       </div>
     </form>

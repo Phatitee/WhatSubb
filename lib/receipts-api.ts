@@ -38,6 +38,10 @@ export interface ReceiptDocumentItem {
   createdAt: string;
 }
 
+export function canReviewReceipt(doc: ReceiptDocumentItem): boolean {
+  return doc.ocrStatus === "ready" && Boolean(doc.candidateId) && doc.candidateState === "awaiting_review";
+}
+
 export interface ReceiptCandidate {
   id: string;
   documentId: string;

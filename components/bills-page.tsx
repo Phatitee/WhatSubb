@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowCounterClockwiseIcon,
   CheckIcon,
@@ -23,10 +23,12 @@ import {
   billCategorySlug,
   type BillOccurrence,
 } from "../lib/dashboard";
+import { formatUpdatedTime } from "../lib/session-cache";
 import type { TrackerBill } from "../lib/tracker-api";
-import { AppHeader } from "./app-header";
+import { useRegisterAppHeader } from "./app-shell";
 import {
   BillDetail,
+  SavedBillNotice,
   BillLogo,
   billDate,
   billMoney,
@@ -34,14 +36,30 @@ import {
   cycleLabel,
   type ReceiptSelection,
 } from "./bill-dashboard";
+import { ReceiptInboxLink } from "./receipt-entry";
 import { BillForm } from "./bill-form";
-import { PulseBrand } from "./pulse-brand";
+import {
+  ActionLabel,
+  BillsListSkeleton,
+  InlineRetryCard,
+  prefersReducedMotion,
+  useDelayedVisible,
+  useSlowWait,
+} from "./loading-ui";
 import { useSignedInPage } from "./use-bill-mutations";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export function BillsPageView() {
   const {
     account,
     mode,
+    billsLoading,
+    billsRefreshing,
+    billsError,
+    refreshError,
+    lastUpdatedAt,
     today,
     loadAll,
     logout,
@@ -51,12 +69,16 @@ export function BillsPageView() {
     formOpen,
     setFormOpen,
     busy,
+    payingBillId,
     stale,
     setStale,
     notice,
+    savedBill,
     error,
     setError,
     paidBanner,
+    setPaidToastPaused,
+    lastSavedBillId,
     nameInput,
     addButton,
     openForm,
@@ -64,11 +86,42 @@ export function BillsPageView() {
     markPaid,
     undoPayment,
     remove,
-  } = useSignedInPage();
+  } = useSignedInPage("confirmation");
   const [search, setSearch] = useState("");
   const [currencyFilter, setCurrencyFilter] = useState<"ALL" | Bill["currency"]>("ALL");
   const [categoryFilter, setCategoryFilter] = useState<"all" | BillCategory>("all");
   const [selectedDetail, setSelectedDetail] = useState<ReceiptSelection | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const prevVisibleIdsRef = useRef<Set<string> | null>(null);
+  const rowRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const prevRowTops = useRef<Map<string, number>>(new Map());
+  const prevOrderKeyRef = useRef<string>("");
+  const openedAddParamRef = useRef(false);
+
+  const showAuthChecking = useDelayedVisible(mode === "loading", 250);
+  const slowAuthChecking = useSlowWait(mode === "loading", 5000);
+  const showBillsSkeleton = useDelayedVisible(mode === "ready" && billsLoading, 250);
+  const slowBillsWait = useSlowWait(mode === "ready" && billsLoading, 5000);
+  const showUpdatingPill = useDelayedVisible(billsRefreshing, 250);
+
+  // Support deep link from L08 "Enter manually" or Account header "+ Add bill"
+  useEffect(() => {
+    if (mode !== "ready" || billsLoading || openedAddParamRef.current) return;
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("add") === "1") {
+      openedAddParamRef.current = true;
+      setEditing(null);
+      setFormOpen(true);
+      params.delete("add");
+      const nextSearch = params.toString();
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + (nextSearch ? `?${nextSearch}` : "") + window.location.hash,
+      );
+    }
+  }, [mode, billsLoading, setEditing, setFormOpen]);
 
   const presentCurrencies = useMemo(() => {
     const set = new Set<Bill["currency"]>();
@@ -89,6 +142,11 @@ export function BillsPageView() {
     categoryFilter === "all" || categoryCounts.has(categoryFilter)
       ? categoryFilter
       : "all";
+
+  const hasActiveFilter =
+    search.trim().length > 0 ||
+    currencyFilter !== "ALL" ||
+    activeCategoryFilter !== "all";
 
   const filteredBills = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -114,6 +172,52 @@ export function BillsPageView() {
       });
   }, [bills, currencyFilter, activeCategoryFilter, search, today]);
 
+  // M08: Fade ONLY newly appearing rows when filtering/searching (never stagger whole list)
+  const newlyVisibleIds = useMemo(() => {
+    const prev = prevVisibleIdsRef.current;
+    if (!prev) return new Set<string>();
+    const added = new Set<string>();
+    for (const bill of filteredBills) {
+      if (!prev.has(bill.id)) added.add(bill.id);
+    }
+    return added;
+  }, [filteredBills]);
+
+  useEffect(() => {
+    if (!billsLoading) {
+      prevVisibleIdsRef.current = new Set(filteredBills.map((b) => b.id));
+    }
+  }, [filteredBills, billsLoading]);
+
+  // M11: FLIP-reposition affected rows over 180ms ONLY when visible row order actually
+  // changes (e.g. after payment/undo/edit/filter) — never on font swap or identical-order refresh.
+  useIsomorphicLayoutEffect(() => {
+    const orderKey = filteredBills.map((b) => b.id).join(",");
+    const orderChanged =
+      prevOrderKeyRef.current !== "" && prevOrderKeyRef.current !== orderKey;
+    prevOrderKeyRef.current = orderKey;
+
+    const nextTops = new Map<string, number>();
+    const reduced = prefersReducedMotion();
+    for (const [id, el] of rowRefs.current.entries()) {
+      if (!el.isConnected) continue;
+      const top = el.getBoundingClientRect().top;
+      nextTops.set(id, top);
+      const prevTop = prevRowTops.current.get(id);
+      if (orderChanged && !reduced && prevTop !== undefined) {
+        const dy = prevTop - top;
+        if (Math.abs(dy) >= 4 && Math.abs(dy) < 700) {
+          el.getAnimations().forEach((anim) => anim.cancel());
+          el.animate(
+            [{ transform: `translateY(${dy}px)` }, { transform: "none" }],
+            { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+          );
+        }
+      }
+    }
+    prevRowTops.current = nextTops;
+  }, [filteredBills]);
+
   function openBillDetail(bill: TrackerBill, trigger: HTMLButtonElement) {
     const due = (today ? getNextDueDate(bill, today) : bill.nextBillingDate) || today;
     const trial = !isBillClosed(bill) && today && isInTrial(bill, today) ? bill.trialEndDate : undefined;
@@ -128,76 +232,104 @@ export function BillsPageView() {
     setSelectedDetail({ entry, trigger });
   }
 
+  function clearFilters() {
+    setSearch("");
+    setCurrencyFilter("ALL");
+    setCategoryFilter("all");
+    searchInputRef.current?.focus();
+  }
+
+  const handleAdd = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => openForm(null, event.currentTarget),
+    [openForm],
+  );
+  const handleLogout = useCallback(() => {
+    void logout();
+  }, [logout]);
+
+  useRegisterAppHeader({
+    account: mode === "ready" ? account : null,
+    onLogout: handleLogout,
+    busy,
+    onAdd: mode === "ready" ? handleAdd : undefined,
+    addButton,
+    addDisabled: billsLoading || busy || stale,
+    authError: mode === "error",
+  });
+
   if (mode === "loading") {
     return (
-      <>
-        <header className="pulse-header">
-          <div className="pulse-header-inner">
-            <PulseBrand href="/app/" label="WhatSubb home" />
-          </div>
-        </header>
-        <main id="main" className="pulse-main" tabIndex={-1}>
+      <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
+        {showAuthChecking && (
           <p role="status" className="pulse-loading-card">
-            Loading your bills…
+            {slowAuthChecking
+              ? "Still checking your account — this is taking longer than usual."
+              : "Checking your account…"}
           </p>
-        </main>
-      </>
+        )}
+      </main>
     );
   }
 
   if (mode === "error" || !account) {
     return (
-      <>
-        <header className="pulse-header">
-          <div className="pulse-header-inner">
-            <PulseBrand href="/app/" label="WhatSubb home" />
-          </div>
-        </header>
-        <main id="main" className="pulse-main" tabIndex={-1}>
-          <p role="alert" className="pulse-banner pulse-banner-alert">
-            Couldn’t load your bills.
-          </p>
-          <button
-            type="button"
-            className="pulse-btn pulse-btn-surface"
-            onClick={() => void loadAll()}
-          >
-            Try again
-          </button>
-        </main>
-      </>
+      <main id="main" className="pulse-main" tabIndex={-1}>
+        <InlineRetryCard
+          message="Couldn’t check your account."
+          onRetry={() => void loadAll()}
+        />
+      </main>
     );
   }
 
   const activeDetailBill = selectedDetail
     ? bills.find((item) => item.id === selectedDetail.entry.bill.id) ?? selectedDetail.entry.bill
     : null;
+  const updatedLabel = lastUpdatedAt ? formatUpdatedTime(lastUpdatedAt) : "";
 
   return (
     <>
-      <AppHeader
-        account={account}
-        onLogout={() => void logout()}
-        busy={busy}
-        activeNav="bills"
-        addButton={addButton}
-        addDisabled={busy || stale}
-        onAdd={(event) => openForm(null, event.currentTarget)}
-      />
-      <main id="main" className="pulse-main" tabIndex={-1}>
+      <main
+        id="main"
+        className="pulse-main"
+        tabIndex={-1}
+        aria-busy={billsLoading || billsRefreshing}
+      >
         <div className="pulse-page-head">
           <div>
             <h1>Your bills</h1>
-            <p className="pulse-page-sub">
-              {bills.length} recurring {bills.length === 1 ? "item" : "items"}
-              {presentCurrencies.length > 0 ? ` · ${presentCurrencies.join(" & ")}` : ""}
+            <p className="pulse-page-sub pulse-tabular">
+              {billsLoading
+                ? "Loading recurring items…"
+                : hasActiveFilter
+                  ? `${filteredBills.length} of ${bills.length} recurring ${bills.length === 1 ? "item" : "items"}`
+                  : `${bills.length} recurring ${bills.length === 1 ? "item" : "items"}${presentCurrencies.length > 0 ? ` · ${presentCurrencies.join(" & ")}` : ""}`}
             </p>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            {(showUpdatingPill || updatedLabel) && !billsLoading && (
+              <div className="pulse-refresh-meta">
+                {showUpdatingPill && (
+                  <span className="pulse-updating-pill">
+                    <span className="pulse-updating-dot" aria-hidden="true" />
+                    Updating…
+                  </span>
+                )}
+                {updatedLabel && !showUpdatingPill && <span>Updated {updatedLabel}</span>}
+              </div>
+            )}
+            <ReceiptInboxLink key={account.id} accountId={account.id} />
           </div>
         </div>
 
-        <p role="status" className={notice ? "pulse-banner pulse-banner-notice" : "sr"}>
-          {notice}
-        </p>
+        {savedBill ? (
+          <SavedBillNotice bill={savedBill} today={today} updated={Boolean(editing)}
+            onView={(entry, trigger) => setSelectedDetail({ entry, trigger })} onEdit={openForm} />
+        ) : (
+          <p role="status" className={notice ? "pulse-banner pulse-banner-notice" : "sr"}>
+            {notice}
+          </p>
+        )}
 
         {formOpen && (
           <BillForm
@@ -222,6 +354,14 @@ export function BillsPageView() {
           </p>
         )}
 
+        {refreshError && !billsLoading && (
+          <InlineRetryCard
+            message={refreshError}
+            retrying={billsRefreshing}
+            onRetry={() => void loadAll()}
+          />
+        )}
+
         {stale && (
           <div style={{ marginBottom: 16 }}>
             <button
@@ -239,17 +379,19 @@ export function BillsPageView() {
           </div>
         )}
 
-        {bills.length > 0 && (
+        {(billsLoading || bills.length > 0) && !billsError && (
           <>
             <div className="pulse-toolbar">
               <div className="pulse-search-box">
                 <MagnifyingGlassIcon size={18} className="pulse-search-icon" aria-hidden="true" />
                 <input
+                  ref={searchInputRef}
                   type="search"
                   className="pulse-search-input"
                   aria-label="Search bills"
                   placeholder="Search Netflix, Electricity..."
                   value={search}
+                  disabled={billsLoading}
                   onChange={(event) => setSearch(event.target.value)}
                 />
               </div>
@@ -310,17 +452,41 @@ export function BillsPageView() {
         )}
 
         <section className="billList pulse-bills-list" aria-label="All bills">
-          {bills.length === 0 ? (
+          {billsError ? (
+            <InlineRetryCard
+              message={billsError}
+              retrying={billsLoading}
+              onRetry={() => void loadAll()}
+            />
+          ) : billsLoading ? (
+            showBillsSkeleton ? (
+              <BillsListSkeleton rows={5} slowWait={slowBillsWait} />
+            ) : null
+          ) : bills.length === 0 ? (
             <div className="pulse-card" style={{ textAlign: "center", padding: "32px 20px" }}>
-              <p className="pulse-page-sub" style={{ margin: 0 }}>
+              <p className="pulse-page-sub" style={{ margin: "0 0 14px" }}>
                 Add your first bill to see what you’ll owe each month.
               </p>
+              <button
+                type="button"
+                className="pulse-btn pulse-btn-accent"
+                onClick={(event) => openForm(null, event.currentTarget)}
+              >
+                Add first bill
+              </button>
             </div>
           ) : filteredBills.length === 0 ? (
             <div className="pulse-card" style={{ textAlign: "center", padding: "28px 20px" }}>
-              <p className="pulse-page-sub" style={{ margin: 0 }}>
+              <p className="pulse-page-sub" style={{ margin: "0 0 12px" }}>
                 No bills match your search or filters.
               </p>
+              <button
+                type="button"
+                className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                onClick={clearFilters}
+              >
+                Clear search and filters
+              </button>
             </div>
           ) : (
             filteredBills.map((bill) => {
@@ -332,6 +498,8 @@ export function BillsPageView() {
               const amount = estimated ? average : bill.amountInMinorUnits;
               const isOverdue = Boolean(!closed && due && today && due < today);
               const diff = due && today ? daysUntil(today, due) : null;
+              const isRowSaved = lastSavedBillId === bill.id;
+              const isRowNew = newlyVisibleIds.has(bill.id);
 
               let statusBadge: { label: string; cls: string } | null = null;
               if (closed) {
@@ -352,7 +520,7 @@ export function BillsPageView() {
               } else if (diff !== null && diff > 0 && diff <= 3) {
                 statusBadge = {
                   label: diff === 1 ? "Tomorrow" : `In ${diff} days`,
-                  cls: "pulse-badge pulse-badge-lime",
+                  cls: "pulse-badge pulse-badge-warn",
                 };
               } else if (diff !== null && diff > 3) {
                 statusBadge = { label: `In ${diff} days`, cls: "pulse-badge pulse-badge-soft" };
@@ -361,7 +529,11 @@ export function BillsPageView() {
               return (
                 <article
                   key={bill.id}
-                  className="pulse-bills-row"
+                  ref={(el) => {
+                    if (el) rowRefs.current.set(bill.id, el);
+                    else rowRefs.current.delete(bill.id);
+                  }}
+                  className={`pulse-bills-row${isRowSaved ? " pulse-row-saved" : isRowNew ? " pulse-row-fade-in" : ""}`}
                   data-tone={isOverdue ? "late" : undefined}
                   data-closed={closed || undefined}
                 >
@@ -419,7 +591,11 @@ export function BillsPageView() {
                           }
                         >
                           <CheckIcon size={13} weight="bold" aria-hidden="true" />
-                          <span>Mark paid</span>
+                          <ActionLabel
+                            idle="Mark paid"
+                            busy="Recording…"
+                            isBusy={payingBillId === bill.id}
+                          />
                         </button>
                       )}
                       <button
@@ -464,7 +640,14 @@ export function BillsPageView() {
       </main>
 
       {paidBanner && (
-        <div role="status" className="pulse-toast">
+        <div
+          role="status"
+          className="pulse-toast"
+          onMouseEnter={() => setPaidToastPaused(true)}
+          onMouseLeave={() => setPaidToastPaused(false)}
+          onFocus={() => setPaidToastPaused(true)}
+          onBlur={() => setPaidToastPaused(false)}
+        >
           <p>
             Marked <strong>{paidBanner.billName}</strong> paid ·{" "}
             {paidBanner.closed
@@ -488,9 +671,11 @@ export function BillsPageView() {
         </div>
       )}
 
-      <footer className="pulse-footer">
-        <small>Product logos identify services and belong to their respective owners.</small>
-      </footer>
+      {!billsLoading && bills.length > 0 && (
+        <footer className="pulse-footer">
+          <small>Product logos identify services and belong to their respective owners.</small>
+        </footer>
+      )}
     </>
   );
 }

@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 export function TurnWMark({ size = 34 }: { size?: number }) {
   return (
     <svg
@@ -30,12 +32,24 @@ export function PulseBrand({
   href?: string;
   label?: string;
 }) {
-  return (
-    <a className="pulse-brand" href={href} aria-label={label}>
+  const inner = (
+    <>
       <span className="pulse-brand-mark" aria-hidden="true">
         <TurnWMark size={34} />
       </span>
       <span>WhatSubb</span>
+    </>
+  );
+  if (href.startsWith("/app/")) {
+    return (
+      <Link className="pulse-brand" href={href} aria-label={label}>
+        {inner}
+      </Link>
+    );
+  }
+  return (
+    <a className="pulse-brand" href={href} aria-label={label}>
+      {inner}
     </a>
   );
 }

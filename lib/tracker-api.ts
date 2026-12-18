@@ -33,6 +33,58 @@ export interface PaymentRecord {
   createdAt: string;
 }
 
+type PrefetchedMeResult =
+  | { ok: boolean; status: number; data: unknown }
+  | { error: unknown };
+
+type BootstrapWindow = Window & {
+  __wsMeInit?: Promise<PrefetchedMeResult>;
+  __wsMeReady?: PrefetchedMeResult | null;
+};
+
+export function normalizeAccountProfile(
+  me: Partial<AccountProfile> | null | undefined,
+): AccountProfile | null {
+  if (!me || !me.id || !me.email) return null;
+  return {
+    id: me.id,
+    email: me.email,
+    name: me.name || me.email.split("@")[0],
+    emailVerified: Boolean(me.emailVerified),
+    timezone: me.timezone || "Asia/Bangkok",
+    remindersEnabled: me.remindersEnabled ?? true,
+  };
+}
+
+/**
+ * Synchronously consumes an already-resolved 200 OK `/api/v1/me` response from the
+ * early HTML bootstrap script (only when the server already verified the session
+ * during document load). Returns null on error, 401, or when still in-flight so
+ * the normal async `api("/me")` path handles redirects and retries cleanly.
+ */
+export function consumeReadyMeSync(): AccountProfile | null {
+  if (typeof window === "undefined") return null;
+  const win = window as unknown as BootstrapWindow;
+  const ready = win.__wsMeReady;
+  if (!ready || "error" in ready || !ready.ok) return null;
+  const profile = normalizeAccountProfile(ready.data as Partial<AccountProfile>);
+  if (!profile) return null;
+  delete win.__wsMeReady;
+  delete win.__wsMeInit;
+  return profile;
+}
+
+function consumePrefetchedMe(): Promise<PrefetchedMeResult> | null {
+  if (typeof window === "undefined") return null;
+  const win = window as unknown as BootstrapWindow;
+  const pending = win.__wsMeInit ?? null;
+  if (pending) {
+    delete win.__wsMeInit;
+    delete win.__wsMeReady;
+  }
+  return pending;
+}
+
 export async function api(
   path: string,
   method = "GET",
@@ -40,17 +92,40 @@ export async function api(
   version?: number,
   extraHeaders?: Record<string, string>,
 ) {
-  const response = await fetch("/api/v1" + path, {
-    method,
-    credentials: "same-origin",
-    cache: "no-store",
-    headers: {
-      ...(body && { "Content-Type": "application/json" }),
-      ...(version !== undefined && { "If-Match": '"' + version + '"' }),
-      ...extraHeaders,
-    },
-    body: body && JSON.stringify(body),
-  });
+  let response: Response;
+  if (path === "/me" && method === "GET" && !body && version === undefined && !extraHeaders) {
+    const prefetched = consumePrefetchedMe();
+    if (prefetched) {
+      const settled = await prefetched;
+      if ("error" in settled) throw settled.error;
+      if (!settled.ok) {
+        const payload = settled.data as { error?: unknown } | null;
+        const code = typeof payload?.error === "string" ? payload.error : undefined;
+        throw new ApiError(settled.status, code);
+      }
+      return new Response(JSON.stringify(settled.data), {
+        status: settled.status,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    response = await fetch("/api/v1" + path, {
+      method,
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+  } else {
+    response = await fetch("/api/v1" + path, {
+      method,
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: {
+        ...(body && { "Content-Type": "application/json" }),
+        ...(version !== undefined && { "If-Match": '"' + version + '"' }),
+        ...extraHeaders,
+      },
+      body: body && JSON.stringify(body),
+    });
+  }
   if (!response.ok) {
     let code: string | undefined;
     try {

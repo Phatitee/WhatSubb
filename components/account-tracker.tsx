@@ -1,58 +1,122 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, type AccountProfile } from "../lib/tracker-api";
-import { PulseBrand } from "./pulse-brand";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  clearAccountCache,
+  getVerifiedAccount,
+  setVerifiedAccount,
+} from "../lib/session-cache";
+import {
+  api,
+  ApiError,
+  consumeReadyMeSync,
+  type AccountProfile,
+} from "../lib/tracker-api";
+import { useAppShell } from "./app-shell";
+import { InlineRetryCard, useDelayedVisible, useSlowWait } from "./loading-ui";
 import { Tracker } from "./tracker";
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 export function AccountTracker() {
-  const [account, setAccount] = useState<AccountProfile | null>(null);
-  const [mode, setMode] = useState<"loading" | "ready" | "error">("loading");
+  const shell = useAppShell();
+  const [account, setAccount] = useState<AccountProfile | null>(() =>
+    getVerifiedAccount(),
+  );
+  const [mode, setMode] = useState<"loading" | "ready" | "error">(() =>
+    getVerifiedAccount() ? "ready" : "loading",
+  );
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const revision = useRef(0);
+  const inFlight = useRef(false);
   const channel = useRef<BroadcastChannel | null>(null);
+  const previousAccountId = useRef<string | null>(getVerifiedAccount()?.id ?? null);
+  const preVerifiedRef = useRef(false);
+  const signingOutRef = useRef(false);
 
-  const redirectToLogin = useCallback((reason?: string) => {
-    revision.current++;
-    setAccount(null);
-    const target = reason ? `/login/?reason=${reason}` : "/login/";
-    window.location.replace(target);
-  }, []);
+  // If the early HTML bootstrap already verified /api/v1/me before hydration,
+  // promote synchronously before first paint so reloads never flash a blank frame.
+  useIsomorphicLayoutEffect(() => {
+    if (account) return;
+    const ready = consumeReadyMeSync();
+    if (!ready) return;
+    preVerifiedRef.current = true;
+    previousAccountId.current = ready.id;
+    setVerifiedAccount(ready);
+    setAccount(ready);
+    setMode("ready");
+  }, [account]);
+
+  const showCheckingStatus = useDelayedVisible(mode === "loading", 250);
+  const slowChecking = useSlowWait(mode === "loading", 5000);
+
+  const redirectToLogin = useCallback(
+    (reason?: string) => {
+      revision.current++;
+      clearAccountCache();
+      shell?.clearAccount();
+      previousAccountId.current = null;
+      setAccount(null);
+      const target = reason ? `/login/?reason=${reason}` : "/login/";
+      window.location.replace(target);
+    },
+    [shell],
+  );
 
   const expired = useCallback(() => {
+    if (signingOutRef.current) return;
     redirectToLogin("expired");
   }, [redirectToLogin]);
 
   const check = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     const id = ++revision.current;
     try {
       const response = await api("/me");
       const me = (await response.json()) as Partial<AccountProfile>;
       if (!me.id || !me.email) throw Error();
       if (id === revision.current) {
-        setAccount({
+        if (previousAccountId.current && previousAccountId.current !== me.id) {
+          clearAccountCache();
+        }
+        previousAccountId.current = me.id;
+        const verified: AccountProfile = {
           id: me.id,
           email: me.email,
           name: me.name || me.email.split("@")[0],
           emailVerified: Boolean(me.emailVerified),
           timezone: me.timezone || "Asia/Bangkok",
           remindersEnabled: me.remindersEnabled ?? true,
-        });
+        };
+        setVerifiedAccount(verified);
+        setAccount(verified);
         setMode("ready");
       }
     } catch (e) {
       if (id !== revision.current) return;
       if (e instanceof ApiError && (e.status === 401 || e.status === 404)) {
-        redirectToLogin();
+        redirectToLogin(previousAccountId.current ? "expired" : undefined);
       } else {
+        clearAccountCache();
+        shell?.clearAccount();
         setAccount(null);
         setMode("error");
       }
+    } finally {
+      inFlight.current = false;
+      setRetrying(false);
     }
-  }, [redirectToLogin]);
+  }, [redirectToLogin, shell]);
 
   useEffect(() => {
-    void check();
+    if (preVerifiedRef.current) {
+      preVerifiedRef.current = false;
+    } else {
+      void check();
+    }
     const sync = () => {
       if (document.visibilityState === "visible") void check();
     };
@@ -65,6 +129,9 @@ export function AccountTracker() {
     channel.current = bus;
     if (bus) {
       bus.onmessage = () => {
+        clearAccountCache();
+        shell?.clearAccount();
+        setAccount(null);
         setMode("loading");
         setMessage("");
         void check();
@@ -76,75 +143,67 @@ export function AccountTracker() {
       document.removeEventListener("visibilitychange", sync);
       bus?.close();
     };
-  }, [check]);
+  }, [check, shell]);
 
   async function logout() {
+    signingOutRef.current = true;
     setBusy(true);
     setMessage("");
     try {
       await api("/auth/logout", "POST");
+      clearAccountCache();
+      shell?.clearAccount();
       channel.current?.postMessage("changed");
       redirectToLogin();
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         redirectToLogin();
       } else {
+        signingOutRef.current = false;
         setMessage("Couldn’t sign out. Try again.");
         setBusy(false);
       }
     }
   }
 
+  // Only register the minimal shell slot while checking auth or on auth error;
+  // once ready, <Tracker> owns the header slot (account, onLogout, onAdd).
+  useIsomorphicLayoutEffect(() => {
+    if (!shell || mode === "ready") return;
+    shell.setSlot({
+      account: null,
+      authError: mode === "error",
+    });
+  }, [shell, mode]);
+
   if (mode === "loading") {
     return (
-      <>
-        <header className="pulse-header">
-          <a className="skip-link" href="#main">
-            Skip to bills
-          </a>
-          <div className="pulse-header-inner">
-            <PulseBrand href="/app/" label="WhatSubb home" />
-          </div>
-        </header>
-        <main id="main" className="pulse-main" tabIndex={-1}>
+      <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
+        {showCheckingStatus && (
           <p role="status" className="pulse-loading-card">
-            Checking your account…
+            {slowChecking
+              ? "Still checking your account — this is taking longer than usual."
+              : "Checking your account…"}
           </p>
-        </main>
-      </>
+        )}
+      </main>
     );
   }
 
   if (mode === "error" || !account) {
     return (
-      <>
-        <header className="pulse-header">
-          <a className="skip-link" href="#main">
-            Skip to bills
-          </a>
-          <div className="pulse-header-inner">
-            <PulseBrand href="/app/" label="WhatSubb home" />
-            <a className="pulse-btn pulse-btn-sm pulse-btn-surface" href="/login/">
-              Sign in
-            </a>
-          </div>
-        </header>
-        <main id="main" className="pulse-main" tabIndex={-1}>
-          <p role="alert" className="pulse-banner pulse-banner-alert">
-            Couldn’t check your account. Try again.
-          </p>
-          <button
-            type="button"
-            className="pulse-btn pulse-btn-surface"
-            onClick={() => {
-              setMode("loading");
-              void check();
-            }}
-          >
-            Try again
-          </button>
-        </main>
-      </>
+      <main id="main" className="pulse-main" tabIndex={-1}>
+        <InlineRetryCard
+          message="Couldn’t check your account."
+          retrying={retrying}
+          onRetry={() => {
+            if (inFlight.current) return;
+            setRetrying(true);
+            setMode("loading");
+            void check();
+          }}
+        />
+      </main>
     );
   }
 

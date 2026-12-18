@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TrashIcon, WarningIcon } from "@phosphor-icons/react";
 import {
   formatMinorUnits,
@@ -9,16 +9,33 @@ import {
   isInTrial,
 } from "../lib/bills";
 import {
+  clearAccountCache,
+  getCachedAccountBills,
+  getVerifiedAccount,
+  setCachedAccountBills,
+  setVerifiedAccount,
+} from "../lib/session-cache";
+import {
   accountBill,
   api,
   ApiError,
+  consumeReadyMeSync,
   type AccountProfile,
   type TrackerBill,
 } from "../lib/tracker-api";
-import { AppHeader } from "./app-header";
+import { userInitials } from "../lib/user-initials";
+import { useAppShell, useRegisterAppHeader } from "./app-shell";
 import { BillLogo, billDate } from "./bill-dashboard";
-import { PulseBrand } from "./pulse-brand";
+import {
+  InlineRetryCard,
+  SectionRowsSkeleton,
+  useDelayedVisible,
+  useSlowWait,
+} from "./loading-ui";
 import { ReceiptForwardingSection } from "./receipt-forwarding";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 const TIMEZONES = [
   "Asia/Bangkok",
@@ -39,22 +56,27 @@ function localToday() {
   ].join("-");
 }
 
-function userInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[1][0]).toUpperCase();
-  }
-  return (parts[0]?.slice(0, 2) || "WS").toUpperCase();
-}
-
 export function AccountSettings() {
-  const [account, setAccount] = useState<AccountProfile | null>(null);
-  const [mode, setMode] = useState<"loading" | "ready" | "error">("loading");
-  const [bills, setBills] = useState<TrackerBill[]>([]);
+  const shell = useAppShell();
+  const initialAccount = getVerifiedAccount();
+  const initialBillsCache = initialAccount
+    ? getCachedAccountBills(initialAccount.id)
+    : null;
+  const [account, setAccount] = useState<AccountProfile | null>(() => initialAccount);
+  const [mode, setMode] = useState<"loading" | "ready" | "error">(() =>
+    initialAccount ? "ready" : "loading",
+  );
+  const [bills, setBills] = useState<TrackerBill[]>(
+    () => initialBillsCache?.bills ?? [],
+  );
+  const [billsLoading, setBillsLoading] = useState(() => !initialBillsCache);
+  const [billsError, setBillsError] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [today, setToday] = useState("");
+  const [today, setToday] = useState(() =>
+    initialAccount && typeof window !== "undefined" ? localToday() : "",
+  );
 
   // C-19 explicit deletion confirmations
   const [confirmDataOpen, setConfirmDataOpen] = useState(false);
@@ -63,55 +85,156 @@ export function AccountSettings() {
   const [confirmAccountText, setConfirmAccountText] = useState("");
 
   const channel = useRef<BroadcastChannel | null>(null);
+  const loadInFlightRef = useRef(false);
+  const billsInFlightRef = useRef(false);
+  const accountIdRef = useRef<string | null>(initialAccount?.id ?? null);
+  const preVerifiedAccountRef = useRef<AccountProfile | null>(null);
 
-  const redirectToLogin = useCallback((reason?: string) => {
-    setAccount(null);
-    window.location.replace(reason ? `/login/?reason=${reason}` : "/login/");
-  }, []);
+  const showAuthChecking = useDelayedVisible(mode === "loading", 250);
+  const slowAuthChecking = useSlowWait(mode === "loading", 5000);
+  const showBillsSkeleton = useDelayedVisible(mode === "ready" && billsLoading, 250);
+  const slowBillsWait = useSlowWait(mode === "ready" && billsLoading, 5000);
+
+  const redirectToLogin = useCallback(
+    (reason?: string) => {
+      clearAccountCache();
+      shell?.clearAccount();
+      accountIdRef.current = null;
+      setAccount(null);
+      setBills([]);
+      window.location.replace(reason ? `/login/?reason=${reason}` : "/login/");
+    },
+    [shell],
+  );
+
+  const loadBillsOnly = useCallback(
+    async (targetAccountId: string) => {
+      if (billsInFlightRef.current) return;
+      billsInFlightRef.current = true;
+      setBillsError("");
+      const cached = getCachedAccountBills(targetAccountId);
+      if (cached) {
+        setBills(cached.bills);
+        setBillsLoading(false);
+      } else {
+        setBillsLoading(true);
+      }
+      try {
+        const subRes = await api("/subscriptions");
+        const rows = await subRes.json();
+        const mapped = Array.isArray(rows) ? rows.map(accountBill) : [];
+        setCachedAccountBills(targetAccountId, mapped);
+        setBills(mapped);
+        setBillsError("");
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) {
+          redirectToLogin("expired");
+          return;
+        }
+        if (!cached) {
+          setBillsError("Couldn’t load per-bill reminder settings.");
+        }
+      } finally {
+        setBillsLoading(false);
+        billsInFlightRef.current = false;
+      }
+    },
+    [redirectToLogin],
+  );
 
   const loadAll = useCallback(async () => {
-    setMode("loading");
+    if (loadInFlightRef.current) return;
+    loadInFlightRef.current = true;
     setError("");
+    setBillsError("");
     try {
       const meRes = await api("/me");
       const me = (await meRes.json()) as Partial<AccountProfile>;
       if (!me.id || !me.email) throw Error();
-      setAccount({
+      if (accountIdRef.current && accountIdRef.current !== me.id) {
+        clearAccountCache();
+        setBills([]);
+      }
+      accountIdRef.current = me.id;
+      const verified: AccountProfile = {
         id: me.id,
         email: me.email,
         name: me.name || me.email.split("@")[0],
         emailVerified: Boolean(me.emailVerified),
         timezone: me.timezone || "Asia/Bangkok",
         remindersEnabled: me.remindersEnabled ?? true,
-      });
-      const subRes = await api("/subscriptions");
-      const rows = await subRes.json();
-      setBills(Array.isArray(rows) ? rows.map(accountBill) : []);
+      };
+      setVerifiedAccount(verified);
+      setAccount(verified);
       setMode("ready");
+      loadInFlightRef.current = false;
+      // L06: load bills independently so profile & preferences appear immediately
+      void loadBillsOnly(me.id);
     } catch (e) {
+      loadInFlightRef.current = false;
       if (e instanceof ApiError && (e.status === 401 || e.status === 404)) {
-        redirectToLogin();
+        redirectToLogin(accountIdRef.current ? "expired" : undefined);
       } else {
+        clearAccountCache();
+        shell?.clearAccount();
+        setAccount(null);
+        setBills([]);
         setMode("error");
       }
     }
-  }, [redirectToLogin]);
+  }, [loadBillsOnly, redirectToLogin, shell]);
+
+  // Synchronously promote already-verified bootstrap /me before first paint on reload
+  useIsomorphicLayoutEffect(() => {
+    if (accountIdRef.current) return;
+    const ready = consumeReadyMeSync();
+    if (!ready) return;
+    preVerifiedAccountRef.current = ready;
+    accountIdRef.current = ready.id;
+    setVerifiedAccount(ready);
+    setAccount(ready);
+    setMode("ready");
+    setToday(localToday());
+    const cached = getCachedAccountBills(ready.id);
+    if (cached) {
+      setBills(cached.bills);
+      setBillsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     setToday(localToday());
-    void loadAll();
+    const preVerified = preVerifiedAccountRef.current;
+    preVerifiedAccountRef.current = null;
+    if (preVerified) {
+      void loadBillsOnly(preVerified.id);
+    } else {
+      void loadAll();
+    }
     const bus =
       typeof BroadcastChannel === "function"
         ? new BroadcastChannel("whatsubb.session")
         : null;
     channel.current = bus;
+    if (bus) {
+      bus.onmessage = () => {
+        clearAccountCache();
+        shell?.clearAccount();
+        setAccount(null);
+        setBills([]);
+        setMode("loading");
+        void loadAll();
+      };
+    }
     return () => bus?.close();
-  }, [loadAll]);
+  }, [loadAll, shell]);
 
-  async function logout() {
+  const logout = useCallback(async () => {
     setBusy(true);
     try {
       await api("/auth/logout", "POST");
+      clearAccountCache();
+      shell?.clearAccount();
       channel.current?.postMessage("changed");
       redirectToLogin();
     } catch (e) {
@@ -121,7 +244,18 @@ export function AccountSettings() {
         setBusy(false);
       }
     }
-  }
+  }, [redirectToLogin, shell]);
+
+  const handleLogout = useCallback(() => {
+    void logout();
+  }, [logout]);
+
+  useRegisterAppHeader({
+    account: mode === "ready" ? account : null,
+    onLogout: handleLogout,
+    busy,
+    authError: mode === "error",
+  });
 
   async function updateAccount(patch: { remindersEnabled?: boolean; timezone?: string }) {
     if (!account) return;
@@ -139,11 +273,13 @@ export function AccountSettings() {
     try {
       const res = await api("/me", "PATCH", patch);
       const updated = (await res.json()) as AccountProfile;
-      setAccount({
+      const nextProfile: AccountProfile = {
         ...previous,
         timezone: updated.timezone || previous.timezone,
         remindersEnabled: updated.remindersEnabled ?? previous.remindersEnabled,
-      });
+      };
+      setVerifiedAccount(nextProfile);
+      setAccount(nextProfile);
       setNotice(
         patch.remindersEnabled !== undefined
           ? patch.remindersEnabled
@@ -276,42 +412,29 @@ export function AccountSettings() {
 
   if (mode === "loading") {
     return (
-      <>
-        <header className="pulse-header">
-          <div className="pulse-header-inner">
-            <PulseBrand href="/app/" label="WhatSubb home" />
-          </div>
-        </header>
-        <main id="main" className="pulse-main" tabIndex={-1}>
+      <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
+        {showAuthChecking && (
           <p role="status" className="pulse-loading-card">
-            Loading your account…
+            {slowAuthChecking
+              ? "Still checking your account — this is taking longer than usual."
+              : "Checking your account…"}
           </p>
-        </main>
-      </>
+        )}
+      </main>
     );
   }
 
   if (mode === "error" || !account) {
     return (
-      <>
-        <header className="pulse-header">
-          <div className="pulse-header-inner">
-            <PulseBrand href="/app/" label="WhatSubb home" />
-          </div>
-        </header>
-        <main id="main" className="pulse-main" tabIndex={-1}>
-          <p role="alert" className="pulse-banner pulse-banner-alert">
-            Couldn’t load your account.
-          </p>
-          <button
-            type="button"
-            className="pulse-btn pulse-btn-surface"
-            onClick={() => void loadAll()}
-          >
-            Try again
-          </button>
-        </main>
-      </>
+      <main id="main" className="pulse-main" tabIndex={-1}>
+        <InlineRetryCard
+          message="Couldn’t load your account."
+          onRetry={() => {
+            setMode("loading");
+            void loadAll();
+          }}
+        />
+      </main>
     );
   }
 
@@ -334,14 +457,7 @@ export function AccountSettings() {
     : [account.timezone, ...TIMEZONES];
 
   return (
-    <>
-      <AppHeader
-        account={account}
-        onLogout={() => void logout()}
-        busy={busy}
-        activeNav="account"
-      />
-      <main id="main" className="pulse-main" tabIndex={-1}>
+    <main id="main" className="pulse-main" tabIndex={-1}>
         <div className="pulse-page-head">
           <div>
             <h1>Account &amp; reminders</h1>
@@ -385,6 +501,7 @@ export function AccountSettings() {
             </section>
 
             <ReceiptForwardingSection
+              accountId={account.id}
               bills={bills}
               onBillChanged={(savedRow) => {
                 if (!savedRow) return;
@@ -450,7 +567,27 @@ export function AccountSettings() {
                 </select>
               </div>
 
-              {bills.length > 0 && (
+              {billsError ? (
+                <div style={{ marginTop: 14 }}>
+                  <InlineRetryCard
+                    message={billsError}
+                    retrying={billsLoading}
+                    onRetry={() => void loadBillsOnly(account.id)}
+                  />
+                </div>
+              ) : billsLoading ? (
+                showBillsSkeleton ? (
+                  <div style={{ marginTop: 14 }}>
+                    <p className="pulse-eyebrow-label">Per-bill alerts</p>
+                    <SectionRowsSkeleton
+                      rows={2}
+                      testId="account-bills-skeleton"
+                      slowWait={slowBillsWait}
+                      slowLabel="Still loading per-bill alerts…"
+                    />
+                  </div>
+                ) : null
+              ) : bills.length > 0 ? (
                 <>
                   <p className="pulse-eyebrow-label">Per-bill alerts</p>
                   <ul className="pulse-bill-alert-list">
@@ -487,7 +624,7 @@ export function AccountSettings() {
                     })}
                   </ul>
                 </>
-              )}
+              ) : null}
             </section>
           </div>
 
@@ -635,6 +772,5 @@ export function AccountSettings() {
           </div>
         </div>
       </main>
-    </>
   );
 }

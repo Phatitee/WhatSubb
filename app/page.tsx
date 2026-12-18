@@ -163,15 +163,9 @@ export default function Home() {
               <span className="pulse-landing-eyebrow-dot" aria-hidden="true" />
               WHATSUBB WEB TRACKER
             </div>
-            <h1>
-              All your recurring bills,
-              <br />
-              <em>in one clear schedule</em>
-            </h1>
+            <h1>See what’s <em>due next</em></h1>
             <p className="pulse-landing-lead">
-              See monthly averages separated by currency, know your next billing
-              date, and manage every subscription from one account—without
-              linking your bank.
+              Track bills and monthly averages separately in THB and USD, without linking a bank account.
             </p>
             <div className="pulse-landing-actions">
               <a
@@ -183,13 +177,13 @@ export default function Home() {
               </a>
               <a
                 className="pulse-btn pulse-btn-surface pulse-btn-lg"
-                href="/login/"
+                href="#demo"
               >
-                Sign in
+                Try demo
               </a>
             </div>
             <p className="pulse-landing-trust">
-              No bank login required · Email code or Google sign-in · Mobile &amp; desktop web
+              Email code or Google sign-in · Mobile &amp; desktop web
             </p>
           </div>
           <Receipt />

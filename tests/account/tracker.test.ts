@@ -95,7 +95,7 @@ it("signs up, verifies, synchronizes two sessions, protects stale edits, and sig
 
     await signUpAndVerify(a, "Ploy", "tracker@example.test", "correct-horse");
     await browserExpect(
-      a.getByText("Add your first bill to see what you’ll owe each month."),
+      a.getByRole("button", { name: "Add your first bill" }),
     ).toBeVisible();
 
     await a.getByRole("button", { name: "Add bill" }).click();
@@ -173,15 +173,18 @@ it("shows loading and retry separately from an empty account and redirects to /l
 
     await signUpAndVerify(page, "Nid", "expiry@example.test", "correct-horse");
     await browserExpect(
-      page.getByText("Loading your bills…"),
+      page.getByTestId("schedule-skeleton"),
     ).toBeVisible();
+    await browserExpect(
+      page.getByTestId("schedule-skeleton"),
+    ).not.toContainText("฿");
     unblock();
     await browserExpect(
       page.getByRole("main").getByRole("alert"),
     ).toContainText("Couldn’t load your bills");
-    await page.getByRole("button", { name: "Try again" }).click();
+    await page.getByRole("button", { name: "Retry" }).click();
     await browserExpect(
-      page.getByText("Add your first bill to see what you’ll owe each month."),
+      page.getByRole("button", { name: "Add your first bill" }),
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Add bill" }).click();
