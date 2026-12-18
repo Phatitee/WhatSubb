@@ -15,6 +15,7 @@ import {
 } from "@phosphor-icons/react";
 import { MAX_DOCUMENT_BYTES } from "../lib/receipt-ocr";
 import {
+  canReviewReceipt,
   deleteDocument,
   disableReceiptAddress,
   documentContentUrl,
@@ -115,6 +116,15 @@ export function ReceiptForwardingSection({
   useEffect(() => {
     void loadInbox();
   }, [loadInbox]);
+
+  useEffect(() => {
+    if (loading) return;
+    const hash = window.location.hash;
+    if (hash !== "#receipt-inbox" && hash !== "#receipt-consent") return;
+    const target = document.getElementById(hash.slice(1));
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "start" });
+  }, [loading]);
 
   async function handleCopy() {
     if (!addressInfo?.address) return;
@@ -241,6 +251,10 @@ export function ReceiptForwardingSection({
   }
 
   async function handleScanDocument(doc: ReceiptDocumentItem) {
+    if (!ocrConsentAccepted) {
+      setError("Enable AI receipt scanning consent before scanning documents.");
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -390,7 +404,7 @@ export function ReceiptForwardingSection({
           </div> : <p role="alert" className="pulse-banner pulse-banner-alert">{addressError}</p>}
 
           {/* PDPA / AI OCR Consent switch */}
-          <div className="pulse-switch-row" style={{ marginTop: 12 }}>
+          <div id="receipt-consent" tabIndex={-1} className="pulse-switch-row" style={{ marginTop: 12 }}>
             <div className="pulse-switch-info">
               <strong>AI OCR receipt reading</strong>
               <small>
@@ -411,11 +425,14 @@ export function ReceiptForwardingSection({
           </div>
 
           {/* Receipt Inbox */}
-          <div className="pulse-inbox-header">
+          <div id="receipt-inbox" tabIndex={-1} className="pulse-inbox-header">
             <div>
               <p className="pulse-eyebrow-label" style={{ margin: 0 }}>
                 Received documents ({documents.length})
               </p>
+              <p className="pulse-section-sub">{ocrConsentAccepted
+                ? "Uploads are sent to external AI for review."
+                : "File storage only. Enable AI reading above to scan."}</p>
             </div>
             <div>
               <button
@@ -449,10 +466,7 @@ export function ReceiptForwardingSection({
             <ul className="pulse-inbox-list" aria-label="Receipt inbox">
               {documents.map((doc) => {
                 const badge = statusBadge(doc);
-                const canReview =
-                  doc.ocrStatus === "ready" &&
-                  doc.candidateId &&
-                  doc.candidateState === "awaiting_review";
+                const canReview = canReviewReceipt(doc);
                 return (
                   <li key={doc.id} className="pulse-inbox-row">
                     <div className="pulse-attach-info">
@@ -496,7 +510,7 @@ export function ReceiptForwardingSection({
                           <button
                             type="button"
                             className="pulse-btn pulse-btn-sm pulse-btn-surface"
-                            disabled={busy}
+                            disabled={busy || !ocrConsentAccepted}
                             onClick={() => void handleScanDocument(doc)}
                           >
                             <ScanIcon size={14} aria-hidden="true" />

@@ -168,3 +168,72 @@ test("the landing example, login, and app stay within a narrow dark viewport", a
     expect(cardRect.x + cardRect.width - (deleteRect.x + deleteRect.width)).toBeGreaterThanOrEqual(12);
   }
 });
+
+test("UX-39 preview dates follow the same local clock and stay in order", async ({ page }) => {
+  await mockAuth(page, false);
+  for (const [today, first, second] of [
+    ["2026-12-17", "Tomorrow · 18 Dec", "Sun · 20 Dec"],
+    ["2026-12-18", "Tomorrow · 19 Dec", "Mon · 21 Dec"],
+  ]) {
+    await page.clock.setFixedTime(new Date(today + "T10:00:00"));
+    await page.goto("/");
+    const rows = page.locator(".pulse-preview-row");
+    await expect(rows.first()).toContainText(first);
+    await expect(rows.first()).toContainText("Netflix");
+    await expect(rows.first()).toContainText("฿349.00");
+    await expect(rows.nth(1)).toContainText(second);
+    await expect(rows.nth(1)).toContainText("Spotify");
+    await expect(rows.nth(1)).toContainText("฿139.00");
+  }
+});
+
+test("UX-40 phone demo keeps the result and action below the sticky header", async ({ page }) => {
+  await mockAuth(page, false);
+  for (const [width, height] of [[390, 844], [320, 640]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const jump = page.getByRole("link", { name: "Try demo" });
+    await expect(jump).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("banner").getByRole("link", { name: "Sign in" })).toBeVisible();
+    await jump.click();
+    const amount = page.locator(".pulse-preview-summary .pulse-hero-amount");
+    await expect(amount).toContainText("฿488.00");
+    await page.getByRole("button", { name: "Try adding YouTube" }).click();
+    await expect(amount).toContainText("฿667.00");
+    const remove = page.getByRole("button", { name: "Remove YouTube" });
+    for (const control of [amount, remove, page.getByText("+฿179.00", { exact: true })]) {
+      await expect(control).toBeInViewport({ ratio: 1 });
+      const header = (await page.getByRole("banner").boundingBox())!;
+      expect((await control.boundingBox())!.y).toBeGreaterThanOrEqual(header.y + header.height);
+    }
+    await remove.click();
+    await expect(amount).toContainText("฿488.00");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+});
+
+test("UX-04 UX-31 UX-40 keep navigation and entry actions inside 320px with doubled text", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const signedIn of [false, true]) {
+    await page.unrouteAll();
+    await mockAuth(page, signedIn);
+    if (signedIn) {
+      await page.route("**/api/v1/documents", route => route.fulfill({ json: [] }));
+    }
+    await page.goto(signedIn ? "/app/bills/" : "/");
+    await expect(page.getByText(signedIn ? "0 to review" : "Try demo", { exact: true })).toBeVisible();
+    const actions = page.locator(signedIn
+      ? ".pulse-mobile-tab, .pulse-page-head .pulse-section-link, .pulse-page-head .pulse-badge"
+      : ".pulse-landing-nav-actions a, .pulse-landing-actions a, .pulse-preview-action");
+    const outside = await actions.evaluateAll(async elements => {
+      await document.fonts.ready;
+      const sizes = elements.map(el => parseFloat(getComputedStyle(el).fontSize));
+      elements.forEach((el, i) => { (el as HTMLElement).style.fontSize = sizes[i] * 2 + "px"; });
+      return elements.filter(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left < 0 || rect.right > window.innerWidth;
+      }).map(el => el.textContent);
+    });
+    expect.soft(outside).toEqual([]);
+  }
+});

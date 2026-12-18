@@ -27,6 +27,7 @@ import type { TrackerBill } from "../lib/tracker-api";
 import { AppHeader } from "./app-header";
 import {
   BillDetail,
+  SavedBillNotice,
   BillLogo,
   billDate,
   billMoney,
@@ -34,6 +35,7 @@ import {
   cycleLabel,
   type ReceiptSelection,
 } from "./bill-dashboard";
+import { ReceiptInboxLink } from "./receipt-entry";
 import { BillForm } from "./bill-form";
 import { PulseBrand } from "./pulse-brand";
 import { useSignedInPage } from "./use-bill-mutations";
@@ -54,6 +56,7 @@ export function BillsPageView() {
     stale,
     setStale,
     notice,
+    savedBill,
     error,
     setError,
     paidBanner,
@@ -64,7 +67,7 @@ export function BillsPageView() {
     markPaid,
     undoPayment,
     remove,
-  } = useSignedInPage();
+  } = useSignedInPage("confirmation");
   const [search, setSearch] = useState("");
   const [currencyFilter, setCurrencyFilter] = useState<"ALL" | Bill["currency"]>("ALL");
   const [categoryFilter, setCategoryFilter] = useState<"all" | BillCategory>("all");
@@ -193,11 +196,17 @@ export function BillsPageView() {
               {presentCurrencies.length > 0 ? ` · ${presentCurrencies.join(" & ")}` : ""}
             </p>
           </div>
+          <ReceiptInboxLink key={account.id} />
         </div>
 
-        <p role="status" className={notice ? "pulse-banner pulse-banner-notice" : "sr"}>
-          {notice}
-        </p>
+        {savedBill ? (
+          <SavedBillNotice bill={savedBill} today={today} updated={Boolean(editing)}
+            onView={(entry, trigger) => setSelectedDetail({ entry, trigger })} onEdit={openForm} />
+        ) : (
+          <p role="status" className={notice ? "pulse-banner pulse-banner-notice" : "sr"}>
+            {notice}
+          </p>
+        )}
 
         {formOpen && (
           <BillForm

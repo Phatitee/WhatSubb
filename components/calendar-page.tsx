@@ -1,8 +1,9 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
 import { isValidIsoDate } from "../lib/cycles";
 import {
+  agendaTotalsByCurrency,
   billCategory,
   calendarEntries,
   humanEntryTiming,
@@ -61,7 +62,7 @@ export function CalendarPageView() {
     markPaid,
     undoPayment,
     remove,
-  } = useSignedInPage();
+  } = useSignedInPage("trigger");
   const [month, setMonth] = useState("");
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [direction, setDirection] = useState<"next" | "previous">();
@@ -92,6 +93,20 @@ export function CalendarPageView() {
     () => entries.filter((entry) => entry.date === effectiveSelectedDate),
     [entries, effectiveSelectedDate],
   );
+
+  const dayHeading = useRef<HTMLHeadingElement>(null);
+  const dayTotals = agendaTotalsByCurrency(selectedDayEntries);
+
+  function selectDate(date: string, reveal = false) {
+    navigateMonth(monthStart(date));
+    setSelectedDate(date);
+    if (reveal && window.matchMedia("(max-width: 959px)").matches) {
+      requestAnimationFrame(() => {
+        dayHeading.current?.focus({ preventScroll: true });
+        dayHeading.current?.scrollIntoView({ block: "start", behavior: "instant" });
+      });
+    }
+  }
 
   function navigateMonth(next: string) {
     if (!month || next === month) return;
@@ -201,23 +216,27 @@ export function CalendarPageView() {
               today={today}
               entries={entries}
               selectedDate={effectiveSelectedDate}
-              onSelectDate={setSelectedDate}
+              onSelectDate={selectDate}
               direction={direction}
               onNavigate={navigateMonth}
-              onReceipt={(entry, trigger) => setReceipt({ entry, trigger })}
             />
 
             <aside className="pulse-card" aria-labelledby="pulse-selected-day-title">
               <div className="pulse-section-head">
-                <h2 id="pulse-selected-day-title" className="pulse-section-title">
+                <h2 ref={dayHeading} tabIndex={-1} id="pulse-selected-day-title" className="pulse-section-title">
                   {effectiveSelectedDate ? billDate(effectiveSelectedDate) : "Selected day"}
                 </h2>
                 <span className="pulse-badge pulse-badge-soft">
                   {selectedDayEntries.length}{" "}
-                  {selectedDayEntries.length === 1 ? "item" : "items"}
+                  {selectedDayEntries.length === 1 ? "bill" : "bills"}
                 </span>
               </div>
 
+              {dayTotals.size > 0 && (
+                <p className="pulse-day-total pulse-tabular">
+                  {[...dayTotals].map(([code, amount]) => `${billMoney(amount, code)} ${code}`).join(" · ")}
+                </p>
+              )}
               {selectedDayEntries.length > 0 ? (
                 <div className="pulse-stack">
                   {selectedDayEntries.map((entry) => {

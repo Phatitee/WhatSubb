@@ -34,10 +34,14 @@ export type LastPaymentNotice = {
   closed: boolean;
 };
 
+type SaveFocus = "confirmation" | "trigger";
+
 export function useBillMutations({
   today,
   onExpired,
+  saveFocus,
 }: {
+  saveFocus: SaveFocus;
   today: string;
   onExpired: () => void;
 }) {
@@ -46,6 +50,7 @@ export function useBillMutations({
   const [formOpen, setFormOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(false);
+  const [savedBill, setSavedBill] = useState<TrackerBill | null>(null);
   const [notice, setNotice] = useState("");
   const [paidBanner, setPaidBanner] = useState<LastPaymentNotice | null>(null);
   const [error, setError] = useState("");
@@ -60,12 +65,13 @@ export function useBillMutations({
       const target = formTrigger.current.isConnected
         ? formTrigger.current
         : addButton.current;
-      target?.focus();
+      if (!savedBill) target?.focus();
       formTrigger.current = null;
     }
-  }, [formOpen, editing]);
+  }, [formOpen, editing, savedBill]);
 
   function openForm(bill: TrackerBill | null, trigger: HTMLButtonElement) {
+    setSavedBill(null);
     formTrigger.current = trigger;
     setEditing(bill);
     setFormOpen(true);
@@ -74,6 +80,7 @@ export function useBillMutations({
   }
 
   async function mutate(action: () => Promise<void>) {
+    setSavedBill(null);
     setBusy(true);
     setError("");
     setNotice("");
@@ -128,7 +135,11 @@ export function useBillMutations({
       );
       setFormOpen(false);
       setPaidBanner(null);
-      setNotice(editing ? "Changes saved." : saved.name + " added.");
+      if (saveFocus === "confirmation") {
+        setSavedBill(saved);
+      } else {
+        setNotice(editing ? "Changes saved." : saved.name + " added.");
+      }
     });
   }
 
@@ -214,6 +225,7 @@ export function useBillMutations({
     stale,
     setStale,
     notice,
+    savedBill,
     error,
     setError,
     paidBanner,
@@ -227,7 +239,7 @@ export function useBillMutations({
   };
 }
 
-export function useSignedInPage() {
+export function useSignedInPage(saveFocus: SaveFocus) {
   const [account, setAccount] = useState<AccountProfile | null>(null);
   const [mode, setMode] = useState<"loading" | "ready" | "error">("loading");
   const [today, setToday] = useState("");
@@ -240,6 +252,7 @@ export function useSignedInPage() {
 
   const mutations = useBillMutations({
     today,
+    saveFocus,
     onExpired: () => redirectToLogin("expired"),
   });
   const { setBills, setBusy, setError } = mutations;
