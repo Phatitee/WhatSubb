@@ -3,7 +3,11 @@ import {
   clearAccountCache,
   formatUpdatedTime,
   getCachedAccountBills,
+  getCachedReceiptState,
+  getVerifiedAccount,
   setCachedAccountBills,
+  setCachedReceiptState,
+  setVerifiedAccount,
 } from "../../lib/session-cache";
 import type { TrackerBill } from "../../lib/tracker-api";
 
@@ -49,5 +53,48 @@ describe("session-cache account isolation (L02, L09)", () => {
   it("formats a last-updated timestamp as HH:MM", () => {
     const label = formatUpdatedTime(new Date(2026, 11, 17, 10, 5, 0).valueOf());
     expect(label).toMatch(/^\d{2}:\d{2}$/);
+  });
+
+  it("isolates verifiedAccount and receiptCache across accounts and clears on expiry", () => {
+    setVerifiedAccount({
+      id: "acct-a",
+      email: "a@example.test",
+      name: "Account A",
+      emailVerified: true,
+      timezone: "Asia/Bangkok",
+    });
+    setCachedReceiptState("acct-a", {
+      hasAddress: true,
+      addressInfo: {
+        address: "rcpt-a@example.local",
+        active: true,
+        verifiedSenderEmail: "a@example.test",
+        emailVerified: true,
+        ocrConsentAccepted: true,
+        ocrConsentVersion: "v1",
+        createdAt: "2026-12-17T00:00:00.000Z",
+        rotatedAt: null,
+        disabledAt: null,
+      },
+      hasDocuments: true,
+      documents: [],
+    });
+    expect(getVerifiedAccount()?.id).toBe("acct-a");
+    expect(getCachedReceiptState("acct-a")?.hasAddress).toBe(true);
+    expect(getCachedReceiptState("acct-b")).toBeNull();
+
+    // Switching verified account immediately purges prior account caches
+    setVerifiedAccount({
+      id: "acct-b",
+      email: "b@example.test",
+      name: "Account B",
+      emailVerified: true,
+      timezone: "UTC",
+    });
+    expect(getVerifiedAccount()?.id).toBe("acct-b");
+    expect(getCachedReceiptState("acct-a")).toBeNull();
+
+    clearAccountCache();
+    expect(getVerifiedAccount()).toBeNull();
   });
 });

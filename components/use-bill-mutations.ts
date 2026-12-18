@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   DEFAULT_BILL_CATEGORY,
   getNextDueDate,
@@ -10,12 +10,15 @@ import {
   clearAccountCache,
   formatUpdatedTime,
   getCachedAccountBills,
+  getVerifiedAccount,
   setCachedAccountBills,
+  setVerifiedAccount,
 } from "../lib/session-cache";
 import {
   accountBill,
   api,
   ApiError,
+  consumeReadyMeSync,
   type AccountProfile,
   type ApiSubscriptionRow,
   type PaymentRecord,
@@ -23,6 +26,9 @@ import {
 } from "../lib/tracker-api";
 import type { MarkPaidInput, MarkPaidOutcome } from "./bill-dashboard";
 import { useAppShell } from "./app-shell";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export function localToday() {
   const now = new Date();
@@ -49,12 +55,14 @@ export function useBillMutations({
   today,
   onExpired,
   accountId,
+  initialBills,
 }: {
   today: string;
   onExpired: () => void;
   accountId?: string;
+  initialBills?: TrackerBill[];
 }) {
-  const [bills, setBills] = useState<TrackerBill[]>([]);
+  const [bills, setBills] = useState<TrackerBill[]>(() => initialBills ?? []);
   const [editing, setEditing] = useState<TrackerBill | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -309,18 +317,30 @@ export function useBillMutations({
 
 export function useSignedInPage() {
   const shell = useAppShell();
-  const [account, setAccount] = useState<AccountProfile | null>(null);
-  const [authMode, setAuthMode] = useState<"checking" | "ready" | "error">("checking");
-  const [billsLoading, setBillsLoading] = useState(true);
-  const [billsRefreshing, setBillsRefreshing] = useState(false);
+  const initialAccount = getVerifiedAccount();
+  const initialCache = initialAccount
+    ? getCachedAccountBills(initialAccount.id)
+    : null;
+  const [account, setAccount] = useState<AccountProfile | null>(() => initialAccount);
+  const [authMode, setAuthMode] = useState<"checking" | "ready" | "error">(() =>
+    initialAccount ? "ready" : "checking",
+  );
+  const [billsLoading, setBillsLoading] = useState(() => !initialCache);
+  const [billsRefreshing, setBillsRefreshing] = useState(() => Boolean(initialCache));
   const [billsError, setBillsError] = useState("");
   const [refreshError, setRefreshError] = useState("");
-  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
-  const [today, setToday] = useState("");
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(
+    () => initialCache?.updatedAt ?? null,
+  );
+  const [today, setToday] = useState(() =>
+    initialAccount && typeof window !== "undefined" ? localToday() : "",
+  );
   const channel = useRef<BroadcastChannel | null>(null);
   const loadInFlightRef = useRef(false);
   const revisionRef = useRef(0);
-  const accountIdRef = useRef<string | null>(null);
+  const accountIdRef = useRef<string | null>(initialAccount?.id ?? null);
+  const preVerifiedAccountRef = useRef<AccountProfile | null>(null);
+  const signingOutRef = useRef(false);
 
   const redirectToLogin = useCallback(
     (reason?: string) => {
@@ -336,12 +356,15 @@ export function useSignedInPage() {
 
   const mutations = useBillMutations({
     today,
-    onExpired: () => redirectToLogin("expired"),
+    onExpired: () => {
+      if (!signingOutRef.current) redirectToLogin("expired");
+    },
     accountId: account?.id,
+    initialBills: initialCache?.bills,
   });
   const { setBills, setBusy, setError } = mutations;
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (preVerified?: AccountProfile | null) => {
     if (loadInFlightRef.current) return;
     loadInFlightRef.current = true;
     const rev = ++revisionRef.current;
@@ -349,41 +372,44 @@ export function useSignedInPage() {
     setBillsError("");
     setRefreshError("");
 
-    let verifiedAccount: AccountProfile | null = null;
-    try {
-      const meRes = await api("/me");
-      const me = (await meRes.json()) as Partial<AccountProfile>;
-      if (!me.id || !me.email) throw Error();
-      if (rev !== revisionRef.current) return;
-      verifiedAccount = {
-        id: me.id,
-        email: me.email,
-        name: me.name || me.email.split("@")[0],
-        emailVerified: Boolean(me.emailVerified),
-        timezone: me.timezone || "Asia/Bangkok",
-        remindersEnabled: me.remindersEnabled ?? true,
-      };
-      if (accountIdRef.current && accountIdRef.current !== verifiedAccount.id) {
-        clearAccountCache();
-        setBills([]);
-        setLastUpdatedAt(null);
+    let verifiedAccount: AccountProfile | null = preVerified ?? null;
+    if (!verifiedAccount) {
+      try {
+        const meRes = await api("/me");
+        const me = (await meRes.json()) as Partial<AccountProfile>;
+        if (!me.id || !me.email) throw Error();
+        if (rev !== revisionRef.current) return;
+        verifiedAccount = {
+          id: me.id,
+          email: me.email,
+          name: me.name || me.email.split("@")[0],
+          emailVerified: Boolean(me.emailVerified),
+          timezone: me.timezone || "Asia/Bangkok",
+          remindersEnabled: me.remindersEnabled ?? true,
+        };
+        if (accountIdRef.current && accountIdRef.current !== verifiedAccount.id) {
+          clearAccountCache();
+          setBills([]);
+          setLastUpdatedAt(null);
+        }
+        accountIdRef.current = verifiedAccount.id;
+        setVerifiedAccount(verifiedAccount);
+        setAccount(verifiedAccount);
+        setAuthMode("ready");
+      } catch (e) {
+        if (rev !== revisionRef.current) return;
+        if (e instanceof ApiError && (e.status === 401 || e.status === 404)) {
+          redirectToLogin(accountIdRef.current ? "expired" : undefined);
+        } else {
+          clearAccountCache();
+          shell?.clearAccount();
+          setAccount(null);
+          setBills([]);
+          setAuthMode("error");
+        }
+        loadInFlightRef.current = false;
+        return;
       }
-      accountIdRef.current = verifiedAccount.id;
-      setAccount(verifiedAccount);
-      setAuthMode("ready");
-    } catch (e) {
-      if (rev !== revisionRef.current) return;
-      if (e instanceof ApiError && (e.status === 401 || e.status === 404)) {
-        redirectToLogin(accountIdRef.current ? "expired" : undefined);
-      } else {
-        clearAccountCache();
-        shell?.clearAccount();
-        setAccount(null);
-        setBills([]);
-        setAuthMode("error");
-      }
-      loadInFlightRef.current = false;
-      return;
     }
 
     // L09: For the same authenticated account, retain valid cached data while refreshing
@@ -434,9 +460,32 @@ export function useSignedInPage() {
     }
   }, [redirectToLogin, setBills, setError]);
 
+  // If the early HTML bootstrap already verified /api/v1/me before hydration,
+  // hydrate account + same-account cached bills synchronously before first paint.
+  useIsomorphicLayoutEffect(() => {
+    if (accountIdRef.current) return;
+    const ready = consumeReadyMeSync();
+    if (!ready) return;
+    preVerifiedAccountRef.current = ready;
+    accountIdRef.current = ready.id;
+    setVerifiedAccount(ready);
+    setAccount(ready);
+    setAuthMode("ready");
+    setToday(localToday());
+    const cached = getCachedAccountBills(ready.id);
+    if (cached) {
+      setBills(cached.bills);
+      setLastUpdatedAt(cached.updatedAt);
+      setBillsLoading(false);
+      setBillsRefreshing(true);
+    }
+  }, [setBills]);
+
   useEffect(() => {
     setToday(localToday());
-    void loadAll();
+    const preVerified = preVerifiedAccountRef.current;
+    preVerifiedAccountRef.current = null;
+    void loadAll(preVerified);
     const bus =
       typeof BroadcastChannel === "function"
         ? new BroadcastChannel("whatsubb.session")
@@ -460,6 +509,7 @@ export function useSignedInPage() {
   }, [loadAll, setBills, shell]);
 
   const logout = useCallback(async () => {
+    signingOutRef.current = true;
     setBusy(true);
     try {
       await api("/auth/logout", "POST");
@@ -470,6 +520,7 @@ export function useSignedInPage() {
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) redirectToLogin();
       else {
+        signingOutRef.current = false;
         setError("Couldn’t sign out. Try again.");
         setBusy(false);
       }

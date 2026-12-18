@@ -37,6 +37,10 @@ import {
   type ReceiptDocumentItem,
   type ReceiptMetrics,
 } from "../lib/receipts-api";
+import {
+  getCachedReceiptState,
+  setCachedReceiptState,
+} from "../lib/session-cache";
 import { ApiError, type ApiSubscriptionRow, type TrackerBill } from "../lib/tracker-api";
 import {
   ActionLabel,
@@ -74,20 +78,35 @@ function statusBadge(doc: ReceiptDocumentItem, isScanningLocally: boolean): {
 }
 
 export function ReceiptForwardingSection({
+  accountId,
   bills,
   onBillChanged,
 }: {
+  accountId: string;
   bills: readonly TrackerBill[];
   onBillChanged: (row: ApiSubscriptionRow | null) => void;
 }) {
-  const [addressInfo, setAddressInfo] = useState<ReceiptAddressInfo | null>(null);
-  const [documents, setDocuments] = useState<ReceiptDocumentItem[]>([]);
-  const [metrics, setMetrics] = useState<ReceiptMetrics | null>(null);
-  const [addressLoading, setAddressLoading] = useState(true);
-  const [docsLoading, setDocsLoading] = useState(true);
+  const initialReceipt = getCachedReceiptState(accountId);
+  const [addressInfo, setAddressInfo] = useState<ReceiptAddressInfo | null>(
+    () => initialReceipt?.addressInfo ?? null,
+  );
+  const [documents, setDocuments] = useState<ReceiptDocumentItem[]>(
+    () => initialReceipt?.documents ?? [],
+  );
+  const [metrics, setMetrics] = useState<ReceiptMetrics | null>(
+    () => initialReceipt?.metrics ?? null,
+  );
+  const [addressLoading, setAddressLoading] = useState(
+    () => !(initialReceipt?.hasAddress),
+  );
+  const [docsLoading, setDocsLoading] = useState(
+    () => !(initialReceipt?.hasDocuments),
+  );
   const [addressError, setAddressError] = useState("");
   const [inboxError, setInboxError] = useState("");
-  const [ocrConsentAccepted, setOcrConsentAccepted] = useState(false);
+  const [ocrConsentAccepted, setOcrConsentAccepted] = useState(
+    () => initialReceipt?.addressInfo?.ocrConsentAccepted ?? false,
+  );
   const [addressBusy, setAddressBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [busyDocs, setBusyDocs] = useState<Record<string, "scanning" | "reviewing" | "deleting">>({});
@@ -98,33 +117,40 @@ export function ReceiptForwardingSection({
   const [reviewCandidate, setReviewCandidate] = useState<ReceiptCandidate | null>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const docsLoadInFlightRef = useRef(false);
-  const prevStatusRef = useRef<Map<string, ReceiptDocumentItem["ocrStatus"]>>(new Map());
+  const prevStatusRef = useRef<Map<string, ReceiptDocumentItem["ocrStatus"]>>(
+    new Map((initialReceipt?.documents ?? []).map((doc) => [doc.id, doc.ocrStatus])),
+  );
 
   const showAddressSkeleton = useDelayedVisible(addressLoading, 250);
   const showDocsSkeleton = useDelayedVisible(docsLoading, 250);
   const slowDocsWait = useSlowWait(docsLoading, 5000);
 
   const loadAddress = useCallback(async () => {
-    setAddressLoading(true);
+    const cached = getCachedReceiptState(accountId);
+    if (!cached?.hasAddress) setAddressLoading(true);
     try {
       const addr = await fetchReceiptAddress();
       setAddressInfo(addr);
       setOcrConsentAccepted(addr.ocrConsentAccepted);
       setAddressError("");
+      setCachedReceiptState(accountId, { addressInfo: addr, hasAddress: true });
     } catch (err) {
-      setAddressInfo(null);
-      setAddressError(receiptActionError(err, "Couldn’t load your forwarding address."));
-      const consent = await fetchOcrConsent().catch(() => null);
-      if (consent) setOcrConsentAccepted(consent.ocrConsentAccepted);
+      if (!cached?.hasAddress) {
+        setAddressInfo(null);
+        setAddressError(receiptActionError(err, "Couldn’t load your forwarding address."));
+        const consent = await fetchOcrConsent().catch(() => null);
+        if (consent) setOcrConsentAccepted(consent.ocrConsentAccepted);
+      }
     } finally {
       setAddressLoading(false);
     }
-  }, []);
+  }, [accountId]);
 
   const loadDocs = useCallback(async () => {
     if (docsLoadInFlightRef.current) return;
     docsLoadInFlightRef.current = true;
-    setDocsLoading(true);
+    const cached = getCachedReceiptState(accountId);
+    if (!cached?.hasDocuments) setDocsLoading(true);
     try {
       const [docsRes, statsRes] = await Promise.allSettled([
         listDocuments(),
@@ -133,15 +159,22 @@ export function ReceiptForwardingSection({
       if (docsRes.status === "fulfilled") {
         setDocuments(docsRes.value);
         setInboxError("");
-      } else {
+        setCachedReceiptState(accountId, {
+          documents: docsRes.value,
+          hasDocuments: true,
+          metrics: statsRes.status === "fulfilled" ? statsRes.value : undefined,
+        });
+      } else if (!cached?.hasDocuments) {
         setInboxError("Couldn’t load your received documents.");
       }
-      setMetrics(statsRes.status === "fulfilled" ? statsRes.value : null);
+      if (statsRes.status === "fulfilled") {
+        setMetrics(statsRes.value);
+      }
     } finally {
       setDocsLoading(false);
       docsLoadInFlightRef.current = false;
     }
-  }, []);
+  }, [accountId]);
 
   useEffect(() => {
     void loadAddress();
@@ -195,6 +228,7 @@ export function ReceiptForwardingSection({
     try {
       const updated = await rotateReceiptAddress();
       setAddressInfo(updated);
+      setCachedReceiptState(accountId, { addressInfo: updated, hasAddress: true });
       setNotice("Generated a new forwarding address. The previous address is now disabled.");
     } catch (err) {
       setError(receiptActionError(err, "Couldn’t rotate your forwarding address. Try again."));
@@ -213,6 +247,7 @@ export function ReceiptForwardingSection({
         ? await disableReceiptAddress()
         : await enableReceiptAddress();
       setAddressInfo(updated);
+      setCachedReceiptState(accountId, { addressInfo: updated, hasAddress: true });
       setNotice(
         updated.active
           ? "Email receipt forwarding enabled."
@@ -233,6 +268,11 @@ export function ReceiptForwardingSection({
     try {
       const updated = await setOcrConsent(next);
       setOcrConsentAccepted(updated.ocrConsentAccepted);
+      if (addressInfo) {
+        const nextAddr = { ...addressInfo, ocrConsentAccepted: updated.ocrConsentAccepted };
+        setAddressInfo(nextAddr);
+        setCachedReceiptState(accountId, { addressInfo: nextAddr, hasAddress: true });
+      }
       setNotice(
         next
           ? "AI receipt scanning enabled. Forwarded and uploaded receipts will be read for your review."
@@ -265,7 +305,11 @@ export function ReceiptForwardingSection({
     try {
       const runOcr = ocrConsentAccepted;
       const doc = await uploadDocumentFile(file, { runOcr });
-      setDocuments((prev) => [doc, ...prev]);
+      setDocuments((prev) => {
+        const next = [doc, ...prev];
+        setCachedReceiptState(accountId, { documents: next, hasDocuments: true });
+        return next;
+      });
       if (doc.ocrStatus === "ready" && doc.candidateId) {
         const cand = await getCandidate(doc.candidateId);
         setReviewCandidate(cand);
@@ -317,7 +361,11 @@ export function ReceiptForwardingSection({
     setNotice("");
     try {
       const updated = await triggerDocumentExtract(doc.id);
-      setDocuments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      setDocuments((prev) => {
+        const next = prev.map((d) => (d.id === updated.id ? updated : d));
+        setCachedReceiptState(accountId, { documents: next, hasDocuments: true });
+        return next;
+      });
       if (updated.ocrStatus === "ready" && updated.candidateId) {
         const cand = await getCandidate(updated.candidateId);
         setReviewCandidate(cand);
@@ -358,7 +406,11 @@ export function ReceiptForwardingSection({
     setNotice("");
     try {
       await deleteDocument(doc.id);
-      setDocuments((prev) => prev.filter((item) => item.id !== doc.id));
+      setDocuments((prev) => {
+        const next = prev.filter((item) => item.id !== doc.id);
+        setCachedReceiptState(accountId, { documents: next, hasDocuments: true });
+        return next;
+      });
       setNotice(`Deleted ${doc.originalFilename}.`);
     } catch (err) {
       setError(receiptActionError(err, "Couldn’t delete this document."));
@@ -496,7 +548,10 @@ export function ReceiptForwardingSection({
             bill fields for your review.
           </small>
         </div>
-        <label className="pulse-toggle">
+        <label
+          className="pulse-toggle"
+          data-hydrating={addressLoading || undefined}
+        >
           <input
             type="checkbox"
             aria-label="Allow AI OCR receipt reading"
@@ -512,7 +567,7 @@ export function ReceiptForwardingSection({
       <div className="pulse-inbox-header">
         <div>
           <p className="pulse-eyebrow-label" style={{ margin: 0 }}>
-            Received documents ({documents.length})
+            {docsLoading ? "Received documents" : `Received documents (${documents.length})`}
           </p>
         </div>
         <div>

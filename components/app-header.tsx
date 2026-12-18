@@ -47,7 +47,10 @@ type IndicatorRect = {
   animate: boolean;
 };
 
-function useSlidingNavIndicator(activeNav: AppNavTab) {
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+function useSlidingNavIndicator(activeNav: AppNavTab, visible = true) {
   const containerRef = useRef<HTMLElement>(null);
   const itemRefs = useRef<Record<string, HTMLAnchorElement | null>>({});
   const activeNavRef = useRef<AppNavTab>(activeNav);
@@ -83,7 +86,8 @@ function useSlidingNavIndicator(activeNav: AppNavTab) {
 
   // Update indicator when activeNav changes. Animate ONLY when transitioning between
   // tabs after initial mount (never on direct URL load, resize, or font swap).
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
+    if (!visible) return;
     const target = measureKey(activeNav);
     const navChanged = prevNavRef.current !== activeNav;
     prevNavRef.current = activeNav;
@@ -96,11 +100,12 @@ function useSlidingNavIndicator(activeNav: AppNavTab) {
       ready: true,
       animate: shouldAnimate,
     });
-  }, [activeNav, measureKey]);
+  }, [activeNav, visible, measureKey]);
 
   // Keep indicator pixel-aligned across resize, responsive breakpoint changes,
   // 200% text scaling, and webfont swap — always snapping without a spurious slide.
   useEffect(() => {
+    if (!visible) return;
     const syncWithoutAnimation = () => {
       const target = measureKey(activeNavRef.current);
       if (!target) return;
@@ -142,7 +147,7 @@ function useSlidingNavIndicator(activeNav: AppNavTab) {
       window.removeEventListener("resize", syncWithoutAnimation);
       observer?.disconnect();
     };
-  }, [measureKey]);
+  }, [visible, measureKey]);
 
   return { containerRef, itemRefs, indicator };
 }
@@ -155,20 +160,23 @@ export function AppHeader({
   onAdd,
   addButton,
   addDisabled,
+  authError,
 }: {
-  account: AccountProfile;
+  account: AccountProfile | null;
   onLogout: () => void;
   busy?: boolean;
   activeNav?: AppNavTab;
   onAdd?: MouseEventHandler<HTMLButtonElement>;
   addButton?: Ref<HTMLButtonElement>;
   addDisabled?: boolean;
+  authError?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const desktopNav = useSlidingNavIndicator(activeNav);
-  const mobileNav = useSlidingNavIndicator(activeNav);
+  const showNav = !authError;
+  const desktopNav = useSlidingNavIndicator(activeNav, showNav);
+  const mobileNav = useSlidingNavIndicator(activeNav, showNav);
 
   // Close profile menu whenever route changes
   useEffect(() => {
@@ -205,115 +213,129 @@ export function AppHeader({
         <div className="pulse-header-inner">
           <PulseBrand href="/app/" label="WhatSubb home" />
 
-          <nav
-            ref={desktopNav.containerRef}
-            className="pulse-desktop-tabs"
-            aria-label="Primary"
-            data-indicator-active={desktopNav.indicator.ready || undefined}
-          >
-            <span
-              className="pulse-nav-indicator"
-              aria-hidden="true"
-              data-ready={desktopNav.indicator.ready || undefined}
-              data-animate={desktopNav.indicator.animate || undefined}
-              style={{
-                transform: `translate3d(${desktopNav.indicator.x}px, ${desktopNav.indicator.y}px, 0)`,
-                width: `${desktopNav.indicator.width}px`,
-                height: `${desktopNav.indicator.height}px`,
-              }}
-            />
-            {NAV_ITEMS.map((item) => (
-              <Link
-                key={item.key}
-                ref={(el) => {
-                  desktopNav.itemRefs.current[item.key] = el;
+          {showNav ? (
+            <nav
+              ref={desktopNav.containerRef}
+              className="pulse-desktop-tabs"
+              aria-label="Primary"
+              data-indicator-active={desktopNav.indicator.ready || undefined}
+            >
+              <span
+                className="pulse-nav-indicator"
+                aria-hidden="true"
+                data-ready={desktopNav.indicator.ready || undefined}
+                data-animate={desktopNav.indicator.animate || undefined}
+                style={{
+                  transform: `translate3d(${desktopNav.indicator.x}px, ${desktopNav.indicator.y}px, 0)`,
+                  width: `${desktopNav.indicator.width}px`,
+                  height: `${desktopNav.indicator.height}px`,
                 }}
-                href={item.href}
-                className="pulse-tab"
-                aria-current={activeNav === item.key ? "page" : undefined}
-              >
-                {item.label}
-              </Link>
-            ))}
-          </nav>
+              />
+              {NAV_ITEMS.map((item) => (
+                <Link
+                  key={item.key}
+                  ref={(el) => {
+                    desktopNav.itemRefs.current[item.key] = el;
+                  }}
+                  href={item.href}
+                  className="pulse-tab"
+                  aria-current={activeNav === item.key ? "page" : undefined}
+                >
+                  {item.label}
+                </Link>
+              ))}
+            </nav>
+          ) : (
+            <div />
+          )}
 
           <div className="pulse-header-actions">
-            <div className="pulse-account-menu" ref={menuRef}>
-              <button
-                ref={triggerRef}
-                type="button"
-                className="pulse-account-trigger"
-                aria-haspopup="menu"
-                aria-expanded={open}
-                onClick={() => setOpen((value) => !value)}
-              >
-                <span className="pulse-avatar" aria-hidden="true">
-                  {userInitials(account.name)}
-                </span>
-                <span className="pulse-account-name">{account.name}</span>
-                <CaretDownIcon
-                  size={13}
-                  aria-hidden="true"
-                  className={open ? "pulse-caret-open" : undefined}
-                />
-              </button>
-              {open && (
-                <div className="pulse-account-dropdown" role="menu">
-                  <div className="pulse-account-meta">
-                    <strong>{account.name}</strong>
-                    <span>{account.email}</span>
+            {account ? (
+              <div className="pulse-account-menu" ref={menuRef}>
+                <button
+                  ref={triggerRef}
+                  type="button"
+                  className="pulse-account-trigger"
+                  aria-haspopup="menu"
+                  aria-expanded={open}
+                  onClick={() => setOpen((value) => !value)}
+                >
+                  <span className="pulse-avatar" aria-hidden="true">
+                    {userInitials(account.name)}
+                  </span>
+                  <span className="pulse-account-name">{account.name}</span>
+                  <CaretDownIcon
+                    size={13}
+                    aria-hidden="true"
+                    className={open ? "pulse-caret-open" : undefined}
+                  />
+                </button>
+                {open && (
+                  <div className="pulse-account-dropdown" role="menu">
+                    <div className="pulse-account-meta">
+                      <strong>{account.name}</strong>
+                      <span>{account.email}</span>
+                    </div>
+                    <Link
+                      href="/app/bills/"
+                      role="menuitem"
+                      className="pulse-account-item"
+                      onClick={() => setOpen(false)}
+                    >
+                      <ListBulletsIcon size={17} aria-hidden="true" />
+                      All bills
+                    </Link>
+                    <Link
+                      href="/app/calendar/"
+                      role="menuitem"
+                      className="pulse-account-item"
+                      onClick={() => setOpen(false)}
+                    >
+                      <CalendarBlankIcon size={17} aria-hidden="true" />
+                      Full calendar
+                    </Link>
+                    <Link
+                      href="/app/account/"
+                      role="menuitem"
+                      className="pulse-account-item"
+                      onClick={() => setOpen(false)}
+                    >
+                      <GearSixIcon size={17} aria-hidden="true" />
+                      Account &amp; reminders
+                    </Link>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="pulse-account-item pulse-account-item-danger"
+                      disabled={busy}
+                      onClick={() => {
+                        setOpen(false);
+                        onLogout();
+                      }}
+                    >
+                      <SignOutIcon size={17} aria-hidden="true" />
+                      Sign out
+                    </button>
                   </div>
-                  <Link
-                    href="/app/bills/"
-                    role="menuitem"
-                    className="pulse-account-item"
-                    onClick={() => setOpen(false)}
-                  >
-                    <ListBulletsIcon size={17} aria-hidden="true" />
-                    All bills
-                  </Link>
-                  <Link
-                    href="/app/calendar/"
-                    role="menuitem"
-                    className="pulse-account-item"
-                    onClick={() => setOpen(false)}
-                  >
-                    <CalendarBlankIcon size={17} aria-hidden="true" />
-                    Full calendar
-                  </Link>
-                  <Link
-                    href="/app/account/"
-                    role="menuitem"
-                    className="pulse-account-item"
-                    onClick={() => setOpen(false)}
-                  >
-                    <GearSixIcon size={17} aria-hidden="true" />
-                    Account &amp; reminders
-                  </Link>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="pulse-account-item pulse-account-item-danger"
-                    disabled={busy}
-                    onClick={() => {
-                      setOpen(false);
-                      onLogout();
-                    }}
-                  >
-                    <SignOutIcon size={17} aria-hidden="true" />
-                    Sign out
-                  </button>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            ) : authError ? (
+              <a className="pulse-btn pulse-btn-sm pulse-btn-surface" href="/login/">
+                Sign in
+              </a>
+            ) : null}
 
-            {onAdd && (
+            {showNav && (
               <button
                 type="button"
                 className="pulse-add-cta"
                 ref={addButton}
-                disabled={addDisabled}
-                onClick={onAdd}
+                disabled={Boolean(account && addDisabled)}
+                aria-disabled={!account || Boolean(addDisabled) || undefined}
+                onClick={(event) => {
+                  if (!account) return;
+                  onAdd?.(event);
+                }}
               >
                 <PlusIcon size={18} weight="bold" aria-hidden="true" />
                 <span className="pulse-add-label">Add bill</span>
@@ -323,39 +345,41 @@ export function AppHeader({
         </div>
       </header>
 
-      <div className="pulse-mobile-nav-wrap">
-        <nav
-          ref={mobileNav.containerRef}
-          className="pulse-mobile-nav"
-          aria-label="Mobile navigation"
-          data-indicator-active={mobileNav.indicator.ready || undefined}
-        >
-          <span
-            className="pulse-nav-indicator"
-            aria-hidden="true"
-            data-ready={mobileNav.indicator.ready || undefined}
-            data-animate={mobileNav.indicator.animate || undefined}
-            style={{
-              transform: `translate3d(${mobileNav.indicator.x}px, ${mobileNav.indicator.y}px, 0)`,
-              width: `${mobileNav.indicator.width}px`,
-              height: `${mobileNav.indicator.height}px`,
-            }}
-          />
-          {NAV_ITEMS.map((item) => (
-            <Link
-              key={item.key}
-              ref={(el) => {
-                mobileNav.itemRefs.current[item.key] = el;
+      {showNav && (
+        <div className="pulse-mobile-nav-wrap">
+          <nav
+            ref={mobileNav.containerRef}
+            className="pulse-mobile-nav"
+            aria-label="Mobile navigation"
+            data-indicator-active={mobileNav.indicator.ready || undefined}
+          >
+            <span
+              className="pulse-nav-indicator"
+              aria-hidden="true"
+              data-ready={mobileNav.indicator.ready || undefined}
+              data-animate={mobileNav.indicator.animate || undefined}
+              style={{
+                transform: `translate3d(${mobileNav.indicator.x}px, ${mobileNav.indicator.y}px, 0)`,
+                width: `${mobileNav.indicator.width}px`,
+                height: `${mobileNav.indicator.height}px`,
               }}
-              href={item.href}
-              className="pulse-mobile-tab"
-              aria-current={activeNav === item.key ? "page" : undefined}
-            >
-              {item.label}
-            </Link>
-          ))}
-        </nav>
-      </div>
+            />
+            {NAV_ITEMS.map((item) => (
+              <Link
+                key={item.key}
+                ref={(el) => {
+                  mobileNav.itemRefs.current[item.key] = el;
+                }}
+                href={item.href}
+                className="pulse-mobile-tab"
+                aria-current={activeNav === item.key ? "page" : undefined}
+              >
+                {item.label}
+              </Link>
+            ))}
+          </nav>
+        </div>
+      )}
     </>
   );
 }

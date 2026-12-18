@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TrashIcon, WarningIcon } from "@phosphor-icons/react";
 import {
   formatMinorUnits,
@@ -11,12 +11,15 @@ import {
 import {
   clearAccountCache,
   getCachedAccountBills,
+  getVerifiedAccount,
   setCachedAccountBills,
+  setVerifiedAccount,
 } from "../lib/session-cache";
 import {
   accountBill,
   api,
   ApiError,
+  consumeReadyMeSync,
   type AccountProfile,
   type TrackerBill,
 } from "../lib/tracker-api";
@@ -29,6 +32,9 @@ import {
   useSlowWait,
 } from "./loading-ui";
 import { ReceiptForwardingSection } from "./receipt-forwarding";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 const TIMEZONES = [
   "Asia/Bangkok",
@@ -59,15 +65,25 @@ function userInitials(name: string): string {
 
 export function AccountSettings() {
   const shell = useAppShell();
-  const [account, setAccount] = useState<AccountProfile | null>(null);
-  const [mode, setMode] = useState<"loading" | "ready" | "error">("loading");
-  const [bills, setBills] = useState<TrackerBill[]>([]);
-  const [billsLoading, setBillsLoading] = useState(true);
+  const initialAccount = getVerifiedAccount();
+  const initialBillsCache = initialAccount
+    ? getCachedAccountBills(initialAccount.id)
+    : null;
+  const [account, setAccount] = useState<AccountProfile | null>(() => initialAccount);
+  const [mode, setMode] = useState<"loading" | "ready" | "error">(() =>
+    initialAccount ? "ready" : "loading",
+  );
+  const [bills, setBills] = useState<TrackerBill[]>(
+    () => initialBillsCache?.bills ?? [],
+  );
+  const [billsLoading, setBillsLoading] = useState(() => !initialBillsCache);
   const [billsError, setBillsError] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [today, setToday] = useState("");
+  const [today, setToday] = useState(() =>
+    initialAccount && typeof window !== "undefined" ? localToday() : "",
+  );
 
   // C-19 explicit deletion confirmations
   const [confirmDataOpen, setConfirmDataOpen] = useState(false);
@@ -78,7 +94,8 @@ export function AccountSettings() {
   const channel = useRef<BroadcastChannel | null>(null);
   const loadInFlightRef = useRef(false);
   const billsInFlightRef = useRef(false);
-  const accountIdRef = useRef<string | null>(null);
+  const accountIdRef = useRef<string | null>(initialAccount?.id ?? null);
+  const preVerifiedAccountRef = useRef<AccountProfile | null>(null);
 
   const showAuthChecking = useDelayedVisible(mode === "loading", 250);
   const slowAuthChecking = useSlowWait(mode === "loading", 5000);
@@ -146,14 +163,16 @@ export function AccountSettings() {
         setBills([]);
       }
       accountIdRef.current = me.id;
-      setAccount({
+      const verified: AccountProfile = {
         id: me.id,
         email: me.email,
         name: me.name || me.email.split("@")[0],
         emailVerified: Boolean(me.emailVerified),
         timezone: me.timezone || "Asia/Bangkok",
         remindersEnabled: me.remindersEnabled ?? true,
-      });
+      };
+      setVerifiedAccount(verified);
+      setAccount(verified);
       setMode("ready");
       loadInFlightRef.current = false;
       // L06: load bills independently so profile & preferences appear immediately
@@ -172,9 +191,33 @@ export function AccountSettings() {
     }
   }, [loadBillsOnly, redirectToLogin, shell]);
 
+  // Synchronously promote already-verified bootstrap /me before first paint on reload
+  useIsomorphicLayoutEffect(() => {
+    if (accountIdRef.current) return;
+    const ready = consumeReadyMeSync();
+    if (!ready) return;
+    preVerifiedAccountRef.current = ready;
+    accountIdRef.current = ready.id;
+    setVerifiedAccount(ready);
+    setAccount(ready);
+    setMode("ready");
+    setToday(localToday());
+    const cached = getCachedAccountBills(ready.id);
+    if (cached) {
+      setBills(cached.bills);
+      setBillsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     setToday(localToday());
-    void loadAll();
+    const preVerified = preVerifiedAccountRef.current;
+    preVerifiedAccountRef.current = null;
+    if (preVerified) {
+      void loadBillsOnly(preVerified.id);
+    } else {
+      void loadAll();
+    }
     const bus =
       typeof BroadcastChannel === "function"
         ? new BroadcastChannel("whatsubb.session")
@@ -237,11 +280,13 @@ export function AccountSettings() {
     try {
       const res = await api("/me", "PATCH", patch);
       const updated = (await res.json()) as AccountProfile;
-      setAccount({
+      const nextProfile: AccountProfile = {
         ...previous,
         timezone: updated.timezone || previous.timezone,
         remindersEnabled: updated.remindersEnabled ?? previous.remindersEnabled,
-      });
+      };
+      setVerifiedAccount(nextProfile);
+      setAccount(nextProfile);
       setNotice(
         patch.remindersEnabled !== undefined
           ? patch.remindersEnabled
@@ -463,6 +508,7 @@ export function AccountSettings() {
             </section>
 
             <ReceiptForwardingSection
+              accountId={account.id}
               bills={bills}
               onBillChanged={(savedRow) => {
                 if (!savedRow) return;

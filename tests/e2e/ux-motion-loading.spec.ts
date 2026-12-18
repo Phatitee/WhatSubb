@@ -683,4 +683,286 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     await expect(page.locator(".pulse-mobile-nav .pulse-nav-indicator")).not.toHaveAttribute("data-animate", "true");
     await assertIndicatorAligned(".pulse-mobile-nav", ".pulse-mobile-tab");
   });
+
+  test("[M04, L09] frame-sampling anti-flicker: tab clicks and reloads never paint a blank/flash frame or jump the center nav bar", async ({
+    page,
+  }) => {
+    await freezeDec17(page);
+    // Use realistic 60ms API latency so any missing sync-cache / loading blank frame is caught deterministically
+    await page.route("**/api/v1/me", async (route) => {
+      await new Promise((r) => setTimeout(r, 60));
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(ACCOUNT_A) });
+    });
+    await page.route("**/api/v1/subscriptions", async (route) => {
+      await new Promise((r) => setTimeout(r, 60));
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(FIXTURE_A_BILLS) });
+    });
+    await page.route("**/api/v1/receipt-address", async (route) => {
+      await new Promise((r) => setTimeout(r, 40));
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          address: "rcpt-1111@receipts.whatsubb.test",
+          active: true,
+          verifiedSenderEmail: ACCOUNT_A.email,
+          emailVerified: true,
+          ocrConsentAccepted: true,
+          ocrConsentVersion: "v1-2026-12",
+          createdAt: "2026-12-17T06:00:00.000Z",
+          rotatedAt: null,
+          disabledAt: null,
+        }),
+      });
+    });
+    await page.route("**/api/v1/documents*", async (route) => {
+      await new Promise((r) => setTimeout(r, 40));
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            id: "doc-ready",
+            subscriptionId: null,
+            subscriptionName: null,
+            inboundDeliveryId: null,
+            source: "email",
+            originalFilename: "melody.pdf",
+            mimeType: "application/pdf",
+            sizeBytes: 12000,
+            sha256: "a".repeat(64),
+            ocrStatus: "ready",
+            ocrErrorCode: null,
+            ocrErrorMessage: null,
+            candidateId: "cand-1",
+            candidateState: "awaiting_review",
+            createdAt: "2026-12-17T06:05:00.000Z",
+          },
+        ]),
+      });
+    });
+    await page.route("**/api/v1/receipts/metrics", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          decisionsCount: 0,
+          confirmedCount: 0,
+          skippedCount: 0,
+          totalFieldsReviewed: 0,
+          editedFieldsCount: 0,
+          fixRate: null,
+          byField: {},
+        }),
+      });
+    });
+
+    async function measureFramesNonCanvasPct(framesB64: string[]): Promise<number[]> {
+      if (framesB64.length === 0) return [];
+      const analyzer = await page.context().newPage();
+      try {
+        return await analyzer.evaluate(async (frames: string[]) => {
+          const canvas = document.createElement("canvas");
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return [];
+          const out: number[] = [];
+          for (const b64 of frames) {
+            const img = new Image();
+            img.src = "data:image/png;base64," + b64;
+            await img.decode();
+            canvas.width = img.width;
+            canvas.height = img.height;
+            ctx.drawImage(img, 0, 0);
+            const bandY = 72;
+            const bandH = Math.max(10, img.height - 160);
+            const { data } = ctx.getImageData(0, bandY, img.width, bandH);
+            let total = 0;
+            let nonCanvas = 0;
+            for (let i = 0; i < data.length; i += 32) {
+              const r = data[i];
+              const g = data[i + 1];
+              const b = data[i + 2];
+              total++;
+              const isCanvas =
+                Math.abs(r - 245) <= 6 && Math.abs(g - 247) <= 6 && Math.abs(b - 244) <= 6;
+              const isWhite = r >= 250 && g >= 250 && b >= 250;
+              if (!isCanvas && !isWhite) nonCanvas++;
+            }
+            out.push(total > 0 ? (100 * nonCanvas) / total : 0);
+          }
+          return out;
+        }, framesB64);
+      } finally {
+        await analyzer.close();
+      }
+    }
+
+    // 1. Desktop 1440x900: load Schedule, then sample EVERY composited frame + rAF across all tab clicks
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/app/");
+    await expect(page.getByRole("region", { name: "Monthly average" })).toContainText("฿1,738.00");
+
+    // Warm Account once so return visits also test cached receipt section stability
+    await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Account" }).click();
+    await expect(page.getByTestId("receipt-forwarding-address")).toBeVisible();
+    await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Schedule" }).click();
+    await expect(page.getByRole("region", { name: "Monthly average" })).toContainText("฿1,738.00");
+
+    // Start rAF sampler + CDP screencast across full tab cycle
+    await page.evaluate(() => {
+      const win = window as unknown as {
+        __flickerSamples: Array<{
+          mainLen: number;
+          navCenterX: number | null;
+          addLeft: number | null;
+          addTop: number | null;
+          sameAddNode: boolean;
+          hasNav: boolean;
+          hasUpdating: boolean;
+        }>;
+        __addBtnNode?: Element | null;
+        __stopFlickerSampler?: boolean;
+      };
+      win.__addBtnNode = document.querySelector(".pulse-add-cta");
+      win.__flickerSamples = [];
+      win.__stopFlickerSampler = false;
+      function tick() {
+        const main = document.querySelector("main");
+        const nav = document.querySelector(".pulse-desktop-tabs");
+        const addBtn = document.querySelector(".pulse-add-cta");
+        const navRect = nav?.getBoundingClientRect();
+        const addRect = addBtn?.getBoundingClientRect();
+        win.__flickerSamples.push({
+          mainLen: (main?.innerText || "").trim().length,
+          navCenterX: navRect ? navRect.left + navRect.width / 2 : null,
+          addLeft: addRect ? addRect.left : null,
+          addTop: addRect ? addRect.top : null,
+          sameAddNode: Boolean(addBtn && addBtn === win.__addBtnNode),
+          hasNav: Boolean(nav),
+          hasUpdating: Boolean(document.querySelector(".pulse-updating-pill")),
+        });
+        if (!win.__stopFlickerSampler) requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    });
+
+    const cdp = await page.context().newCDPSession(page);
+    const desktopFrames: string[] = [];
+    const onDesktopFrame = async (ev: { data: string; sessionId: number }) => {
+      desktopFrames.push(ev.data);
+      try {
+        await cdp.send("Page.screencastFrameAck", { sessionId: ev.sessionId });
+      } catch {
+        // ignore after stop
+      }
+    };
+    await cdp.send("Page.enable");
+    cdp.on("Page.screencastFrame", onDesktopFrame);
+    await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
+
+    for (const tab of ["Bills", "Calendar", "Account", "Schedule", "Bills", "Calendar", "Schedule"]) {
+      await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: tab }).click();
+      await page.waitForTimeout(240);
+    }
+
+    await cdp.send("Page.stopScreencast");
+    const desktopSamples = await page.evaluate(() => {
+      const win = window as unknown as {
+        __flickerSamples: Array<{
+          mainLen: number;
+          navCenterX: number | null;
+          addLeft: number | null;
+          addTop: number | null;
+          sameAddNode: boolean;
+          hasNav: boolean;
+          hasUpdating: boolean;
+        }>;
+        __stopFlickerSampler?: boolean;
+      };
+      win.__stopFlickerSampler = true;
+      return win.__flickerSamples;
+    });
+
+    expect(desktopSamples.length).toBeGreaterThan(10);
+    // Never wipe <main> to blank on any rAF frame
+    expect(Math.min(...desktopSamples.map((s) => s.mainLen))).toBeGreaterThan(100);
+    // Persistent header tabs never unmount and never shift horizontally across routes
+    expect(desktopSamples.every((s) => s.hasNav)).toBe(true);
+    const centers = desktopSamples
+      .map((s) => s.navCenterX)
+      .filter((x): x is number => x !== null);
+    expect(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
+    // Persistent Add bill button never unmounts, disappears, or moves across any tab (including Account)
+    expect(desktopSamples.every((s) => s.sameAddNode)).toBe(true);
+    const addLefts = desktopSamples
+      .map((s) => s.addLeft)
+      .filter((x): x is number => x !== null);
+    const addTops = desktopSamples
+      .map((s) => s.addTop)
+      .filter((y): y is number => y !== null);
+    expect(Math.max(...addLefts) - Math.min(...addLefts)).toBeLessThanOrEqual(1);
+    expect(Math.max(...addTops) - Math.min(...addTops)).toBeLessThanOrEqual(1);
+    // Fast 60ms background refresh never flashes "Updating…" pill
+    expect(desktopSamples.some((s) => s.hasUpdating)).toBe(false);
+
+    // Every single composited PNG frame during desktop tab switching must contain real painted content (never blank canvas)
+    const desktopInkPcts = await measureFramesNonCanvasPct(desktopFrames);
+    expect(desktopInkPcts.length).toBeGreaterThan(0);
+    expect(Math.min(...desktopInkPcts)).toBeGreaterThan(2.0);
+
+    // Clicking persistent Add bill from Account opens the add-bill form
+    await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Account" }).click();
+    await expect(page.getByRole("heading", { name: "Account & reminders" })).toBeVisible();
+    await page.getByRole("button", { name: "Add bill" }).click();
+    await expect(page).toHaveURL(/\/app\/bills\/$/);
+    await expect(page.getByLabel("Bill name")).toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Schedule" }).click();
+    await expect(page.getByRole("region", { name: "Monthly average" })).toContainText("฿1,738.00");
+
+    // 2. Mobile 390x844: sample every composited frame across mobile bottom dock clicks + scroll persistence
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(150);
+
+    const mobileAddBeforeScroll = (await page.getByRole("button", { name: "Add bill" }).boundingBox())!;
+    await page.evaluate(() => window.scrollTo(0, 500));
+    await page.waitForTimeout(80);
+    const mobileAddAfterScroll = (await page.getByRole("button", { name: "Add bill" }).boundingBox())!;
+    const mobileDockRect = (await page.locator(".pulse-mobile-nav").boundingBox())!;
+    // Mobile Add bill stays fixed at top while scrolling and well clear of the bottom dock
+    expect(Math.abs(mobileAddAfterScroll.y - mobileAddBeforeScroll.y)).toBeLessThanOrEqual(2);
+    expect(mobileAddAfterScroll.y + mobileAddAfterScroll.height).toBeLessThan(mobileDockRect.y);
+    await page.evaluate(() => window.scrollTo(0, 0));
+
+    const mobileFrames: string[] = [];
+    const onMobileFrame = async (ev: { data: string; sessionId: number }) => {
+      mobileFrames.push(ev.data);
+      try {
+        await cdp.send("Page.screencastFrameAck", { sessionId: ev.sessionId });
+      } catch {
+        // ignore after stop
+      }
+    };
+    cdp.removeListener("Page.screencastFrame", onDesktopFrame);
+    cdp.on("Page.screencastFrame", onMobileFrame);
+    await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
+
+    for (const tab of ["Bills", "Calendar", "Account", "Schedule"]) {
+      await page.locator(".pulse-mobile-nav .pulse-mobile-tab", { hasText: tab }).click();
+      await page.waitForTimeout(240);
+    }
+
+    await cdp.send("Page.stopScreencast");
+    await cdp.detach();
+
+    const mobileInkPcts = await measureFramesNonCanvasPct(mobileFrames);
+    expect(mobileInkPcts.length).toBeGreaterThan(0);
+    expect(Math.min(...mobileInkPcts)).toBeGreaterThan(2.0);
+
+    // 3. Reload keeps persistent mobile nav chrome + Add bill button immediately visible
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator(".pulse-mobile-nav")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add bill" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Monthly average" })).toContainText("฿1,738.00");
+  });
 });

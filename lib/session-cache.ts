@@ -1,6 +1,12 @@
-import type { TrackerBill } from "./tracker-api";
+import type {
+  ReceiptAddressInfo,
+  ReceiptDocumentItem,
+  ReceiptMetrics,
+} from "./receipts-api";
+import type { AccountProfile, TrackerBill } from "./tracker-api";
 
 const STORAGE_KEY = "whatsubb.accountCache.v1";
+const RECEIPT_STORAGE_KEY = "whatsubb.receiptCache.v1";
 const FORECAST_MONTH_KEY = "whatsubb.forecast.selectedMonth";
 const SCROLL_PREFIX = "whatsubb.scroll.";
 
@@ -10,7 +16,24 @@ export type CachedAccountBills = {
   updatedAt: number;
 };
 
+export type CachedReceiptState = {
+  accountId: string;
+  addressInfo: ReceiptAddressInfo | null;
+  hasAddress: boolean;
+  documents: ReceiptDocumentItem[];
+  hasDocuments: boolean;
+  metrics: ReceiptMetrics | null;
+  updatedAt: number;
+};
+
+// In-memory only: holds the account verified via GET /api/v1/me during the
+// current browser JS runtime so client-side SPA tab switches never wipe <main>
+// to a blank frame waiting for a redundant /me roundtrip. Never persisted to
+// sessionStorage, so cold loads and reloads always verify /me before rendering
+// private data (L02).
+let verifiedAccountMemory: AccountProfile | null = null;
 let memoryCache: CachedAccountBills | null = null;
+let receiptMemoryCache: CachedReceiptState | null = null;
 
 function safeSessionStorage(): Storage | null {
   try {
@@ -19,6 +42,21 @@ function safeSessionStorage(): Storage | null {
   } catch {
     return null;
   }
+}
+
+export function getVerifiedAccount(): AccountProfile | null {
+  return verifiedAccountMemory;
+}
+
+export function setVerifiedAccount(account: AccountProfile): void {
+  if (verifiedAccountMemory && verifiedAccountMemory.id !== account.id) {
+    clearAccountCache();
+  }
+  verifiedAccountMemory = account;
+}
+
+export function clearVerifiedAccount(): void {
+  verifiedAccountMemory = null;
 }
 
 export function getCachedAccountBills(accountId: string): CachedAccountBills | null {
@@ -74,12 +112,79 @@ export function setCachedAccountBills(
   return entry;
 }
 
+export function getCachedReceiptState(accountId: string): CachedReceiptState | null {
+  if (!accountId) return null;
+  if (receiptMemoryCache) {
+    if (receiptMemoryCache.accountId === accountId) return receiptMemoryCache;
+    receiptMemoryCache = null;
+  }
+  const storage = safeSessionStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(RECEIPT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedReceiptState>;
+    if (
+      parsed.accountId === accountId &&
+      typeof parsed.updatedAt === "number" &&
+      Array.isArray(parsed.documents)
+    ) {
+      receiptMemoryCache = {
+        accountId: parsed.accountId,
+        addressInfo: (parsed.addressInfo ?? null) as ReceiptAddressInfo | null,
+        hasAddress: Boolean(parsed.hasAddress),
+        documents: parsed.documents as ReceiptDocumentItem[],
+        hasDocuments: Boolean(parsed.hasDocuments),
+        metrics: (parsed.metrics ?? null) as ReceiptMetrics | null,
+        updatedAt: parsed.updatedAt,
+      };
+      return receiptMemoryCache;
+    }
+    storage.removeItem(RECEIPT_STORAGE_KEY);
+    return null;
+  } catch {
+    storage.removeItem(RECEIPT_STORAGE_KEY);
+    return null;
+  }
+}
+
+export function setCachedReceiptState(
+  accountId: string,
+  patch: Partial<Omit<CachedReceiptState, "accountId" | "updatedAt">>,
+): CachedReceiptState {
+  const prev = getCachedReceiptState(accountId);
+  const next: CachedReceiptState = {
+    accountId,
+    addressInfo:
+      patch.addressInfo !== undefined ? patch.addressInfo : (prev?.addressInfo ?? null),
+    hasAddress: patch.hasAddress !== undefined ? patch.hasAddress : (prev?.hasAddress ?? false),
+    documents: patch.documents !== undefined ? patch.documents : (prev?.documents ?? []),
+    hasDocuments:
+      patch.hasDocuments !== undefined ? patch.hasDocuments : (prev?.hasDocuments ?? false),
+    metrics: patch.metrics !== undefined ? patch.metrics : (prev?.metrics ?? null),
+    updatedAt: Date.now(),
+  };
+  receiptMemoryCache = next;
+  const storage = safeSessionStorage();
+  if (storage) {
+    try {
+      storage.setItem(RECEIPT_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota errors in restricted browsers.
+    }
+  }
+  return next;
+}
+
 export function clearAccountCache(): void {
+  verifiedAccountMemory = null;
   memoryCache = null;
+  receiptMemoryCache = null;
   const storage = safeSessionStorage();
   if (storage) {
     try {
       storage.removeItem(STORAGE_KEY);
+      storage.removeItem(RECEIPT_STORAGE_KEY);
       storage.removeItem(FORECAST_MONTH_KEY);
     } catch {
       // Ignore storage errors.

@@ -46,6 +46,9 @@ import {
 } from "./loading-ui";
 import { useSignedInPage } from "./use-bill-mutations";
 
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 export function BillsPageView() {
   const {
     account,
@@ -89,14 +92,16 @@ export function BillsPageView() {
   const prevVisibleIdsRef = useRef<Set<string> | null>(null);
   const rowRefs = useRef<Map<string, HTMLElement>>(new Map());
   const prevRowTops = useRef<Map<string, number>>(new Map());
+  const prevOrderKeyRef = useRef<string>("");
   const openedAddParamRef = useRef(false);
 
   const showAuthChecking = useDelayedVisible(mode === "loading", 250);
   const slowAuthChecking = useSlowWait(mode === "loading", 5000);
   const showBillsSkeleton = useDelayedVisible(mode === "ready" && billsLoading, 250);
   const slowBillsWait = useSlowWait(mode === "ready" && billsLoading, 5000);
+  const showUpdatingPill = useDelayedVisible(billsRefreshing, 250);
 
-  // Support deep link from L08 "Enter manually" on failed receipt
+  // Support deep link from L08 "Enter manually" or Account header "+ Add bill"
   useEffect(() => {
     if (mode !== "ready" || billsLoading || openedAddParamRef.current) return;
     if (typeof window === "undefined") return;
@@ -105,6 +110,13 @@ export function BillsPageView() {
       openedAddParamRef.current = true;
       setEditing(null);
       setFormOpen(true);
+      params.delete("add");
+      const nextSearch = params.toString();
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + (nextSearch ? `?${nextSearch}` : "") + window.location.hash,
+      );
     }
   }, [mode, billsLoading, setEditing, setFormOpen]);
 
@@ -174,8 +186,14 @@ export function BillsPageView() {
     }
   }, [filteredBills, billsLoading]);
 
-  // M11: FLIP-reposition affected rows over 180ms when order shifts after payment/undo
-  useLayoutEffect(() => {
+  // M11: FLIP-reposition affected rows over 180ms ONLY when visible row order actually
+  // changes (e.g. after payment/undo/edit/filter) — never on font swap or identical-order refresh.
+  useIsomorphicLayoutEffect(() => {
+    const orderKey = filteredBills.map((b) => b.id).join(",");
+    const orderChanged =
+      prevOrderKeyRef.current !== "" && prevOrderKeyRef.current !== orderKey;
+    prevOrderKeyRef.current = orderKey;
+
     const nextTops = new Map<string, number>();
     const reduced = prefersReducedMotion();
     for (const [id, el] of rowRefs.current.entries()) {
@@ -183,7 +201,7 @@ export function BillsPageView() {
       const top = el.getBoundingClientRect().top;
       nextTops.set(id, top);
       const prevTop = prevRowTops.current.get(id);
-      if (!reduced && prevTop !== undefined) {
+      if (orderChanged && !reduced && prevTop !== undefined) {
         const dy = prevTop - top;
         if (Math.abs(dy) >= 4 && Math.abs(dy) < 700) {
           el.getAnimations().forEach((anim) => anim.cancel());
@@ -285,15 +303,15 @@ export function BillsPageView() {
                   : `${bills.length} recurring ${bills.length === 1 ? "item" : "items"}${presentCurrencies.length > 0 ? ` · ${presentCurrencies.join(" & ")}` : ""}`}
             </p>
           </div>
-          {(billsRefreshing || updatedLabel) && !billsLoading && (
+          {(showUpdatingPill || updatedLabel) && !billsLoading && (
             <div className="pulse-refresh-meta">
-              {billsRefreshing && (
+              {showUpdatingPill && (
                 <span className="pulse-updating-pill">
                   <span className="pulse-updating-dot" aria-hidden="true" />
                   Updating…
                 </span>
               )}
-              {updatedLabel && !billsRefreshing && <span>Updated {updatedLabel}</span>}
+              {updatedLabel && !showUpdatingPill && <span>Updated {updatedLabel}</span>}
             </div>
           )}
         </div>

@@ -37,13 +37,18 @@ export function Tracker({
   logoutBusy: boolean;
   accountMessage: string;
 }) {
-  const [ready, setReady] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const initialCache = getCachedAccountBills(account.id);
+  const [ready, setReady] = useState(() => Boolean(initialCache));
+  const [loading, setLoading] = useState(() => !initialCache);
+  const [refreshing, setRefreshing] = useState(() => Boolean(initialCache));
   const [loadError, setLoadError] = useState("");
   const [refreshError, setRefreshError] = useState("");
-  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
-  const [today, setToday] = useState("");
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(
+    () => initialCache?.updatedAt ?? null,
+  );
+  const [today, setToday] = useState(() =>
+    typeof window !== "undefined" ? localToday() : "",
+  );
   const fetchInFlightRef = useRef(false);
   const requestSeqRef = useRef(0);
 
@@ -70,10 +75,16 @@ export function Tracker({
     markPaid,
     undoPayment,
     remove,
-  } = useBillMutations({ today, onExpired, accountId: account.id });
+  } = useBillMutations({
+    today,
+    onExpired,
+    accountId: account.id,
+    initialBills: initialCache?.bills,
+  });
 
   const showSkeleton = useDelayedVisible(loading && !ready, 250);
   const slowWait = useSlowWait(loading && !ready, 5000);
+  const showUpdatingPill = useDelayedVisible(refreshing, 250);
 
   useEffect(() => {
     const syncDate = () => setToday(localToday());
@@ -182,15 +193,15 @@ export function Tracker({
       >
         <div className="pulse-page-head">
           <h1>My bills</h1>
-          {(refreshing || updatedLabel) && ready && (
+          {(showUpdatingPill || updatedLabel) && ready && (
             <div className="pulse-refresh-meta">
-              {refreshing && (
+              {showUpdatingPill && (
                 <span className="pulse-updating-pill">
                   <span className="pulse-updating-dot" aria-hidden="true" />
                   Updating…
                 </span>
               )}
-              {updatedLabel && !refreshing && (
+              {updatedLabel && !showUpdatingPill && (
                 <span>Updated {updatedLabel}</span>
               )}
             </div>

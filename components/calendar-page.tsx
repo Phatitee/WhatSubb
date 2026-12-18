@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
 import { isValidIsoDate } from "../lib/cycles";
 import {
@@ -27,7 +27,10 @@ import {
   useDelayedVisible,
   useSlowWait,
 } from "./loading-ui";
-import { useSignedInPage } from "./use-bill-mutations";
+import { localToday, useSignedInPage } from "./use-bill-mutations";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 function readInitialMonth(fallback: string): string {
   if (typeof window === "undefined") return fallback;
@@ -75,8 +78,16 @@ export function CalendarPageView() {
     undoPayment,
     remove,
   } = useSignedInPage();
-  const [month, setMonth] = useState("");
-  const [selectedDate, setSelectedDate] = useState<string>("");
+  const effectiveToday =
+    today || (account && typeof window !== "undefined" ? localToday() : "");
+  const [month, setMonth] = useState(() =>
+    effectiveToday ? readInitialMonth(monthStart(effectiveToday)) : "",
+  );
+  const [selectedDate, setSelectedDate] = useState<string>(() => {
+    if (!effectiveToday) return "";
+    const initMonth = readInitialMonth(monthStart(effectiveToday));
+    return initMonth === monthStart(effectiveToday) ? effectiveToday : initMonth;
+  });
   const [direction, setDirection] = useState<"next" | "previous">();
   const [receipt, setReceipt] = useState<ReceiptSelection | null>(null);
 
@@ -84,27 +95,52 @@ export function CalendarPageView() {
   const slowAuthChecking = useSlowWait(mode === "loading", 5000);
   const showCalSkeleton = useDelayedVisible(mode === "ready" && billsLoading, 250);
   const slowCalWait = useSlowWait(mode === "ready" && billsLoading, 5000);
+  const showUpdatingPill = useDelayedVisible(billsRefreshing, 250);
+
+  const effectiveMonth =
+    month || (effectiveToday ? readInitialMonth(monthStart(effectiveToday)) : "");
+
+  // Sync `?month=YYYY-MM-DD` after Next.js commits history.pushState on SPA link clicks
+  useIsomorphicLayoutEffect(() => {
+    if (typeof window === "undefined") return;
+    const raw = new URLSearchParams(window.location.search).get("month");
+    if (raw && isValidIsoDate(raw)) {
+      const target = monthStart(raw);
+      setMonth(target);
+      setSelectedDate(
+        effectiveToday && target === monthStart(effectiveToday) ? effectiveToday : target,
+      );
+    }
+  }, [effectiveToday]);
 
   useEffect(() => {
-    if (!today) return;
-    const initMonth = readInitialMonth(monthStart(today));
+    if (!effectiveToday) return;
+    const initMonth = readInitialMonth(monthStart(effectiveToday));
     setMonth((prev) => prev || initMonth);
-    setSelectedDate((prev) => prev || (initMonth === monthStart(today) ? today : initMonth));
-  }, [today]);
+    setSelectedDate(
+      (prev) => prev || (initMonth === monthStart(effectiveToday) ? effectiveToday : initMonth),
+    );
+  }, [effectiveToday]);
 
   const entries = useMemo(
-    () => (month ? calendarEntries(bills, month) : []),
-    [bills, month],
+    () => (effectiveMonth ? calendarEntries(bills, effectiveMonth) : []),
+    [bills, effectiveMonth],
   );
 
   const effectiveSelectedDate = useMemo(() => {
-    if (selectedDate && month && selectedDate.startsWith(month.slice(0, 7))) {
+    if (
+      selectedDate &&
+      effectiveMonth &&
+      selectedDate.startsWith(effectiveMonth.slice(0, 7))
+    ) {
       return selectedDate;
     }
     if (entries.length > 0) return entries[0].date;
-    if (month && today && today.startsWith(month.slice(0, 7))) return today;
-    return month;
-  }, [selectedDate, month, entries, today]);
+    if (effectiveMonth && effectiveToday && effectiveToday.startsWith(effectiveMonth.slice(0, 7))) {
+      return effectiveToday;
+    }
+    return effectiveMonth;
+  }, [selectedDate, effectiveMonth, entries, effectiveToday]);
 
   const selectedDayEntries = useMemo(
     () => entries.filter((entry) => entry.date === effectiveSelectedDate),
@@ -112,10 +148,10 @@ export function CalendarPageView() {
   );
 
   function navigateMonth(next: string) {
-    if (!month || next === month) return;
-    setDirection(next > month ? "next" : "previous");
+    if (!effectiveMonth || next === effectiveMonth) return;
+    setDirection(next > effectiveMonth ? "next" : "previous");
     setMonth(next);
-    setSelectedDate(next === monthStart(today) ? today : next);
+    setSelectedDate(next === monthStart(effectiveToday) ? effectiveToday : next);
   }
 
   const handleAdd = useCallback(
@@ -179,21 +215,21 @@ export function CalendarPageView() {
             <h1>Bill calendar</h1>
             <p className="pulse-page-sub">
               {billsLoading
-                ? month
-                  ? `${monthYearLabel.format(utc(month))} · loading bills…`
+                ? effectiveMonth
+                  ? `${monthYearLabel.format(utc(effectiveMonth))} · loading bills…`
                   : "Loading calendar…"
-                : `${entries.length} ${entries.length === 1 ? "event" : "events"}${month ? ` in ${monthYearLabel.format(utc(month))}` : ""}`}
+                : `${entries.length} ${entries.length === 1 ? "event" : "events"}${effectiveMonth ? ` in ${monthYearLabel.format(utc(effectiveMonth))}` : ""}`}
             </p>
           </div>
-          {(billsRefreshing || updatedLabel) && !billsLoading && (
+          {(showUpdatingPill || updatedLabel) && !billsLoading && (
             <div className="pulse-refresh-meta">
-              {billsRefreshing && (
+              {showUpdatingPill && (
                 <span className="pulse-updating-pill">
                   <span className="pulse-updating-dot" aria-hidden="true" />
                   Updating…
                 </span>
               )}
-              {updatedLabel && !billsRefreshing && <span>Updated {updatedLabel}</span>}
+              {updatedLabel && !showUpdatingPill && <span>Updated {updatedLabel}</span>}
             </div>
           )}
         </div>
@@ -241,11 +277,11 @@ export function CalendarPageView() {
           />
         )}
 
-        {month && today && (
+        {effectiveMonth && effectiveToday && (
           <div className="pulse-cal-layout">
             <FullMonthCalendar
-              month={month}
-              today={today}
+              month={effectiveMonth}
+              today={effectiveToday}
               entries={billsLoading ? [] : entries}
               selectedDate={effectiveSelectedDate}
               onSelectDate={setSelectedDate}
@@ -283,7 +319,7 @@ export function CalendarPageView() {
               ) : selectedDayEntries.length > 0 ? (
                 <div className="pulse-stack">
                   {selectedDayEntries.map((entry) => {
-                    const tone = entryTone(entry, today);
+                    const tone = entryTone(entry, effectiveToday);
                     const isJustSaved = lastSavedBillId === entry.bill.id;
                     return (
                       <button
@@ -302,7 +338,7 @@ export function CalendarPageView() {
                             <span className="pulse-bill-name">{entry.bill.name}</span>
                           </div>
                           <div className="pulse-bill-meta">
-                            {billCategory(entry.bill)} · {humanEntryTiming(entry, today)}
+                            {billCategory(entry.bill)} · {humanEntryTiming(entry, effectiveToday)}
                           </div>
                         </div>
                         <div className="pulse-bill-right">
@@ -369,7 +405,7 @@ export function CalendarPageView() {
           <BillDetail
             selection={receipt}
             currentBill={activeDetailBill}
-            today={today}
+            today={effectiveToday}
             busy={busy || stale}
             onClose={() => setReceipt(null)}
             onEditBill={(bill, trigger) => openForm(bill, trigger)}

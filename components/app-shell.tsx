@@ -4,17 +4,25 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type MouseEventHandler,
   type ReactNode,
   type Ref,
 } from "react";
-import { usePathname } from "next/navigation";
-import { readRouteScroll, saveRouteScroll } from "../lib/session-cache";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  clearVerifiedAccount,
+  getVerifiedAccount,
+  readRouteScroll,
+  saveRouteScroll,
+} from "../lib/session-cache";
 import type { AccountProfile } from "../lib/tracker-api";
 import { AppHeader, type AppNavTab } from "./app-header";
-import { PulseBrand } from "./pulse-brand";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export type AppHeaderSlot = {
   account: AccountProfile | null;
@@ -57,7 +65,9 @@ export function useRegisterAppHeader(slot: AppHeaderSlot) {
     authError,
   } = slot;
 
-  useEffect(() => {
+  // Commit header slot synchronously before paint so header controls (+ Add bill,
+  // account pill, mobile dock) never lag a frame behind <main>.
+  useIsomorphicLayoutEffect(() => {
     if (!shell) return;
     shell.setSlot({
       account,
@@ -73,8 +83,15 @@ export function useRegisterAppHeader(slot: AppHeaderSlot) {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const activeNav = navFromPathname(pathname);
-  const [slot, setSlotState] = useState<AppHeaderSlot>({ account: null });
+  const [slot, setSlotState] = useState<AppHeaderSlot>(() => ({
+    account: getVerifiedAccount(),
+  }));
+
+  const handleFallbackAdd = useCallback(() => {
+    router.push("/app/bills/?add=1");
+  }, [router]);
 
   const setSlot = useCallback((next: AppHeaderSlot) => {
     setSlotState((prev) => ({
@@ -87,6 +104,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, []);
 
   const clearAccount = useCallback(() => {
+    clearVerifiedAccount();
     setSlotState({ account: null });
   }, []);
 
@@ -113,6 +131,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         : null;
     if (!bus) return;
     bus.onmessage = () => {
+      clearVerifiedAccount();
       setSlotState({ account: null });
     };
     return () => bus.close();
@@ -128,31 +147,16 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <AppShellContext.Provider value={ctxValue}>
-      {slot.account ? (
-        <AppHeader
-          account={slot.account}
-          onLogout={slot.onLogout ?? (() => {})}
-          busy={slot.busy}
-          activeNav={activeNav}
-          onAdd={slot.onAdd}
-          addButton={slot.addButton}
-          addDisabled={slot.addDisabled}
-        />
-      ) : (
-        <header className="pulse-header">
-          <a className="skip-link" href="#main">
-            Skip to bills
-          </a>
-          <div className="pulse-header-inner">
-            <PulseBrand href="/app/" label="WhatSubb home" />
-            {slot.authError && (
-              <a className="pulse-btn pulse-btn-sm pulse-btn-surface" href="/login/">
-                Sign in
-              </a>
-            )}
-          </div>
-        </header>
-      )}
+      <AppHeader
+        account={slot.account}
+        onLogout={slot.onLogout ?? (() => {})}
+        busy={slot.busy}
+        activeNav={activeNav}
+        onAdd={slot.onAdd ?? handleFallbackAdd}
+        addButton={slot.addButton}
+        addDisabled={slot.addDisabled}
+        authError={slot.authError}
+      />
       {children}
     </AppShellContext.Provider>
   );
