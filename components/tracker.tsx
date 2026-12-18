@@ -14,8 +14,8 @@ import {
   type AccountProfile,
 } from "../lib/tracker-api";
 import { useRegisterAppHeader } from "./app-shell";
-import { BillDashboard, billDate } from "./bill-dashboard";
-import { BillForm } from "./bill-form";
+import { BillDashboard, BillLogo, billDate } from "./bill-dashboard";
+import { BillForm, type Starter } from "./bill-form";
 import {
   InlineRetryCard,
   ScheduleSkeleton,
@@ -37,6 +37,7 @@ export function Tracker({
   logoutBusy: boolean;
   accountMessage: string;
 }) {
+  const [starter, setStarter] = useState<Starter>();
   const initialCache = getCachedAccountBills(account.id);
   const [ready, setReady] = useState(() => Boolean(initialCache));
   const [loading, setLoading] = useState(() => !initialCache);
@@ -51,7 +52,6 @@ export function Tracker({
   );
   const fetchInFlightRef = useRef(false);
   const requestSeqRef = useRef(0);
-
   const {
     bills,
     setBills,
@@ -63,6 +63,7 @@ export function Tracker({
     stale,
     setStale,
     notice,
+    savedBill,
     error,
     setError,
     paidBanner,
@@ -78,6 +79,7 @@ export function Tracker({
   } = useBillMutations({
     today,
     onExpired,
+    saveFocus: "confirmation",
     accountId: account.id,
     initialBills: initialCache?.bills,
   });
@@ -170,7 +172,10 @@ export function Tracker({
 
   const updatedLabel = lastUpdatedAt ? formatUpdatedTime(lastUpdatedAt) : "";
   const handleAdd = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => openForm(null, event.currentTarget),
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      setStarter(undefined);
+      openForm(null, event.currentTarget);
+    },
     [openForm],
   );
 
@@ -213,12 +218,13 @@ export function Tracker({
             {accountMessage}
           </p>
         )}
-        <p role="status" className={notice ? "pulse-banner pulse-banner-notice" : "sr"}>
+        {!savedBill && <p role="status" className={notice ? "pulse-banner pulse-banner-notice" : "sr"}>
           {notice}
-        </p>
+        </p>}
 
         {formOpen && (
           <BillForm
+            starter={starter}
             key={editing?.id ?? "new"}
             editing={editing}
             busy={busy}
@@ -273,8 +279,30 @@ export function Tracker({
           />
         )}
 
-        {ready && today ? (
+        {ready && today && bills.length === 0 ? (
+          <section hidden={formOpen} className="pulse-card-dark pulse-first-bill">
+            <h2>Start your schedule</h2>
+            <p>Enter a name and amount for a monthly bill. You can change the currency and cycle or add a due date later.</p>
+            <button type="button" className="pulse-btn pulse-btn-accent pulse-btn-full"
+              disabled={busy || stale}
+              onClick={event => { setStarter(undefined); openForm(null, event.currentTarget); }}>
+              Add your first bill
+            </button>
+            <div className="pulse-template-row">
+              {(["Netflix", "Electricity (MEA)", undefined] as const).map(choice => (
+                <button key={choice ?? "custom"} type="button" className="pulse-tpl-chip"
+                  disabled={busy || stale}
+                  onClick={event => { setStarter(choice); openForm(null, event.currentTarget); }}>
+                  {choice && <BillLogo name={choice} size="xs" />}
+                  {choice === "Electricity (MEA)" ? "Electricity" : choice ?? "Custom"}
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : ready && today ? (
           <BillDashboard
+            savedBill={savedBill}
+            updated={Boolean(editing)}
             bills={bills}
             today={today}
             busy={busy || stale}

@@ -114,7 +114,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
 
     await previewBtn.click();
     await expect(page.getByText("฿667.00")).toBeVisible();
-    await expect(page.getByText("+฿179")).toBeVisible();
+    await expect(page.getByText("+฿179.00", { exact: true })).toBeVisible();
     const removeBtn = page.getByRole("button", { name: "Remove YouTube" });
     const boxAfter = (await removeBtn.boundingBox())!;
     expect(Math.abs(boxAfter.y - boxBefore.y)).toBeLessThanOrEqual(2);
@@ -122,7 +122,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     // Rapid repeated add/remove never leaves stale state
     await removeBtn.click();
     await expect(page.getByText("฿488.00")).toBeVisible();
-    await expect(page.getByText("+฿179")).toHaveCount(0);
+    await expect(page.getByText("+฿179.00", { exact: true })).toHaveCount(0);
 
     // M02: Annual calculator computes immediately without shifting input or output
     const annualInput = page.getByLabel("Try converting an annual bill");

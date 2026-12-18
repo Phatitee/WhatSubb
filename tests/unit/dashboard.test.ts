@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { money, type Bill } from "../../lib/bills";
+import { mixedSchedule } from "../mixed-schedule";
+import { money, monthlyTotalMinorUnitsByCurrency, type Bill } from "../../lib/bills";
 import {
   agendaEntries,
   agendaTotalsByCurrency,
@@ -251,4 +252,26 @@ describe("receipt totals, human microcopy, and stamps", () => {
     );
     expect(items.map((item) => item.bill.id)).toEqual(["a", "b"]);
   });
+});
+
+it("UX-01 UX-02 UX-20 keep averages, arrears, calendar and the rolling window distinct", () => {
+  const bills = mixedSchedule();
+  const today = "2026-12-17";
+  const outside = bill({ id: "outside", nextBillingDate: "2027-01-16" });
+  const agenda = agendaEntries([...bills, outside], today);
+  expect(agenda.some(entry => entry.bill.id === outside.id)).toBe(false);
+  expect(monthlyTotalMinorUnitsByCurrency(bills)).toEqual(new Map([["THB", 419100], ["USD", 1000]]));
+  expect(agenda.filter(e => e.bill.name === "Electricity").map(e => e.date)).toEqual(["2026-12-15", "2027-01-15"]);
+  expect(agendaTotalsByCurrency(agenda.filter(e => e.date < today))).toEqual(new Map([["THB", 125000]]));
+  expect(agendaTotalsByCurrency(agenda.filter(e => e.date >= today))).toEqual(new Map([["THB", 2201700], ["USD", 1000]]));
+  expect(agendaTotalsByCurrency(agenda).get("THB")).toBe(2326700);
+  expect(forecastMonths(bills, today)[0].totals.get("THB")).toBe(2076700);
+  bills.find(b => b.name === "Electricity")!.cycle = "one_time";
+  expect(agendaTotalsByCurrency(calendarEntries(bills, "2026-12-01")).get("THB")).toBe(2201700);
+  expect(agendaTotalsByCurrency(agendaEntries(bills, today).filter(e => e.date >= today)).get("THB")).toBe(2076700);
+  const annual = bill({ cycle: "annual", nextBillingDate: "", amountInMinorUnits: 120000 });
+  expect(monthlyTotalMinorUnitsByCurrency([annual]).get("THB")).toBe(10000);
+  expect(agendaEntries([annual], today)).toEqual([]);
+  annual.nextBillingDate = "2026-12-18";
+  expect(agendaEntries([annual], today).map(e => e.amountInMinorUnits)).toEqual([120000]);
 });

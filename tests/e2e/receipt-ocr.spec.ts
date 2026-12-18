@@ -291,6 +291,10 @@ async function installMockReceiptApi(page: Page) {
   });
 
   await page.route("**/api/v1/receipt-ocr/consent", async (route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({ json: addressState });
+      return;
+    }
     const body = route.request().postDataJSON() as { accepted: boolean };
     addressState.ocrConsentAccepted = body.accepted;
     await route.fulfill({
@@ -596,4 +600,35 @@ test.describe("Receipt OCR & Attachments UI (C-28..C-31)", () => {
     );
     expect(overflowDialog).toBe(false);
   });
+});
+
+test("UX-31 Add exposes consent-aware scanning and Bills counts only reviewable receipts", async ({ page }) => {
+  await installMockReceiptApi(page);
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() !== "GET" && request.url().includes("/api/v1/")) writes.push(request.url());
+  });
+  await page.goto("/app/bills/");
+  const inbox = page.getByRole("link", { name: /Receipt inbox.*1 to review/ });
+  await expect(inbox).toBeVisible();
+  await inbox.click();
+  await expect(page.getByRole("list", { name: "Receipt inbox" }).getByText("Ready to review")).toBeInViewport();
+  await page.goto("/app/");
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByRole("link", { name: "Scan receipt" }).click();
+  await expect(page.getByRole("button", { name: "Upload receipt", exact: true })).toBeInViewport();
+  await page.route("**/api/v1/receipt-ocr/consent", route => route.fulfill({ json: { ocrConsentAccepted: false } }));
+  await page.goto("/app/bills/");
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await expect(page.getByRole("link", { name: "Scan receipt" })).toHaveAttribute("href", "/app/account/#receipt-consent");
+  await expect(page.getByText(/requires your consent/)).toBeVisible();
+  await page.route("**/api/v1/receipt-ocr/consent", route => route.fulfill({ status: 503, json: {} }));
+  await page.reload();
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await expect(page.getByText(/Scanning is unavailable/)).toBeVisible();
+  const manual = page.getByRole("button", { name: "Enter manually" });
+  await expect(manual).toHaveCSS("color", "rgb(255, 255, 255)");
+  await manual.click();
+  await expect(page.getByLabel("Bill name")).toBeFocused();
+  expect(writes).toHaveLength(0);
 });

@@ -1,8 +1,9 @@
 "use client";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
 import { isValidIsoDate } from "../lib/cycles";
 import {
+  agendaTotalsByCurrency,
   billCategory,
   calendarEntries,
   humanEntryTiming,
@@ -77,7 +78,7 @@ export function CalendarPageView() {
     markPaid,
     undoPayment,
     remove,
-  } = useSignedInPage();
+  } = useSignedInPage("trigger");
   const effectiveToday =
     today || (account && typeof window !== "undefined" ? localToday() : "");
   const [month, setMonth] = useState(() =>
@@ -146,6 +147,32 @@ export function CalendarPageView() {
     () => entries.filter((entry) => entry.date === effectiveSelectedDate),
     [entries, effectiveSelectedDate],
   );
+
+  const dayHeading = useRef<HTMLHeadingElement>(null);
+  const revealRafRef = useRef<number | null>(null);
+  const dayTotals = agendaTotalsByCurrency(selectedDayEntries);
+
+  useEffect(() => {
+    return () => {
+      if (revealRafRef.current !== null) cancelAnimationFrame(revealRafRef.current);
+    };
+  }, []);
+
+  function selectDate(date: string, reveal = false) {
+    if (revealRafRef.current !== null) {
+      cancelAnimationFrame(revealRafRef.current);
+      revealRafRef.current = null;
+    }
+    navigateMonth(monthStart(date));
+    setSelectedDate(date);
+    if (reveal && window.matchMedia("(max-width: 959px)").matches) {
+      revealRafRef.current = requestAnimationFrame(() => {
+        revealRafRef.current = null;
+        dayHeading.current?.focus({ preventScroll: true });
+        dayHeading.current?.scrollIntoView({ block: "start", behavior: "instant" });
+      });
+    }
+  }
 
   function navigateMonth(next: string) {
     if (!effectiveMonth || next === effectiveMonth) return;
@@ -284,10 +311,9 @@ export function CalendarPageView() {
               today={effectiveToday}
               entries={billsLoading ? [] : entries}
               selectedDate={effectiveSelectedDate}
-              onSelectDate={setSelectedDate}
+              onSelectDate={selectDate}
               direction={direction}
               onNavigate={navigateMonth}
-              onReceipt={(entry, trigger) => setReceipt({ entry, trigger })}
               pendingIndicators={showCalSkeleton}
             />
 
@@ -297,16 +323,24 @@ export function CalendarPageView() {
               aria-busy={billsLoading}
             >
               <div className="pulse-section-head">
-                <h2 id="pulse-selected-day-title" className="pulse-section-title">
+                <h2 ref={dayHeading} tabIndex={-1} id="pulse-selected-day-title" className="pulse-section-title">
                   {effectiveSelectedDate ? billDate(effectiveSelectedDate) : "Selected day"}
                 </h2>
                 {!billsLoading && !billsError && (
                   <span className="pulse-badge pulse-badge-soft">
                     {selectedDayEntries.length}{" "}
-                    {selectedDayEntries.length === 1 ? "item" : "items"}
+                    {selectedDayEntries.length === 1 ? "bill" : "bills"}
                   </span>
                 )}
               </div>
+
+              {!billsLoading && !billsError && dayTotals.size > 0 && (
+                <p className="pulse-day-total pulse-tabular">
+                  {[...dayTotals]
+                    .map(([code, amount]) => `${billMoney(amount, code)} ${code}`)
+                    .join(" · ")}
+                </p>
+              )}
 
               {billsLoading ? (
                 showCalSkeleton ? (

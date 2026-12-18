@@ -16,6 +16,7 @@ import {
 } from "@phosphor-icons/react";
 import { MAX_DOCUMENT_BYTES } from "../lib/receipt-ocr";
 import {
+  canReviewReceipt,
   deleteDocument,
   disableReceiptAddress,
   documentContentUrl,
@@ -207,6 +208,15 @@ export function ReceiptForwardingSection({
     }
   }, [documents]);
 
+  useEffect(() => {
+    if (addressLoading || docsLoading) return;
+    const hash = window.location.hash;
+    if (hash !== "#receipt-inbox" && hash !== "#receipt-consent") return;
+    const target = document.getElementById(hash.slice(1));
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "start" });
+  }, [addressLoading, docsLoading]);
+
   async function handleCopy() {
     if (!addressInfo?.address) return;
     setError("");
@@ -349,6 +359,10 @@ export function ReceiptForwardingSection({
   }
 
   async function handleScanDocument(doc: ReceiptDocumentItem) {
+    if (!ocrConsentAccepted) {
+      setError("Enable AI receipt scanning consent before scanning documents.");
+      return;
+    }
     if (busyDocs[doc.id]) return;
     setBusyDocs((prev) => ({ ...prev, [doc.id]: "scanning" }));
     // Mark this single row as Reading while extraction runs (L08, M12)
@@ -540,7 +554,7 @@ export function ReceiptForwardingSection({
       </div>
 
       {/* PDPA / AI OCR Consent switch */}
-      <div className="pulse-switch-row" style={{ marginTop: 12 }}>
+      <div id="receipt-consent" tabIndex={-1} className="pulse-switch-row" style={{ marginTop: 12 }}>
         <div className="pulse-switch-info">
           <strong>AI OCR receipt reading</strong>
           <small>
@@ -564,10 +578,15 @@ export function ReceiptForwardingSection({
       </div>
 
       {/* Receipt Inbox — independent pending, empty, failure, and retry states (L06, L08, M12) */}
-      <div className="pulse-inbox-header">
+      <div id="receipt-inbox" tabIndex={-1} className="pulse-inbox-header">
         <div>
           <p className="pulse-eyebrow-label" style={{ margin: 0 }}>
             {docsLoading ? "Received documents" : `Received documents (${documents.length})`}
+          </p>
+          <p className="pulse-section-sub">
+            {ocrConsentAccepted
+              ? "Uploads are sent to external AI for review."
+              : "File storage only. Enable AI reading above to scan."}
           </p>
         </div>
         <div>
@@ -618,11 +637,7 @@ export function ReceiptForwardingSection({
               const rowBusy = busyDocs[doc.id];
               const isScanning = rowBusy === "scanning";
               const badge = statusBadge(doc, isScanning);
-              const canReview =
-                !isScanning &&
-                doc.ocrStatus === "ready" &&
-                doc.candidateId &&
-                doc.candidateState === "awaiting_review";
+              const canReview = !isScanning && canReviewReceipt(doc);
               const isFailed = !isScanning && doc.ocrStatus === "failed";
               return (
                 <li
@@ -681,7 +696,7 @@ export function ReceiptForwardingSection({
                         <button
                           type="button"
                           className="pulse-btn pulse-btn-sm pulse-btn-surface"
-                          disabled={Boolean(rowBusy)}
+                          disabled={Boolean(rowBusy) || !ocrConsentAccepted}
                           aria-label={`Retry ${doc.originalFilename}`}
                           onClick={() => void handleScanDocument(doc)}
                         >
@@ -704,7 +719,7 @@ export function ReceiptForwardingSection({
                       <button
                         type="button"
                         className="pulse-btn pulse-btn-sm pulse-btn-surface"
-                        disabled={Boolean(rowBusy)}
+                        disabled={Boolean(rowBusy) || !ocrConsentAccepted}
                         onClick={() => void handleScanDocument(doc)}
                       >
                         <ScanIcon size={14} aria-hidden="true" />

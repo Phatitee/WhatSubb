@@ -51,12 +51,16 @@ const SAVE_NOTICE_MS = 3500;
 const SAVE_HIGHLIGHT_MS = 600;
 const UNDO_TOAST_MS = 8500;
 
+type SaveFocus = "confirmation" | "trigger";
+
 export function useBillMutations({
   today,
   onExpired,
+  saveFocus = "trigger",
   accountId,
   initialBills,
 }: {
+  saveFocus?: SaveFocus;
   today: string;
   onExpired: () => void;
   accountId?: string;
@@ -68,6 +72,7 @@ export function useBillMutations({
   const [busy, setBusy] = useState(false);
   const [payingBillId, setPayingBillId] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
+  const [savedBill, setSavedBill] = useState<TrackerBill | null>(null);
   const [notice, setNotice] = useState("");
   const [paidBanner, setPaidBanner] = useState<LastPaymentNotice | null>(null);
   const [paidToastPaused, setPaidToastPaused] = useState(false);
@@ -90,14 +95,20 @@ export function useBillMutations({
   useEffect(() => {
     if (formOpen) {
       nameInput.current?.focus();
-    } else if (formTrigger.current) {
+    } else if (formTrigger.current && !busy) {
       const target = formTrigger.current.isConnected
         ? formTrigger.current
         : addButton.current;
-      target?.focus();
+      if (!savedBill && target) {
+        if (target.disabled) {
+          requestAnimationFrame(() => target.focus());
+        } else {
+          target.focus();
+        }
+      }
       formTrigger.current = null;
     }
-  }, [formOpen, editing]);
+  }, [formOpen, editing, savedBill, busy]);
 
   // M10: auto-clear transient save confirmation after 3.5s (errors stay visible until resolved)
   useEffect(() => {
@@ -121,6 +132,7 @@ export function useBillMutations({
   }, [paidBanner, paidToastPaused]);
 
   const openForm = useCallback((bill: TrackerBill | null, trigger: HTMLButtonElement) => {
+    setSavedBill(null);
     formTrigger.current = trigger;
     setEditing(bill);
     setFormOpen(true);
@@ -131,6 +143,7 @@ export function useBillMutations({
   async function mutate(action: () => Promise<void>) {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
+    setSavedBill(null);
     setBusy(true);
     setError("");
     setNotice("");
@@ -192,7 +205,11 @@ export function useBillMutations({
       setFormOpen(false);
       setPaidBanner(null);
       setLastSavedBillId(saved.id);
-      setNotice(editing ? "Changes saved." : saved.name + " added.");
+      if (saveFocus === "confirmation") {
+        setSavedBill(saved);
+      } else {
+        setNotice(editing ? "Changes saved." : saved.name + " added.");
+      }
     });
   }
 
@@ -300,6 +317,7 @@ export function useBillMutations({
     stale,
     setStale,
     notice,
+    savedBill,
     error,
     setError,
     paidBanner,
@@ -315,7 +333,7 @@ export function useBillMutations({
   };
 }
 
-export function useSignedInPage() {
+export function useSignedInPage(saveFocus: SaveFocus = "trigger") {
   const shell = useAppShell();
   const initialAccount = getVerifiedAccount();
   const initialCache = initialAccount
@@ -356,6 +374,7 @@ export function useSignedInPage() {
 
   const mutations = useBillMutations({
     today,
+    saveFocus,
     onExpired: () => {
       if (!signingOutRef.current) redirectToLogin("expired");
     },
