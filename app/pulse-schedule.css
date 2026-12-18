@@ -4171,22 +4171,24 @@
 }
 @media (max-width: 959px) {
   html:has(.pulse-app) { scroll-padding-block: 76px calc(128px + env(safe-area-inset-bottom)); }
-  .pulse-main:has(.pulse-home-grid) { padding-top: 10px; }
-  .pulse-main:has(.pulse-home-grid) > .pulse-page-head { margin-bottom: 8px; }
+  .pulse-main:has(.pulse-home-grid) { padding-top: 6px; }
+  .pulse-main:has(.pulse-home-grid) > .pulse-page-head { margin-bottom: 4px; }
   .pulse-main:has(.pulse-home-grid) h1 { font-size: 20px; }
-  .pulse-home-grid { gap: 12px; }
-  .pulse-home-summary { padding: 12px 16px 6px; }
-  .pulse-home-summary .pulse-hero-top { margin-bottom: 6px; }
-  .pulse-home-summary .pulse-hero-amount { font-size: 27px; }
-  .pulse-home-summary .pulse-cash { margin-top: 8px; }
-  .pulse-home-summary .pulse-cash > div { margin-block: 3px; }
-  .pulse-home-summary .pulse-cash-total { padding-top: 5px; }
+  .pulse-home-grid { gap: 8px; }
+  .pulse-home-summary { padding: 10px 14px 4px; line-height: 1.38; }
+  .pulse-home-summary .pulse-hero-top { margin-bottom: 4px; }
+  .pulse-home-summary .pulse-hero-amount { font-size: 25px; }
+  .pulse-home-summary .pulse-cash { margin-top: 6px; }
+  .pulse-home-summary .pulse-cash > div { margin-block: 2px; }
+  .pulse-home-summary .pulse-cash-total { padding-top: 4px; }
   .pulse-home-schedule, .pulse-home-schedule .pulse-stack { gap: 6px; }
   .pulse-home-schedule .pulse-section-head { gap: 4px; }
   .pulse-home-schedule .pulse-section-title { font-size: 14px; }
   .pulse-home-schedule .pulse-week-controls { gap: 3px; }
-  .pulse-home-schedule .pulse-day-chip { padding-block: 5px; gap: 1px; }
-  .pulse-home-schedule .pulse-bill-card { padding: 10px; gap: 8px; border-radius: 17px; }
+  .pulse-home-schedule .pulse-week-controls .pulse-btn-icon,
+  .pulse-home-schedule .pulse-week-controls .pulse-btn-sm { min-height: 36px; height: 36px; }
+  .pulse-home-schedule .pulse-day-chip { padding-block: 4px; gap: 1px; }
+  .pulse-home-schedule .pulse-bill-card { padding: 9px 10px; gap: 8px; border-radius: 17px; }
   .pulse-home-schedule .pulse-bill-card .pulse-badge-lime { display: none; }
   .pulse-home-schedule .pulse-bill-right { max-width: 42%; overflow-wrap: anywhere; }
 }

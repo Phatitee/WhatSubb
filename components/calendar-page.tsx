@@ -168,6 +168,14 @@ export function CalendarPageView() {
     if (reveal && window.matchMedia("(max-width: 959px)").matches) {
       revealRafRef.current = requestAnimationFrame(() => {
         revealRafRef.current = null;
+        const active = document.activeElement;
+        if (
+          active instanceof HTMLElement &&
+          active.closest(".pulse-cal-grid") &&
+          active.getAttribute("data-selected") !== "true"
+        ) {
+          return;
+        }
         dayHeading.current?.focus({ preventScroll: true });
         dayHeading.current?.scrollIntoView({ block: "start", behavior: "instant" });
       });
