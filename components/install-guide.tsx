@@ -48,6 +48,7 @@ import {
   wasInstalledThisVisit,
 } from "../lib/install-prompt";
 import { prefersReducedMotion } from "./loading-ui";
+import { lockPageScroll } from "./scroll-lock";
 
 type InstallGuideContextValue = {
   /** Opens the guide from an explicit action, whatever the snooze or opt-out. */
@@ -275,9 +276,9 @@ export function InstallGuideDialog({
   useIsomorphicLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
-    document.documentElement.classList.add("pulse-scroll-lock");
+    const unlock = lockPageScroll();
     return () => {
-      document.documentElement.classList.remove("pulse-scroll-lock");
+      unlock();
       if (dialog?.open) dialog.close();
     };
   }, []);

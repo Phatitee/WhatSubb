@@ -4677,6 +4677,9 @@
 /* Background stays put and keeps its width while an overlay is open. */
 html.pulse-scroll-lock {
   overflow: hidden;
+}
+
+html.pulse-scroll-lock-gutter {
   scrollbar-gutter: stable;
 }
 

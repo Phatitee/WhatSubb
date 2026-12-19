@@ -31,6 +31,7 @@ import {
 import { BillForm } from "./bill-form";
 import { GmailStep } from "./gmail-step";
 import { prefersReducedMotion } from "./loading-ui";
+import { lockPageScroll } from "./scroll-lock";
 import { hasActiveReceiptUpload, ScanReceiptStep, useActiveReceiptUploads } from "./receipt-scan";
 import { CandidateReview, useReview } from "./review-center";
 import { localToday, useBillMutations } from "./use-bill-mutations";
@@ -319,9 +320,7 @@ export function AddFlowProvider({
 function useScrollLock(active: boolean) {
   useIsomorphicLayoutEffect(() => {
     if (!active) return;
-    const root = document.documentElement;
-    root.classList.add("pulse-scroll-lock");
-    return () => root.classList.remove("pulse-scroll-lock");
+    return lockPageScroll();
   }, [active]);
 }
 
