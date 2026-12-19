@@ -170,6 +170,14 @@ export function useBillMutations({
     [],
   );
   const startAdd = useCallback((opener: HTMLElement) => openForm(null, opener), [openForm]);
+  // The page sets how it reloads its bills; the overlay and the page's own button share it.
+  const reloadRef = useRef<(() => void) | null>(null);
+  const loadLatest = useCallback(() => {
+    setFormOpen(false);
+    setEditing(null);
+    setStale(false);
+    reloadRef.current?.();
+  }, []);
   const [owner] = useState(() => Symbol("bill-form"));
   const adapter = useMemo<ManualFormAdapter | null>(
     () =>
@@ -188,9 +196,10 @@ export function useBillMutations({
             onCancel: closeForm,
             onSubmit: stableSubmit,
             onStartAdd: startAdd,
+            onLoadLatest: loadLatest,
           }
         : null,
-    [shellOverlay, formOpen, editing, starter, bills, busy, stale, error, closeForm, stableSubmit, startAdd],
+    [shellOverlay, formOpen, editing, starter, bills, busy, stale, error, closeForm, stableSubmit, startAdd, loadLatest],
   );
   useRegisterManualForm(owner, adapter);
 
@@ -378,6 +387,8 @@ export function useBillMutations({
     payingBillId,
     stale,
     setStale,
+    reloadRef,
+    loadLatest,
     notice,
     savedBill,
     error,
@@ -588,6 +599,14 @@ export function useSignedInPage(saveFocus: SaveFocus = "trigger") {
       bus?.close();
     };
   }, [loadAll, setBills, shell]);
+
+  const { reloadRef } = mutations;
+  useEffect(() => {
+    reloadRef.current = () => void loadAll();
+    return () => {
+      reloadRef.current = null;
+    };
+  }, [loadAll, reloadRef]);
 
   // A save from another view, a scan or a review decision can add or change bills.
   useEffect(() => {

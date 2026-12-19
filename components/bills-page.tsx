@@ -64,13 +64,11 @@ export function BillsPageView() {
     logout,
     bills,
     editing,
-    setEditing,
     formOpen,
-    setFormOpen,
     busy,
     payingBillId,
     stale,
-    setStale,
+    loadLatest,
     notice,
     savedBill,
     error,
@@ -345,12 +343,7 @@ export function BillsPageView() {
             <button
               type="button"
               className="pulse-btn pulse-btn-surface"
-              onClick={() => {
-                setFormOpen(false);
-                setEditing(null);
-                setStale(false);
-                void loadAll();
-              }}
+              onClick={loadLatest}
             >
               Load latest bills
             </button>

@@ -124,7 +124,9 @@ it("signs up, verifies, synchronizes two sessions, protects stale edits, and sig
       "This bill changed on another device",
     );
     await browserExpect(b.getByLabel("Amount per bill")).toHaveValue("199");
-    await b.getByRole("button", { name: "Load latest bills" }).click();
+    // The page behind is inert while the dialog is open, so the dialog offers the reload itself
+    await b.locator("dialog.pulse-flow").getByRole("button", { name: "Load latest bills" }).click();
+    await browserExpect(b.locator("dialog.pulse-flow")).toHaveCount(0);
     await browserExpect(b.locator(".billList article")).toContainText("159.00");
 
     await b.getByRole("button", { name: "Edit Shared" }).click();

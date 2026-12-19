@@ -500,6 +500,7 @@ function AddBillOverlay({
                 onCancel={onRequestClose}
                 onSubmit={adapter.onSubmit}
                 onDirtyChange={onDirtyChange}
+                onLoadLatest={adapter.onLoadLatest}
               />
             </div>
           )}

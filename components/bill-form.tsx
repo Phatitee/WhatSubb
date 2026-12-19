@@ -146,6 +146,7 @@ export function BillForm({
   onSubmit,
   existingBills = [],
   onDirtyChange,
+  onLoadLatest,
 }: {
   starter?: Starter;
   editing: TrackerBill | null;
@@ -160,6 +161,8 @@ export function BillForm({
   existingBills?: readonly Pick<Bill, "name" | "currency">[];
   /** Reports the first change, so closing a changed draft can ask first. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** Offered beside the error when the bill changed elsewhere, so the latest bills are one tap away. */
+  onLoadLatest?: () => void;
 }) {
   const dirtyRef = useRef(false);
   const markDirty = () => {
@@ -964,6 +967,16 @@ export function BillForm({
         <p role="alert" className="pulse-banner pulse-banner-alert" style={{ marginTop: 14, marginBottom: 0 }}>
           {error}
         </p>
+      )}
+      {stale && onLoadLatest && (
+        <button
+          type="button"
+          className="pulse-btn pulse-btn-surface"
+          style={{ marginTop: 10 }}
+          onClick={onLoadLatest}
+        >
+          Load latest bills
+        </button>
       )}
 
       <div className="pulse-form-actions">

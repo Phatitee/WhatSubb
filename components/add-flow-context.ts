@@ -29,6 +29,8 @@ export type ManualFormAdapter = {
   onSubmit: (item: Bill, options?: { linkCandidateIds?: string[] }) => Promise<void>;
   /** Starts a new bill, as the chooser's "Add manually" row does. */
   onStartAdd: (opener: HTMLElement) => void;
+  /** Drops the stale form and reloads the page's bills. Missing where there is nothing to reload. */
+  onLoadLatest?: () => void;
 };
 
 export type AddFlowContextValue = {

@@ -57,12 +57,11 @@ export function Tracker({
     bills,
     setBills,
     editing,
-    setEditing,
     formOpen,
-    setFormOpen,
     busy,
     stale,
-    setStale,
+    loadLatest,
+    reloadRef,
     notice,
     savedBill,
     error,
@@ -162,6 +161,13 @@ export function Tracker({
   );
 
   useEffect(() => {
+    reloadRef.current = () => void fetchBills({ isRetry: true });
+    return () => {
+      reloadRef.current = null;
+    };
+  }, [fetchBills, reloadRef]);
+
+  useEffect(() => {
     void fetchBills();
     return () => {
       requestSeqRef.current++;
@@ -238,12 +244,7 @@ export function Tracker({
             <button
               type="button"
               className="pulse-btn pulse-btn-surface"
-              onClick={() => {
-                setFormOpen(false);
-                setEditing(null);
-                setStale(false);
-                void fetchBills({ isRetry: true });
-              }}
+              onClick={loadLatest}
             >
               Load latest bills
             </button>
