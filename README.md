@@ -51,7 +51,7 @@ Create a user and a database, then set `DATABASE_URL` in `.env`, for example `po
 
 ### Run the steps yourself
 
-The helper runs the same commands you can run by hand. Load the values from `.env` into your shell first, or set them as below:
+The helper runs the same commands you can run by hand. Set these values in your shell first. Leave `NODE_ENV` unset while you run `npm run build`, because the build fails when it is `development`.
 
 ```bash
 export DATABASE_URL=postgresql://whatsubb:whatsubb@127.0.0.1:5432/whatsubb

@@ -144,7 +144,9 @@ function build() {
     return;
   }
   log("Building the web app (about a minute)...");
-  if (run("npm", ["run", "build"]) !== 0) fail("The web build failed. See the errors above.");
+  // `next build` fails to prerender when NODE_ENV=development from .env reaches it.
+  const { NODE_ENV: _apiOnly, ...buildEnv } = process.env;
+  if (run("npm", ["run", "build"], buildEnv) !== 0) fail("The web build failed. See the errors above.");
 }
 
 async function startApp() {
