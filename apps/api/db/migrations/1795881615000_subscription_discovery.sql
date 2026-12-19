@@ -66,6 +66,7 @@ CREATE INDEX email_oauth_states_expiry ON email_oauth_states (expires_at);
 -- count as pending review.
 CREATE TABLE email_sync_jobs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  seq bigint GENERATED ALWAYS AS IDENTITY,
   account_id uuid NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
   email_account_id uuid NOT NULL,
   mode text NOT NULL CHECK (mode IN ('initial', 'extend', 'incremental')),

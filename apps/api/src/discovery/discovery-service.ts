@@ -245,7 +245,10 @@ export class DiscoveryService {
          VALUES ($1,'gmail',$2,$3,$4,$5,'connected',$6)
          ON CONFLICT (account_id, provider, address_hash) DO UPDATE
            SET token_ciphertext = EXCLUDED.token_ciphertext, scope = EXCLUDED.scope, status = 'connected',
-               status_reason = NULL, connected_at = EXCLUDED.connected_at, disconnected_at = NULL
+               status_reason = NULL, connected_at = EXCLUDED.connected_at, disconnected_at = NULL,
+               -- Mail that arrived while access was off is found by a full search again;
+               -- evidence already stored is not duplicated.
+               synced_range_days = 0, history_checkpoint = NULL
          RETURNING id`,
         [accountId, digest(address), maskAccount(address) ?? "Gmail", sealed, tokens.scope, now],
       );
@@ -304,7 +307,7 @@ export class DiscoveryService {
       `SELECT id, mode, range_days, state, messages_scanned, candidates_created, payments_matched,
               error_code, error_message, created_at, finished_at
        FROM email_sync_jobs WHERE account_id = $1 AND email_account_id = $2
-       ORDER BY created_at DESC, id DESC LIMIT $3`,
+       ORDER BY seq DESC LIMIT $3`,
       [accountId, emailAccountId, limit],
     );
     return rows.map((r) => ({
@@ -351,7 +354,7 @@ export class DiscoveryService {
         `SELECT page_token FROM email_sync_jobs
          WHERE account_id = $1 AND email_account_id = $2 AND state = 'failed' AND mode = $3 AND range_days = $4
            AND error_code = 'sync_interrupted'
-         ORDER BY created_at DESC LIMIT 1`,
+         ORDER BY seq DESC LIMIT 1`,
         [accountId, emailAccountId, mode, range],
       );
       const inserted = await db.query<{ id: string }>(
@@ -569,7 +572,7 @@ export class DiscoveryService {
     const { rows } = await this.pool.query<{ id: string }>(
       `SELECT id FROM email_sync_jobs
        WHERE state = 'queued' OR (state = 'running' AND lease_until < $1)
-       ORDER BY created_at LIMIT $2`,
+       ORDER BY seq LIMIT $2`,
       [now, limit],
     );
     for (const row of rows) await this.runSyncJob(row.id);
