@@ -212,7 +212,8 @@ export function AddFlowProvider({
       const active = document.activeElement;
       // A page that moved focus to its own confirmation keeps it.
       if (active && active !== document.body && !active.closest("dialog")) return;
-      if (opener && opener.isConnected) opener.focus();
+      // The page stays where it was, even for a trigger in the sticky header.
+      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
     });
   }, []);
 

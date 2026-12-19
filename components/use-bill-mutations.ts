@@ -110,10 +110,11 @@ export function useBillMutations({
         ? formTrigger.current
         : addButton.current;
       if (!savedBill && target) {
+        // Closing the overlay leaves the page where it was.
         if ((target as HTMLButtonElement).disabled) {
-          requestAnimationFrame(() => target.focus());
+          requestAnimationFrame(() => target.focus({ preventScroll: true }));
         } else {
-          target.focus();
+          target.focus({ preventScroll: true });
         }
       }
       formTrigger.current = null;
