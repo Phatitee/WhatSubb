@@ -125,6 +125,7 @@ interface Card {
   renewalDate: string | null;
   renewalDateSource: string | null;
   missingFields: string[];
+  bulkBlockers: string[];
   match: { subscriptionId: string; reason: string | null } | null;
   version: number;
 }
@@ -576,6 +577,55 @@ describe("Subscription discovery and confirmation", () => {
 
     expect(await snapshot()).toEqual(before);
     expect(await payments(other, otherSub.id)).toHaveLength(0);
+  });
+
+  it("confirms only the selected cards that are complete and unchanged, and leaves the rest pending", async () => {
+    const cookie = await signup("bulk@example.test");
+    gmail.messages = [
+      receiptEmail({ id: "b1", merchant: "NoteKeep", account: "bulk@example.test", paidOn: "2026-11-03", amount: "99.00", cycle: "Monthly" }),
+      receiptEmail({ id: "b2", merchant: "NoteKeep", account: "bulk@example.test", paidOn: "2026-12-03", amount: "99.00", cycle: "Monthly" }),
+      receiptEmail({ id: "b3", merchant: "PhotoVault", account: "bulk@example.test", paidOn: "2026-12-10", amount: "990.00", cycle: "Annual" }),
+      receiptEmail({ id: "b4", merchant: "MysteryApp", account: "bulk@example.test", paidOn: "2026-12-11", amount: "59.00" }),
+    ];
+    await connectGmail(cookie);
+    const cards = await pending(cookie);
+    const byName = (name: string) => cards.find((c) => c.serviceName === name)!;
+    expect(byName("NoteKeep").bulkBlockers).toEqual([]);
+    expect(byName("PhotoVault").bulkBlockers).toEqual([]);
+    expect(byName("MysteryApp").bulkBlockers).toContain("missing_fields");
+
+    const res = await json<{ results: { id: string; outcome: string; reason?: string }[] }>(
+      await call("/review/candidates/bulk-confirm", "POST", {
+        items: [
+          { id: byName("NoteKeep").id, version: byName("NoteKeep").version },
+          { id: byName("PhotoVault").id, version: byName("PhotoVault").version + 1 },
+          { id: byName("MysteryApp").id, version: byName("MysteryApp").version },
+        ],
+      }, { cookie }),
+    );
+    expect(res.results.map((r) => [r.outcome, r.reason ?? null])).toEqual([
+      ["approved", null],
+      ["skipped", "changed"],
+      ["skipped", "missing_fields"],
+    ]);
+    const subs = await activeSubscriptions(cookie);
+    expect(subs).toHaveLength(1);
+    expect(subs[0].nextBillingDate).toBe("2027-01-03");
+    expect((await summary(cookie)).pendingCount).toBe(2);
+
+    const again = await json<{ results: { outcome: string }[] }>(
+      await call("/review/candidates/bulk-confirm", "POST", { items: [{ id: byName("NoteKeep").id, version: byName("NoteKeep").version }] }, { cookie }),
+    );
+    expect(again.results[0].outcome).toBe("already_resolved");
+    expect(await activeSubscriptions(cookie)).toHaveLength(1);
+
+    expect((await call("/review/candidates/bulk-confirm", "POST", { items: [] }, { cookie })).status).toBe(400);
+    const other = await signup("bulk-other@example.test");
+    const foreign = await json<{ results: { outcome: string; reason?: string }[] }>(
+      await call("/review/candidates/bulk-confirm", "POST", { items: [{ id: byName("PhotoVault").id, version: byName("PhotoVault").version }] }, { cookie: other }),
+    );
+    expect(foreign.results[0]).toMatchObject({ outcome: "skipped", reason: "not_found" });
+    expect((await summary(cookie)).pendingCount).toBe(2);
   });
 
   it("requires sign-in for the review queue", async () => {

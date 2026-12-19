@@ -164,6 +164,7 @@ async function installMockReceiptApi(page: Page) {
     renewalDateSource: "estimated" as const,
     trialEndDate: null,
     missingFields: [] as string[],
+    bulkBlockers: [] as string[],
     match: null,
     decision: null as string | null,
     dismissReason: null,

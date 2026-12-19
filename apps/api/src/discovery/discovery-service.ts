@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -12,6 +13,7 @@ import { parseEmailEvidence } from "../../../../lib/email-evidence";
 import { hashIdentifier } from "../audit";
 import { API_OPTIONS, type ApiOptions, transaction } from "../shared";
 import {
+  bulkConfirmOne,
   confirmCandidate,
   dismissCandidate,
   findDuplicateSubscriptions,
@@ -30,6 +32,7 @@ import {
   reviewSummary,
   revokeIgnoreRule,
   assertCandidateState,
+  type BulkOutcome,
   type DecisionResult,
 } from "./discovery-core";
 import {
@@ -38,6 +41,8 @@ import {
   TokenCipher,
   type GmailClient,
 } from "./gmail";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface DiscoveryOptions {
   /** null disables Gmail. undefined leaves it disabled too: live Gmail needs credentials. */
@@ -141,6 +146,34 @@ export class DiscoveryService {
 
   confirm(accountId: string, candidateId: string, input: { fields?: unknown; allowDuplicate?: unknown }): Promise<DecisionResult> {
     return transaction(this.pool, (db) => confirmCandidate(db, accountId, candidateId, input, this.now()));
+  }
+
+  /** Each card is its own transaction, so one skipped card never undoes the others. */
+  async bulkConfirm(accountId: string, items: unknown): Promise<{ results: BulkOutcome[] }> {
+    if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
+      throw new BadRequestException("Choose between 1 and 50 subscriptions.");
+    }
+    const seen = new Set<string>();
+    const parsed = items.map((item) => {
+      const id = (item as { id?: unknown })?.id;
+      const version = (item as { version?: unknown })?.version;
+      if (typeof id !== "string" || !UUID.test(id) || !Number.isInteger(version) || seen.has(id)) {
+        throw new BadRequestException("Each item needs a candidate id and the version you reviewed.");
+      }
+      seen.add(id);
+      return { id, version: version as number };
+    });
+    const results: BulkOutcome[] = [];
+    for (const item of parsed) {
+      try {
+        results.push(await transaction(this.pool, (db) => bulkConfirmOne(db, accountId, item.id, item.version, this.now())));
+      } catch (error) {
+        if (error instanceof NotFoundException) results.push({ id: item.id, outcome: "skipped", reason: "not_found" });
+        else if (error instanceof ConflictException) results.push({ id: item.id, outcome: "skipped", reason: "possible_duplicate" });
+        else throw error;
+      }
+    }
+    return { results };
   }
 
   link(accountId: string, candidateId: string, subscriptionId: unknown): Promise<DecisionResult> {

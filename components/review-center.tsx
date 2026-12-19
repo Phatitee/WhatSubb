@@ -32,6 +32,7 @@ import {
 import { documentContentUrl } from "../lib/receipts-api";
 import {
   announceReviewChange,
+  BULK_SKIP_LABELS,
   DISMISS_LABELS,
   gmailMessageUrl,
   REVIEW_CHANGED_EVENT,
@@ -302,10 +303,19 @@ function cycleLabel(cycle: DiscoveryCycle | null, interval: number | null): stri
 function PendingList({ onOpen }: { onOpen: (id: string) => void }) {
   const [items, setItems] = useState<ReviewCandidate[] | null>(null);
   const [error, setError] = useState("");
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState("");
+  const review = useReview();
+  const summaryHeading = useRef<HTMLHeadingElement>(null);
   const load = useCallback(async () => {
     setError("");
     try {
-      setItems(await reviewApi.list("pending"));
+      const next = await reviewApi.list("pending");
+      setItems(next);
+      // Keep a selection only while the card is still ready to confirm together.
+      setSelected((prev) => new Set(next.filter((c) => prev.has(c.id) && !c.bulkBlockers.length).map((c) => c.id)));
     } catch {
       setError("Couldn’t load items to review.");
     }
@@ -316,6 +326,45 @@ function PendingList({ onOpen }: { onOpen: (id: string) => void }) {
     window.addEventListener(REVIEW_CHANGED_EVENT, onChange);
     return () => window.removeEventListener(REVIEW_CHANGED_EVENT, onChange);
   }, [load]);
+  useEffect(() => {
+    if (summaryOpen) summaryHeading.current?.focus();
+  }, [summaryOpen]);
+
+  function toggle(id: string, checked: boolean) {
+    setOutcome("");
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  const chosen = (items ?? []).filter((c) => selected.has(c.id));
+
+  async function confirmSelected() {
+    setBusy(true);
+    try {
+      const { results } = await reviewApi.bulkConfirm(chosen.map((c) => ({ id: c.id, version: c.version })));
+      const names = new Map(chosen.map((c) => [c.id, c.serviceName ?? "Unknown service"]));
+      const approved = results.filter((r) => r.outcome === "approved").length;
+      const resolved = results.filter((r) => r.outcome === "already_resolved").length;
+      const skipped = results.flatMap((r) => (r.outcome === "skipped" ? [`${names.get(r.id)} (${BULK_SKIP_LABELS[r.reason] ?? "it needs a closer look"})`] : []));
+      const parts = [approved === 1 ? "Confirmed 1 subscription." : `Confirmed ${approved} subscriptions.`];
+      if (resolved) parts.push(`${resolved} had already been decided.`);
+      if (skipped.length) parts.push(`Still in Pending Review: ${skipped.join("; ")}. Open each to check it.`);
+      setOutcome(parts.join(" "));
+      setSelected(new Set());
+      setSummaryOpen(false);
+      announceReviewChange({ billsChanged: approved > 0 });
+      await review?.refresh();
+      await load();
+    } catch {
+      setOutcome("Couldn’t confirm these subscriptions. Nothing was changed. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   if (error) {
     return (
@@ -326,40 +375,109 @@ function PendingList({ onOpen }: { onOpen: (id: string) => void }) {
     );
   }
   if (!items) return <p className="pulse-center-empty" role="status">Loading items to review…</p>;
-  if (!items.length) {
+
+  if (summaryOpen && chosen.length) {
     return (
-      <div className="pulse-center-empty">
-        <p><strong>Nothing to review.</strong></p>
-        <p>Subscriptions found in scanned receipts or Gmail appear here until you decide what to track.</p>
-      </div>
+      <section className="pulse-bulk-summary" aria-labelledby="bulk-summary-heading">
+        <h3 id="bulk-summary-heading" ref={summaryHeading} tabIndex={-1}>
+          {chosen.length === 1 ? "Confirm 1 subscription?" : `Confirm ${chosen.length} subscriptions?`}
+        </h3>
+        <p className="pulse-review-note">Each one starts being tracked with the details below. A card that changed since you selected it, or that looks like a subscription you already track, stays in Pending Review.</p>
+        <ul className="pulse-bulk-list">
+          {chosen.map((c) => (
+            <li key={c.id}>
+              <strong>{c.serviceName}</strong>
+              <span>
+                {c.amountInMinorUnits !== null && c.currency ? billMoney(c.amountInMinorUnits, c.currency) : ""}
+                {" · "}{cycleLabel(c.cycle, c.cycleInterval)}
+                {c.billingAccount ? ` · ${c.billingAccount}` : ""}
+              </span>
+              <span>
+                Renews {c.renewalDate ? billDate(c.renewalDate) : "on an unknown date"}
+                {c.renewalDateSource === "estimated" && <span className="pulse-badge pulse-badge-soft">Estimate</span>}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <div className="pulse-review-actions">
+          <button type="button" className="pulse-btn pulse-btn-primary" disabled={busy} onClick={() => void confirmSelected()}>
+            <ActionLabel
+              idle={chosen.length === 1 ? "Confirm 1 subscription" : `Confirm ${chosen.length} subscriptions`}
+              busy="Confirming…"
+              isBusy={busy}
+            />
+          </button>
+          <button type="button" className="pulse-btn pulse-btn-surface" disabled={busy} onClick={() => setSummaryOpen(false)}>Back</button>
+        </div>
+        {outcome && <p className="pulse-review-note" role="alert">{outcome}</p>}
+      </section>
     );
   }
+
+  const readyCount = items.filter((c) => !c.bulkBlockers.length).length;
   return (
-    <ul className="pulse-review-list" aria-label="Subscriptions to review">
-      {items.map((item) => (
-        <li key={item.id}>
-          <button type="button" className="pulse-review-card" onClick={() => onOpen(item.id)}>
-            <BillLogo name={item.serviceName ?? item.initials} size="md" />
-            <span className="pulse-review-card-body">
-              <span className="pulse-review-card-title">
-                {item.serviceName ?? "Unknown service"}
-                {item.kind === "price_change" && <span className="pulse-badge pulse-badge-warn">Price change</span>}
-                {item.missingFields.length > 0 && <span className="pulse-badge pulse-badge-soft">Missing details</span>}
-              </span>
-              <span className="pulse-review-card-meta">
-                {item.billingAccount ? `${item.billingAccount} · ` : ""}{sourceSummary(item)}
-                {item.periodCount > 1 ? ` · ${item.periodCount} billing periods` : ""}
-              </span>
-              <span className="pulse-review-card-meta">
-                {item.amountInMinorUnits !== null && item.currency ? billMoney(item.amountInMinorUnits, item.currency) : "Price unknown"}
-                {" · "}{cycleLabel(item.cycle, item.cycleInterval)}
-                {item.latestPaidOn ? ` · Paid ${billDate(item.latestPaidOn)}` : ""}
-              </span>
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      <p className="pulse-center-status" role="status">{outcome}</p>
+      {!items.length ? (
+        <div className="pulse-center-empty">
+          <p><strong>Nothing to review.</strong></p>
+          <p>Subscriptions found in scanned receipts or Gmail appear here until you decide what to track.</p>
+        </div>
+      ) : (
+        <>
+          {readyCount > 1 && (
+            <div className="pulse-bulk-bar">
+              <span>Tick the complete cards you want to confirm together.</span>
+              <button
+                type="button"
+                className="pulse-btn pulse-btn-surface"
+                disabled={!chosen.length}
+                onClick={() => setSummaryOpen(true)}
+              >
+                Confirm selected ({chosen.length})
+              </button>
+            </div>
+          )}
+          <ul className="pulse-review-list" aria-label="Subscriptions to review">
+            {items.map((item) => (
+              <li key={item.id} className={readyCount > 1 ? "pulse-review-row" : undefined}>
+                {readyCount > 1 && (
+                  <span className="pulse-review-select">
+                    {!item.bulkBlockers.length && (
+                      <input
+                        type="checkbox"
+                        checked={selected.has(item.id)}
+                        onChange={(event) => toggle(item.id, event.target.checked)}
+                        aria-label={`Select ${item.serviceName ?? "this subscription"} to confirm together`}
+                      />
+                    )}
+                  </span>
+                )}
+                <button type="button" className="pulse-review-card" onClick={() => onOpen(item.id)}>
+                  <BillLogo name={item.serviceName ?? item.initials} size="md" />
+                  <span className="pulse-review-card-body">
+                    <span className="pulse-review-card-title">
+                      {item.serviceName ?? "Unknown service"}
+                      {item.kind === "price_change" && <span className="pulse-badge pulse-badge-warn">Price change</span>}
+                      {item.missingFields.length > 0 && <span className="pulse-badge pulse-badge-soft">Missing details</span>}
+                    </span>
+                    <span className="pulse-review-card-meta">
+                      {item.billingAccount ? `${item.billingAccount} · ` : ""}{sourceSummary(item)}
+                      {item.periodCount > 1 ? ` · ${item.periodCount} billing periods` : ""}
+                    </span>
+                    <span className="pulse-review-card-meta">
+                      {item.amountInMinorUnits !== null && item.currency ? billMoney(item.amountInMinorUnits, item.currency) : "Price unknown"}
+                      {" · "}{cycleLabel(item.cycle, item.cycleInterval)}
+                      {item.latestPaidOn ? ` · Paid ${billDate(item.latestPaidOn)}` : ""}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
   );
 }
 

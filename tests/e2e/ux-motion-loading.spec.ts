@@ -475,7 +475,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
           sources: { ocr: 1, gmail: 0 }, evidenceCount: 1, periodCount: 1, amountInMinorUnits: 13900,
           previousAmountInMinorUnits: null, currency: "THB", cycle: "monthly", cycleInterval: null, cycleSource: "extracted",
           latestPaidOn: "2026-12-05", renewalDate: "2027-01-05", renewalDateSource: "estimated", trialEndDate: null,
-          missingFields: [], match: null, decision: null, dismissReason: null, targetSubscriptionId: null, decidedAt: null,
+          missingFields: [], bulkBlockers: [], match: null, decision: null, dismissReason: null, targetSubscriptionId: null, decidedAt: null,
           version: 1, createdAt: "2026-12-17T06:05:00.000Z", updatedAt: "2026-12-17T06:05:00.000Z",
           evidence: [{
             id: "src-1", sourceKind: "ocr", label: "melody.pdf", documentId: "doc-ready", emailMessageId: null,

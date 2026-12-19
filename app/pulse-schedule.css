@@ -4637,3 +4637,35 @@
   .pulse-candidate-actions .pulse-btn { flex: 1 1 calc(50% - 8px); }
   .pulse-bell { width: 40px; height: 40px; }
 }
+
+/* Bulk confirmation of complete Pending Review cards */
+.pulse-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+.pulse-review-row { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 6px; }
+.pulse-review-select { display: flex; justify-content: center; }
+.pulse-review-select input { width: 20px; height: 20px; accent-color: var(--accent); }
+.pulse-bulk-summary h3 { margin: 0 0 6px; font-size: 17px; }
+.pulse-bulk-summary h3:focus { outline: none; }
+.pulse-bulk-list { list-style: none; margin: 12px 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.pulse-bulk-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+.pulse-bulk-list li strong { color: var(--ink); font-size: 15px; }
+.pulse-bulk-list .pulse-badge { margin-left: 6px; }
+.pulse-center-status { margin: 0 0 8px; font-size: 13px; color: var(--ink); }
+.pulse-center-status:empty { margin: 0; }

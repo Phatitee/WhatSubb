@@ -53,6 +53,8 @@ export interface ReviewCandidate {
   renewalDateSource: "extracted" | "estimated" | null;
   trialEndDate: string | null;
   missingFields: string[];
+  /** Empty when the card can be confirmed together with others as it stands. */
+  bulkBlockers: string[];
   match: CandidateMatch | null;
   decision: string | null;
   dismissReason: string | null;
@@ -164,12 +166,30 @@ async function request<T>(path: string, method = "GET", body?: object): Promise<
   return (await response.json()) as T;
 }
 
+export type BulkConfirmResult =
+  | { id: string; outcome: "approved"; subscriptionId: string; name: string }
+  | { id: string; outcome: "already_resolved"; state: CandidateState }
+  | { id: string; outcome: "skipped"; reason: string };
+
+export const BULK_SKIP_LABELS: Record<string, string> = {
+  changed: "it changed after you selected it",
+  possible_duplicate: "it may match a subscription you already track",
+  missing_fields: "some details are missing",
+  needs_check: "a scanned value needs checking",
+  inferred_cycle: "the billing cycle is a guess",
+  matches_existing: "it may belong to a subscription you track",
+  price_change: "it is a price change",
+  not_found: "it is no longer available",
+};
+
 export const reviewApi = {
   summary: () => request<ReviewSummary>("/review/summary"),
   list: (state: CandidateState = "pending") => request<ReviewCandidate[]>(`/review/candidates?state=${state}`),
   get: (id: string) => request<ReviewCandidate>(`/review/candidates/${encodeURIComponent(id)}`),
   confirm: (id: string, fields: Record<string, unknown>, allowDuplicate = false) =>
     request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/confirm`, "POST", { fields, allowDuplicate }),
+  bulkConfirm: (items: { id: string; version: number }[]) =>
+    request<{ results: BulkConfirmResult[] }>("/review/candidates/bulk-confirm", "POST", { items }),
   acceptPrice: (id: string) => request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/confirm`, "POST", {}),
   link: (id: string, subscriptionId: string) =>
     request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/link`, "POST", { subscriptionId }),

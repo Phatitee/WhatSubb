@@ -42,6 +42,14 @@ export class DiscoveryController {
     return this.discovery.get(account.id, id);
   }
 
+  @Post("review/candidates/bulk-confirm")
+  @HttpCode(200)
+  async bulkConfirm(@Req() req: Request, @Body() input: unknown) {
+    const account = await this.identity.account(req);
+    const body = fields(input, ["items"]);
+    return this.discovery.bulkConfirm(account.id, body.items);
+  }
+
   @Post("review/candidates/:id/confirm")
   @HttpCode(200)
   async confirm(@Req() req: Request, @Param("id", ParseUUIDPipe) id: string, @Body() input: unknown) {

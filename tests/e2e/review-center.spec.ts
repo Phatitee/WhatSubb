@@ -32,6 +32,7 @@ function card(id: string, name: string, amount: number, extra: Record<string, un
     renewalDateSource: "estimated",
     trialEndDate: null,
     missingFields: [],
+    bulkBlockers: ["inferred_cycle"],
     match: null,
     decision: null,
     dismissReason: null,
@@ -47,12 +48,14 @@ function card(id: string, name: string, amount: number, extra: Record<string, un
   };
 }
 
-async function installReviewApi(page: Page, options: { pending?: number } = {}) {
+async function installReviewApi(page: Page, options: { pending?: number; ready?: boolean } = {}) {
+  const ready = options.ready ? { cycleSource: "extracted", bulkBlockers: [] } : {};
   const pending = [
-    card("40000000-0000-4000-8000-000000000001", "StreamBox", 14900),
-    card("40000000-0000-4000-8000-000000000002", "MusicHub", 12900),
-    card("40000000-0000-4000-8000-000000000003", "NewsDaily", 5900),
+    card("40000000-0000-4000-8000-000000000001", "StreamBox", 14900, ready),
+    card("40000000-0000-4000-8000-000000000002", "MusicHub", 12900, ready),
+    card("40000000-0000-4000-8000-000000000003", "NewsDaily", 5900, { missingFields: ["renewalDate"], renewalDate: null, bulkBlockers: ["missing_fields"] }),
   ].slice(0, options.pending ?? 3);
+  const bulkRequests: { id: string; version: number }[][] = [];
   const bills: Record<string, unknown>[] = [];
   const notifications = [
     { id: "60000000-0000-4000-8000-000000000001", kind: "sync_summary", title: "3 subscriptions found in Gmail need your review", body: "Nothing is tracked until you confirm it in Pending Review.", subscriptionId: null, candidateId: null, createdAt: "2026-12-17T06:00:00.000Z", readAt: null as string | null },
@@ -80,6 +83,17 @@ async function installReviewApi(page: Page, options: { pending?: number } = {}) 
   await page.route("**/api/v1/review/candidates?state=pending", (route) =>
     route.fulfill({ json: pending.filter((c) => c.state === "pending") }),
   );
+  await page.route("**/api/v1/review/candidates/bulk-confirm", async (route) => {
+    const { items } = route.request().postDataJSON() as { items: { id: string; version: number }[] };
+    bulkRequests.push(items);
+    const results = items.map((item, index) => {
+      const target = pending.find((c) => c.id === item.id)!;
+      if (index > 0) return { id: item.id, outcome: "skipped", reason: "possible_duplicate" };
+      target.state = "approved";
+      return { id: item.id, outcome: "approved", subscriptionId: "10000000-0000-4000-8000-000000000009", name: target.serviceName };
+    });
+    await route.fulfill({ json: { results } });
+  });
   await page.route("**/api/v1/review/candidates/*/confirm", async (route) => {
     const id = route.request().url().split("/candidates/")[1].split("/")[0];
     const target = pending.find((c) => c.id === id)!;
@@ -110,7 +124,7 @@ async function installReviewApi(page: Page, options: { pending?: number } = {}) 
     for (const n of notifications) n.readAt = n.readAt ?? "2026-12-17T07:00:00.000Z";
     return route.fulfill({ json: { marked } });
   });
-  return { pending, bills, notifications, writes };
+  return { pending, bills, notifications, writes, bulkRequests };
 }
 
 test.describe("Notification Center and Pending Review", () => {
@@ -208,6 +222,34 @@ test.describe("Notification Center and Pending Review", () => {
     await expect(center.getByText("Saved for later. It stays in Pending Review.")).toBeVisible();
     await expect(page.getByTestId("pending-badge")).toHaveText("1");
     expect(api.writes).toHaveLength(0);
+  });
+
+  test("confirms only the ticked complete cards after a summary, and says which stayed pending", async ({ page }) => {
+    const api = await installReviewApi(page, { ready: true });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: /^Notifications/ }).click();
+    const center = page.getByRole("dialog", { name: "Notification Center" });
+    // The card with missing details has no checkbox, and nothing is selected for the user.
+    await expect(center.getByRole("checkbox")).toHaveCount(2);
+    const confirmSelected = center.getByRole("button", { name: "Confirm selected (0)" });
+    await expect(confirmSelected).toBeDisabled();
+    await center.getByRole("checkbox", { name: "Select StreamBox to confirm together" }).check();
+    await center.getByRole("checkbox", { name: "Select MusicHub to confirm together" }).check();
+    await center.getByRole("button", { name: "Confirm selected (2)" }).click();
+
+    await expect(center.getByRole("heading", { name: "Confirm 2 subscriptions?" })).toBeFocused();
+    await expect(center.getByText("Estimate")).toHaveCount(2);
+    expect(api.bulkRequests).toHaveLength(0);
+    await center.getByRole("button", { name: "Confirm 2 subscriptions" }).click();
+
+    await expect(center.getByRole("status").filter({ hasText: "Confirmed 1 subscription." })).toContainText(
+      "Still in Pending Review: MusicHub (it may match a subscription you already track)",
+    );
+    expect(api.bulkRequests[0].map((i) => i.id)).toEqual([
+      "40000000-0000-4000-8000-000000000001",
+      "40000000-0000-4000-8000-000000000002",
+    ]);
+    await expect(page.getByTestId("pending-badge")).toHaveText("2");
   });
 
   test("hides the banner when nothing is pending and opens Notifications by default", async ({ page }) => {

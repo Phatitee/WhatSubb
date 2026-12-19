@@ -601,6 +601,8 @@ export interface CandidateView {
   renewalDateSource: "extracted" | "estimated" | null;
   trialEndDate: string | null;
   missingFields: string[];
+  /** Why this card cannot be confirmed together with others; empty when it can. */
+  bulkBlockers: BulkBlocker[];
   match: CandidateMatchView | null;
   decision: string | null;
   dismissReason: string | null;
@@ -611,6 +613,8 @@ export interface CandidateView {
   updatedAt: string;
   evidence?: EvidenceView[];
 }
+
+export type BulkBlocker = "price_change" | "missing_fields" | "needs_check" | "inferred_cycle" | "matches_existing";
 
 interface CandidateRow {
   id: string;
@@ -642,6 +646,7 @@ interface CandidateRow {
   ocr_count: number;
   gmail_count: number;
   period_count: number;
+  uncertain_fields: boolean;
   m_name: string | null;
   m_status: string | null;
   m_amount: number | null;
@@ -664,6 +669,7 @@ const candidateSelect = `
   COALESCE(ev.ocr_count, 0)::int AS ocr_count,
   COALESCE(ev.gmail_count, 0)::int AS gmail_count,
   COALESCE(ev.period_count, 0)::int AS period_count,
+  COALESCE(ev.uncertain_fields, false) AS uncertain_fields,
   s.name AS m_name, s.status AS m_status, s.amount_in_minor_units::float8 AS m_amount,
   s.currency AS m_currency, s.cycle AS m_cycle, s.cycle_interval AS m_cycle_interval,
   s.billing_account AS m_billing_account, s.next_billing_date::text AS m_next_billing_date`;
@@ -673,7 +679,13 @@ const candidateFrom = `
   LEFT JOIN LATERAL (
     SELECT count(*) FILTER (WHERE source_kind = 'ocr') AS ocr_count,
            count(*) FILTER (WHERE source_kind = 'gmail') AS gmail_count,
-           count(DISTINCT COALESCE(payment_key, id::text)) FILTER (WHERE occurred_on IS NOT NULL) AS period_count
+           count(DISTINCT COALESCE(payment_key, id::text)) FILTER (WHERE occurred_on IS NOT NULL) AS period_count,
+           bool_or(
+             source_kind = 'ocr' AND jsonb_typeof(extracted->'fieldsMeta') = 'object' AND EXISTS (
+               SELECT 1 FROM jsonb_each(extracted->'fieldsMeta') f
+               WHERE jsonb_typeof(f.value) = 'object' AND f.value->>'uncertain' = 'true'
+             )
+           ) AS uncertain_fields
     FROM detection_sources d
     WHERE d.account_id = c.account_id AND d.candidate_id = c.id AND d.status = 'active'
   ) ev ON true
@@ -695,6 +707,13 @@ function toCandidateView(row: CandidateRow): CandidateView {
     cycle: row.cycle,
     renewalDate: row.renewal_date,
   };
+  const missingFields = row.kind === "new" ? missingCandidateFields(fields) : [];
+  const bulkBlockers: BulkBlocker[] = [];
+  if (row.kind !== "new") bulkBlockers.push("price_change");
+  if (missingFields.length) bulkBlockers.push("missing_fields");
+  if (row.uncertain_fields) bulkBlockers.push("needs_check");
+  if (row.cycle_source === "inferred") bulkBlockers.push("inferred_cycle");
+  if (row.match_subscription_id) bulkBlockers.push("matches_existing");
   return {
     id: row.id,
     kind: row.kind,
@@ -715,7 +734,8 @@ function toCandidateView(row: CandidateRow): CandidateView {
     renewalDate: row.renewal_date,
     renewalDateSource: row.renewal_date_source,
     trialEndDate: row.trial_end_date,
-    missingFields: row.kind === "new" ? missingCandidateFields(fields) : [],
+    missingFields,
+    bulkBlockers: row.state === "pending" ? bulkBlockers : [],
     match: row.match_subscription_id && row.m_name
       ? {
           subscriptionId: row.match_subscription_id,
@@ -1113,6 +1133,43 @@ export async function confirmCandidate(
     ],
   );
   return { candidate: await getCandidate(db, accountId, candidateId), alreadyResolved: false, subscriptionId };
+}
+
+export type BulkOutcome =
+  | { id: string; outcome: "approved"; subscriptionId: string; name: string }
+  | { id: string; outcome: "already_resolved"; state: CandidateView["state"] }
+  | { id: string; outcome: "skipped"; reason: BulkBlocker | "changed" | "possible_duplicate" | "not_found" };
+
+/**
+ * Confirms one card exactly as the user saw it in the bulk summary. Anything that changed since,
+ * needs a decision, or looks like a subscription already tracked is skipped and left pending.
+ */
+export async function bulkConfirmOne(
+  db: PoolClient,
+  accountId: string,
+  candidateId: string,
+  expectedVersion: number,
+  now: Date,
+): Promise<BulkOutcome> {
+  await lockAccount(db, accountId);
+  const view = await getCandidate(db, accountId, candidateId);
+  if (view.state !== "pending") return { id: candidateId, outcome: "already_resolved", state: view.state };
+  if (view.version !== expectedVersion) return { id: candidateId, outcome: "skipped", reason: "changed" };
+  if (view.bulkBlockers.length) return { id: candidateId, outcome: "skipped", reason: view.bulkBlockers[0] };
+  const fields = {
+    name: view.serviceName,
+    amountInMinorUnits: view.amountInMinorUnits,
+    currency: view.currency,
+    cycle: view.cycle,
+    cycleInterval: view.cycleInterval,
+    renewalDate: view.renewalDate,
+    billingAccount: view.billingAccount,
+  };
+  const result = await confirmCandidate(db, accountId, candidateId, { fields }, now);
+  if (result.alreadyResolved || !result.subscriptionId) {
+    return { id: candidateId, outcome: "already_resolved", state: result.candidate.state };
+  }
+  return { id: candidateId, outcome: "approved", subscriptionId: result.subscriptionId, name: view.serviceName ?? "" };
 }
 
 export async function linkCandidate(
