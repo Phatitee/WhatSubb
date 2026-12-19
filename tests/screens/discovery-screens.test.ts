@@ -85,6 +85,8 @@ it("captures the discovery screens", async () => {
   await page.getByLabel("Password", { exact: true }).fill("correct-horse-battery");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByLabel("6-digit verification code")).toBeVisible();
+  await expect.poll(() => inbox.get("ploy@example.test")).toBeTruthy();
   await page.getByLabel("6-digit verification code").fill(inbox.get("ploy@example.test")!);
   await page.getByRole("button", { name: "Verify and sign in" }).click();
   await expect(page).toHaveURL(origin + "/app/");
