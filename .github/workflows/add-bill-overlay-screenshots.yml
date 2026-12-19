@@ -1,0 +1,48 @@
+name: PR 18 screenshots (temporary)
+
+# Temporary: captures before/after screenshots for PR #18 with synthetic data and commits them
+# to this branch. Not for merging; delete the branch after review.
+on:
+  push:
+    branches: [tmp/add-bill-overlay-screenshots]
+    paths-ignore: ["docs/pr-18-screenshots/**"]
+
+permissions:
+  contents: write
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          ref: develop
+          path: before-app
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install and build this branch
+        run: npm ci && npm run build
+      - name: Install and build develop
+        working-directory: before-app
+        run: npm ci && npm run build
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Capture
+        run: |
+          rm -rf docs/pr-18-screenshots && mkdir -p docs/pr-18-screenshots
+          npm exec -- serve out --listen tcp://127.0.0.1:4173 --no-port-switching &
+          npm exec -- serve before-app/out --listen tcp://127.0.0.1:4174 --no-port-switching &
+          sleep 8
+          SHOT_SET=after SHOT_BASE_URL=http://127.0.0.1:4173 SHOT_DIR=docs/pr-18-screenshots npx playwright test -c screenshot-capture/playwright.config.ts || true
+          SHOT_SET=before SHOT_BASE_URL=http://127.0.0.1:4174 SHOT_DIR=docs/pr-18-screenshots npx playwright test -c screenshot-capture/playwright.config.ts || true
+      - name: Commit screenshots
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add docs/pr-18-screenshots
+          git commit -m "chore: PR 18 screenshots"
+          git push
