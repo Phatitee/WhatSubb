@@ -13,6 +13,7 @@ import {
   CaretDownIcon,
   GearSixIcon,
   HouseSimpleIcon,
+  DownloadSimpleIcon,
   ListBulletsIcon,
   PlusIcon,
   SignOutIcon,
@@ -22,7 +23,8 @@ import {
 import type { AccountProfile } from "../lib/tracker-api";
 import { userInitials } from "../lib/user-initials";
 import { prefersReducedMotion } from "./loading-ui";
-import { MobileAddMenu } from "./mobile-add-menu";
+import { useAddFlow } from "./add-flow-context";
+import { useInstallGuide } from "./install-guide";
 import { PulseBrand } from "./pulse-brand";
 import { NotificationBell } from "./review-center";
 
@@ -175,6 +177,14 @@ export function AppHeader({
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const showNav = !authError;
+  const addFlow = useAddFlow();
+  const install = useInstallGuide();
+  const addEnabled = Boolean(account) && !addDisabled;
+  const openAdd = (trigger: HTMLButtonElement) => {
+    if (!account || addDisabled) return;
+    if (addFlow) addFlow.openChooser(trigger);
+    else onAdd?.(trigger);
+  };
   const desktopNav = useSlidingNavIndicator(activeNav, showNav);
   const mobileNav = useSlidingNavIndicator(activeNav, showNav);
 
@@ -276,10 +286,8 @@ export function AppHeader({
                 ref={addButton}
                 disabled={Boolean(account && addDisabled)}
                 aria-disabled={!account || Boolean(addDisabled) || undefined}
-                onClick={(event) => {
-                  if (!account) return;
-                  onAdd?.(event.currentTarget);
-                }}
+                aria-haspopup="dialog"
+                onClick={(event) => openAdd(event.currentTarget)}
               >
                 <PlusIcon size={18} weight="bold" aria-hidden="true" />
                 <span className="pulse-add-label">Add bill</span>
@@ -339,6 +347,20 @@ export function AppHeader({
                       <GearSixIcon size={17} aria-hidden="true" />
                       Account &amp; reminders
                     </Link>
+                    {install?.canPrompt && !install.standalone && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="pulse-account-item"
+                        onClick={() => {
+                          setOpen(false);
+                          void install.installNow();
+                        }}
+                      >
+                        <DownloadSimpleIcon size={17} aria-hidden="true" />
+                        Install WhatSubb
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
@@ -386,11 +408,19 @@ export function AppHeader({
               }}
             />
             {NAV_ITEMS.slice(0, MOBILE_SPLIT).map(renderMobileTab)}
-            <MobileAddMenu
-              enabled={Boolean(account) && !addDisabled}
-              closeKey={activeNav}
-              onManual={onAdd}
-            />
+            <div className="pulse-dock-add-wrap">
+              <button
+                type="button"
+                className="pulse-dock-add"
+                aria-label="Add bill"
+                aria-haspopup="dialog"
+                aria-disabled={!addEnabled || undefined}
+                data-open={(addFlow?.isOpen && addFlow.step === "choose") || undefined}
+                onClick={(event) => openAdd(event.currentTarget)}
+              >
+                <PlusIcon size={26} weight="bold" aria-hidden="true" />
+              </button>
+            </div>
             {NAV_ITEMS.slice(MOBILE_SPLIT).map(renderMobileTab)}
           </nav>
         </div>

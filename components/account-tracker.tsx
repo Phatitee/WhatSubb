@@ -11,6 +11,7 @@ import {
   consumeReadyMeSync,
   type AccountProfile,
 } from "../lib/tracker-api";
+import { currentLocation, loginUrl } from "../lib/app-actions";
 import { useAppShell } from "./app-shell";
 import { InlineRetryCard, useDelayedVisible, useSlowWait } from "./loading-ui";
 import { Tracker } from "./tracker";
@@ -53,13 +54,13 @@ export function AccountTracker() {
   const slowChecking = useSlowWait(mode === "loading", 5000);
 
   const redirectToLogin = useCallback(
-    (reason?: string) => {
+    (reason?: string, keepDestination = true) => {
       revision.current++;
       clearAccountCache();
       shell?.clearAccount();
       previousAccountId.current = null;
       setAccount(null);
-      const target = reason ? `/login/?reason=${reason}` : "/login/";
+      const target = loginUrl(reason, keepDestination ? currentLocation() : null);
       window.location.replace(target);
     },
     [shell],
@@ -154,10 +155,10 @@ export function AccountTracker() {
       clearAccountCache();
       shell?.clearAccount();
       channel.current?.postMessage("changed");
-      redirectToLogin();
+      redirectToLogin(undefined, false);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
-        redirectToLogin();
+        redirectToLogin(undefined, false);
       } else {
         signingOutRef.current = false;
         setMessage("Couldn’t sign out. Try again.");

@@ -15,7 +15,6 @@ import {
 } from "../lib/tracker-api";
 import { useRegisterAppHeader } from "./app-shell";
 import { BillDashboard, BillLogo, billDate } from "./bill-dashboard";
-import { BillForm, type Starter } from "./bill-form";
 import {
   InlineRetryCard,
   ScheduleSkeleton,
@@ -40,7 +39,6 @@ export function Tracker({
   logoutBusy: boolean;
   accountMessage: string;
 }) {
-  const [starter, setStarter] = useState<Starter>();
   const initialCache = getCachedAccountBills(account.id);
   const [ready, setReady] = useState(() => Boolean(initialCache));
   const [loading, setLoading] = useState(() => !initialCache);
@@ -72,10 +70,8 @@ export function Tracker({
     paidBanner,
     setPaidToastPaused,
     lastSavedBillId,
-    nameInput,
     addButton,
     openForm,
-    submitBill,
     markPaid,
     undoPayment,
     remove,
@@ -182,10 +178,7 @@ export function Tracker({
 
   const updatedLabel = lastUpdatedAt ? formatUpdatedTime(lastUpdatedAt) : "";
   const handleAdd = useCallback(
-    (trigger: HTMLButtonElement) => {
-      setStarter(undefined);
-      openForm(null, trigger);
-    },
+    (trigger: HTMLButtonElement) => openForm(null, trigger),
     [openForm],
   );
 
@@ -234,25 +227,6 @@ export function Tracker({
 
         <ReviewBanner />
 
-        {formOpen && (
-          <BillForm
-            starter={starter}
-            key={editing?.id ?? "new"}
-            existingBills={bills}
-            editing={editing}
-            busy={busy}
-            stale={stale}
-            error={error}
-            nameInput={nameInput}
-            onError={setError}
-            onCancel={() => {
-              setFormOpen(false);
-              setError("");
-            }}
-            onSubmit={submitBill}
-          />
-        )}
-
         {error && !formOpen && (
           <p role="alert" className="pulse-banner pulse-banner-alert">
             {error}
@@ -293,19 +267,19 @@ export function Tracker({
         )}
 
         {ready && today && bills.length === 0 ? (
-          <section hidden={formOpen} className="pulse-card-dark pulse-first-bill">
+          <section className="pulse-card-dark pulse-first-bill">
             <h2>Start your schedule</h2>
             <p>Enter a name and amount for a monthly bill. You can change the currency and cycle or add a due date later.</p>
             <button type="button" className="pulse-btn pulse-btn-accent pulse-btn-full"
               disabled={busy || stale}
-              onClick={event => { setStarter(undefined); openForm(null, event.currentTarget); }}>
+              onClick={event => openForm(null, event.currentTarget)}>
               Add your first bill
             </button>
             <div className="pulse-template-row">
               {(["Netflix", "Electricity (MEA)", undefined] as const).map(choice => (
                 <button key={choice ?? "custom"} type="button" className="pulse-tpl-chip"
                   disabled={busy || stale}
-                  onClick={event => { setStarter(choice); openForm(null, event.currentTarget); }}>
+                  onClick={event => openForm(null, event.currentTarget, choice)}>
                   {choice && <BillLogo name={choice} size="xs" />}
                   {choice === "Electricity (MEA)" ? "Electricity" : choice ?? "Custom"}
                 </button>

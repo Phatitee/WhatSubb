@@ -37,7 +37,6 @@ import {
   type ReceiptSelection,
 } from "./bill-dashboard";
 import { ReceiptInboxLink } from "./receipt-entry";
-import { BillForm } from "./bill-form";
 import {
   ActionLabel,
   BillsListSkeleton,
@@ -75,14 +74,11 @@ export function BillsPageView() {
     notice,
     savedBill,
     error,
-    setError,
     paidBanner,
     setPaidToastPaused,
     lastSavedBillId,
-    nameInput,
     addButton,
     openForm,
-    submitBill,
     markPaid,
     undoPayment,
     remove,
@@ -111,8 +107,7 @@ export function BillsPageView() {
     const params = new URLSearchParams(window.location.search);
     if (params.get("add") === "1") {
       openedAddParamRef.current = true;
-      setEditing(null);
-      setFormOpen(true);
+      openForm(null, addButton.current);
       params.delete("add");
       const nextSearch = params.toString();
       window.history.replaceState(
@@ -121,7 +116,7 @@ export function BillsPageView() {
         window.location.pathname + (nextSearch ? `?${nextSearch}` : "") + window.location.hash,
       );
     }
-  }, [mode, billsLoading, setEditing, setFormOpen]);
+  }, [mode, billsLoading, openForm, addButton]);
 
   const presentCurrencies = useMemo(() => {
     const set = new Set<Bill["currency"]>();
@@ -329,24 +324,6 @@ export function BillsPageView() {
           <p role="status" className={notice ? "pulse-banner pulse-banner-notice" : "sr"}>
             {notice}
           </p>
-        )}
-
-        {formOpen && (
-          <BillForm
-            key={editing?.id ?? "new"}
-            existingBills={bills}
-            editing={editing}
-            busy={busy}
-            stale={stale}
-            error={error}
-            nameInput={nameInput}
-            onError={setError}
-            onCancel={() => {
-              setFormOpen(false);
-              setError("");
-            }}
-            onSubmit={submitBill}
-          />
         )}
 
         {error && !formOpen && (

@@ -22,7 +22,6 @@ import {
   entryTone,
   type ReceiptSelection,
 } from "./bill-dashboard";
-import { BillForm } from "./bill-form";
 import {
   CalendarDaySkeleton,
   InlineRetryCard,
@@ -61,21 +60,16 @@ export function CalendarPageView() {
     loadAll,
     logout,
     bills,
-    editing,
     formOpen,
-    setFormOpen,
     busy,
     stale,
     notice,
     error,
-    setError,
     paidBanner,
     setPaidToastPaused,
     lastSavedBillId,
-    nameInput,
     addButton,
     openForm,
-    submitBill,
     markPaid,
     undoPayment,
     remove,
@@ -273,24 +267,6 @@ export function CalendarPageView() {
         <p role="status" className={notice ? "pulse-banner pulse-banner-notice" : "sr"}>
           {notice}
         </p>
-
-        {formOpen && (
-          <BillForm
-            key={editing?.id ?? "new"}
-            existingBills={bills}
-            editing={editing}
-            busy={busy}
-            stale={stale}
-            error={error}
-            nameInput={nameInput}
-            onError={setError}
-            onCancel={() => {
-              setFormOpen(false);
-              setError("");
-            }}
-            onSubmit={submitBill}
-          />
-        )}
 
         {error && !formOpen && (
           <p role="alert" className="pulse-banner pulse-banner-alert">

@@ -5,6 +5,13 @@ import {
   EyeSlashIcon,
 } from "@phosphor-icons/react";
 import { api, ApiError } from "../lib/tracker-api";
+import { rememberPendingNext, safeAppPath } from "../lib/app-actions";
+
+/** Where to go after signing in: a safe page inside the app from `next`, or the Schedule. */
+function destinationAfterSignIn(): string {
+  if (typeof window === "undefined") return "/app/";
+  return safeAppPath(new URLSearchParams(window.location.search).get("next")) ?? "/app/";
+}
 import { GuestRedirect } from "./guest-redirect";
 import { ActionLabel } from "./loading-ui";
 import { PulseBrand } from "./pulse-brand";
@@ -104,7 +111,12 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     setError("");
     setPendingExpired(false);
     if (!keepMessage) setStatus("");
-    const url = next === "signin" ? "/login/" : `/login/?mode=${next}`;
+    const params = new URLSearchParams();
+    if (next !== "signin") params.set("mode", next);
+    const keep = safeAppPath(new URLSearchParams(window.location.search).get("next"));
+    if (keep) params.set("next", keep);
+    const query = params.toString();
+    const url = query ? `/login/?${query}` : "/login/";
     window.history.replaceState(null, "", url);
   }
 
@@ -121,7 +133,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     try {
       await api("/auth/login", "POST", { email: enteredEmail, password });
       broadcastSession();
-      window.location.replace("/app/");
+      rememberPendingNext(null);
+      window.location.replace(destinationAfterSignIn());
     } catch (e) {
       if (
         e instanceof ApiError &&
@@ -219,7 +232,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     try {
       await api("/auth/verify-email", "POST", { email: targetEmail, code });
       broadcastSession();
-      window.location.replace("/app/");
+      rememberPendingNext(null);
+      window.location.replace(destinationAfterSignIn());
     } catch (e) {
       if (isPendingExpired(e)) {
         return;
@@ -340,7 +354,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
         password,
       });
       broadcastSession();
-      window.location.replace("/app/");
+      rememberPendingNext(null);
+      window.location.replace(destinationAfterSignIn());
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         userTransitionedRef.current = true;
@@ -381,7 +396,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                 {error}
               </p>
             )}
-            <a className="pulse-google-btn" href="/api/v1/auth/google">
+            <a
+              className="pulse-google-btn"
+              href="/api/v1/auth/google"
+              onClick={() => rememberPendingNext(destinationAfterSignIn())}
+            >
               <GoogleMark />
               Continue with Google
             </a>
@@ -570,9 +589,10 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
               type="button"
               className="pulse-google-btn"
               disabled={!signupConsent}
-              onClick={() =>
-                window.location.assign("/api/v1/auth/google?consent=true")
-              }
+              onClick={() => {
+                rememberPendingNext(destinationAfterSignIn());
+                window.location.assign("/api/v1/auth/google?consent=true");
+              }}
             >
               <GoogleMark />
               Sign up with Google

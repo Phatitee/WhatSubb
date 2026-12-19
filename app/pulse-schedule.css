@@ -4669,3 +4669,749 @@
 .pulse-bulk-list .pulse-badge { margin-left: 6px; }
 .pulse-center-status { margin: 0 0 8px; font-size: 13px; color: var(--ink); }
 .pulse-center-status:empty { margin: 0; }
+
+/* ============================================================================
+   Add a bill overlay (shared by the header Add bill button and the dock's +)
+   ============================================================================ */
+
+/* Background stays put and keeps its width while an overlay is open. */
+html.pulse-scroll-lock {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+}
+
+button.pulse-section-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.pulse-flow {
+  width: min(480px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 48px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  overflow: visible;
+  animation: pulseFlowIn 180ms var(--ease) both;
+}
+
+.pulse-flow[data-step="review"] {
+  width: min(760px, calc(100vw - 24px));
+}
+
+.pulse-flow::backdrop {
+  background: rgba(13, 20, 14, 0.48);
+  backdrop-filter: blur(4px);
+}
+
+.pulse-flow-sheet {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 48px);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  border-radius: 28px;
+  box-shadow: 0 24px 60px rgba(13, 20, 14, 0.22);
+  overflow: hidden;
+}
+
+.pulse-flow-bar {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 14px 10px;
+  flex-shrink: 0;
+}
+
+.pulse-flow-bar-spacer {
+  width: 40px;
+  height: 40px;
+}
+
+.pulse-flow-title {
+  margin: 0;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pulse-flow-title:focus {
+  outline: none;
+}
+
+.pulse-flow-title:focus-visible {
+  outline: 3px solid var(--ink-green);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.pulse-flow-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pulse-flow-choices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.pulse-flow-choice {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 14px;
+  text-align: left;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  cursor: pointer;
+  transition: border-color 120ms var(--ease), background 120ms var(--ease);
+}
+
+.pulse-flow-choice:hover {
+  border-color: var(--border-essential);
+  background: var(--bg-subtle);
+}
+
+.pulse-flow-choice:focus-visible {
+  outline: 3px solid var(--ink-green);
+  outline-offset: 2px;
+}
+
+.pulse-flow-choice-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--ink-green);
+  flex-shrink: 0;
+}
+
+.pulse-flow-choice-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.pulse-flow-choice-title {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.pulse-flow-choice-desc {
+  font-size: 13px;
+  color: var(--ink-secondary);
+}
+
+.pulse-flow-choice-chevron {
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+/* The bill form inside the overlay drops its own card and keeps Save in reach. */
+.pulse-flow .pulse-form-card {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  animation: none;
+}
+
+.pulse-flow .pulse-form-head h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pulse-flow .pulse-form-head p {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 13.5px;
+}
+
+.pulse-flow .pulse-form-actions {
+  position: sticky;
+  bottom: -18px;
+  margin: 18px -18px -18px;
+  padding: 12px 18px calc(12px + env(safe-area-inset-bottom));
+  background: var(--bg-canvas);
+  border-top: 1px solid var(--border);
+  z-index: 1;
+}
+
+.pulse-flow .pulse-form-actions .pulse-btn {
+  flex: 1 1 0;
+}
+
+.pulse-flow-manual[hidden] {
+  display: none;
+}
+
+.pulse-flow-toast {
+  z-index: 60;
+}
+
+@keyframes pulseFlowIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pulseFlowSheetIn {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+/* Phones and small windows: the chooser is a bottom sheet over the dock; a chosen step fills
+   the screen and stays above the on-screen keyboard. */
+@media (max-width: 959px) {
+  .pulse-flow,
+  .pulse-flow[data-step="review"] {
+    width: 100%;
+    max-width: 100%;
+    max-height: none;
+    margin: 0;
+    inset: auto 0 0 0;
+  }
+
+  .pulse-flow[data-step="choose"] {
+    animation: pulseFlowSheetIn 220ms var(--ease) both;
+  }
+
+  .pulse-flow[data-step="choose"] .pulse-flow-sheet {
+    max-height: calc(100dvh - 32px);
+    border-radius: 26px 26px 0 0;
+    border-bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .pulse-flow:not([data-step="choose"]) {
+    top: var(--pulse-vv-top, 0px);
+    bottom: auto;
+    height: var(--pulse-vv-height, 100dvh);
+    animation: pulseFlowIn 160ms var(--ease) both;
+  }
+
+  .pulse-flow:not([data-step="choose"]) .pulse-flow-sheet {
+    height: 100%;
+    max-height: none;
+    border-radius: 0;
+    border: 0;
+  }
+
+  .pulse-flow:not([data-step="choose"]) .pulse-flow-body {
+    padding-bottom: calc(18px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-flow,
+  .pulse-flow[data-step="choose"],
+  .pulse-flow:not([data-step="choose"]) {
+    animation: none;
+  }
+}
+
+/* Scan and Gmail steps */
+.pulse-scan-step {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pulse-scan-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.pulse-scan-panel .pulse-section-sub {
+  margin: 0;
+}
+
+.pulse-scan-panel-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--ink-green);
+}
+
+.pulse-scan-panel-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.pulse-scan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pulse-scan-actions .pulse-btn {
+  flex: 1 1 160px;
+  min-height: 48px;
+}
+
+.pulse-scan-error {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pulse-scan-error p {
+  margin: 0;
+}
+
+.pulse-scan-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pulse-scan-history .pulse-eyebrow-label {
+  margin: 6px 0 8px;
+}
+
+.pulse-flow .pulse-inbox-row {
+  flex-wrap: wrap;
+}
+
+/* ============================================================================
+   Home Screen install guide
+   ============================================================================ */
+
+.pulse-install {
+  width: min(92vw, 440px);
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  overflow: visible;
+}
+
+.pulse-install::backdrop {
+  background: rgba(8, 12, 9, 0.62);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.pulse-install-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 18px calc(16px + env(safe-area-inset-bottom));
+  background: var(--bg-surface);
+  border-radius: var(--r-lg);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.35);
+  touch-action: pan-y;
+}
+
+.pulse-install-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+}
+
+.pulse-install-step {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.pulse-install-close {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-essential);
+  background: var(--bg-surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.pulse-install-close:focus-visible,
+.pulse-install-optout input:focus-visible,
+.pulse-install-heading:focus-visible {
+  outline: 3px solid var(--ink-green);
+  outline-offset: 2px;
+}
+
+.pulse-install-heading:focus {
+  outline: none;
+}
+
+.pulse-install-slide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 330px;
+  animation: pulseInstallNext 180ms var(--ease) both;
+}
+
+.pulse-install-slide[data-direction="back"] {
+  animation-name: pulseInstallBack;
+}
+
+.pulse-install[data-reduced-motion] .pulse-install-slide {
+  animation: none;
+}
+
+@keyframes pulseInstallNext {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes pulseInstallBack {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: none; }
+}
+
+.pulse-install-heading {
+  margin: 6px 0 0;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.pulse-install-text {
+  margin: 0;
+  font-size: 15px;
+  color: var(--ink-secondary);
+}
+
+.pulse-install-note {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.pulse-install-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 14px;
+  margin-top: auto;
+}
+
+.pulse-install-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.pulse-install-dots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.pulse-install-dots span[data-active] {
+  width: 20px;
+  border-radius: 99px;
+  background: var(--bg-dark);
+}
+
+.pulse-install-optout {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pulse-install-optout input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--bg-dark);
+}
+
+.pulse-install-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.pulse-install-actions .pulse-btn {
+  flex: 1 1 0;
+  min-height: 48px;
+}
+
+.pulse-install-primary {
+  flex-grow: 1.4 !important;
+}
+
+/* Illustrations: simplified drawings of browser controls, not screenshots. */
+.pulse-install-art {
+  display: grid;
+  place-items: center;
+  height: 190px;
+  margin: 6px 0 4px;
+  border-radius: var(--r-md);
+  background: linear-gradient(160deg, var(--bg-subtle), var(--accent-soft));
+  overflow: hidden;
+}
+
+.pulse-art-phone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 220px;
+  height: 170px;
+  padding: 12px;
+  background: var(--bg-surface);
+  border: 2px solid var(--bg-dark);
+  border-radius: 24px;
+  font-size: 12px;
+  color: var(--ink);
+  box-shadow: 0 10px 24px rgba(13, 20, 14, 0.12);
+}
+
+.pulse-art-phone-bottom {
+  justify-content: flex-end;
+}
+
+.pulse-art-page {
+  flex: 1;
+  border-radius: 10px;
+  background: repeating-linear-gradient(180deg, var(--bg-subtle) 0 10px, transparent 10px 18px);
+}
+
+.pulse-art-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  align-content: start;
+}
+
+.pulse-art-app {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  aspect-ratio: 1;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+
+.pulse-art-app-whatsubb {
+  background: transparent;
+  aspect-ratio: auto;
+}
+
+.pulse-art-app small {
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.pulse-install-appicon {
+  display: block;
+  border-radius: 22%;
+}
+
+.pulse-art-app-whatsubb .pulse-install-appicon {
+  width: 40px;
+  height: 40px;
+}
+
+.pulse-art-toolbar,
+.pulse-art-addressbar,
+.pulse-art-navbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+}
+
+.pulse-art-url {
+  flex: 1;
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: var(--bg-surface);
+  color: var(--ink-muted);
+}
+
+.pulse-art-navbar {
+  font-size: 11px;
+}
+
+.pulse-art-link {
+  color: #0b62d6;
+  font-weight: 800;
+}
+
+.pulse-art-sheet,
+.pulse-art-menu,
+.pulse-art-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--bg-subtle);
+}
+
+.pulse-art-box {
+  margin: auto 0;
+  gap: 8px;
+  padding: 12px;
+}
+
+.pulse-art-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--bg-surface);
+}
+
+.pulse-art-row .pulse-install-appicon {
+  margin-right: auto;
+}
+
+.pulse-art-row-muted {
+  color: var(--ink-muted);
+}
+
+.pulse-art-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 16px;
+}
+
+.pulse-art-switch {
+  width: 30px;
+  height: 18px;
+  border-radius: 99px;
+  background: #34c759;
+  box-shadow: inset -12px 0 0 2px #34c759, inset 12px 0 0 0 #ffffff;
+}
+
+.pulse-art-caption {
+  margin: 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+/* The highlighted control and the tap mark. */
+.pulse-art-hl {
+  position: relative;
+  outline: 2.5px solid var(--ink-green);
+  outline-offset: 2px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  font-weight: 800;
+}
+
+.pulse-install-tap {
+  position: absolute;
+  right: -6px;
+  bottom: -8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(13, 20, 14, 0.28);
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 2px var(--bg-dark);
+  pointer-events: none;
+  animation: pulseInstallTap 1.6s var(--ease) infinite;
+}
+
+@keyframes pulseInstallTap {
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50% { transform: scale(0.78); opacity: 1; }
+}
+
+.pulse-install[data-reduced-motion] .pulse-install-tap {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-install-slide,
+  .pulse-install-tap {
+    animation: none;
+  }
+}
+
+@media (max-height: 640px) {
+  .pulse-install-art {
+    height: 150px;
+  }
+  .pulse-art-phone {
+    height: 136px;
+    transform: scale(0.9);
+  }
+  .pulse-install-slide {
+    min-height: 0;
+  }
+}

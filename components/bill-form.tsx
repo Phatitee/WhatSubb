@@ -27,7 +27,6 @@ import { reviewApi, type PossibleDuplicate, type ReviewCandidate } from "../lib/
 import type { TrackerBill } from "../lib/tracker-api";
 import { normalizeMerchantKey } from "../lib/discovery";
 import { useReview } from "./review-center";
-import { ReceiptEntry } from "./receipt-entry";
 import { BillLogo, billMoney } from "./bill-dashboard";
 import { ActionLabel, prefersReducedMotion } from "./loading-ui";
 
@@ -146,6 +145,7 @@ export function BillForm({
   onCancel,
   onSubmit,
   existingBills = [],
+  onDirtyChange,
 }: {
   starter?: Starter;
   editing: TrackerBill | null;
@@ -158,7 +158,15 @@ export function BillForm({
   onSubmit: (item: Bill, options?: { linkCandidateIds?: string[] }) => Promise<void>;
   /** Bills already loaded, so a duplicate check only goes to the server when one could exist. */
   existingBills?: readonly Pick<Bill, "name" | "currency">[];
+  /** Reports the first change, so closing a changed draft can ask first. */
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
+  const dirtyRef = useRef(false);
+  const markDirty = () => {
+    if (dirtyRef.current) return;
+    dirtyRef.current = true;
+    onDirtyChange?.(true);
+  };
   const review = useReview();
   const template = !editing && starter ? QUICK_TEMPLATES.find(t => t.name === starter) : undefined;
   const [name, setName] = useState(editing?.name ?? template?.name ?? "");
@@ -234,6 +242,7 @@ export function BillForm({
         : logoMode;
 
   function applyTemplate(tpl: (typeof QUICK_TEMPLATES)[number]) {
+    markDirty();
     setName(tpl.name);
     setAmount(tpl.amount);
     setCurrency(tpl.currency);
@@ -503,12 +512,19 @@ export function BillForm({
   }
 
   return (
-    <form className="pulse-form-card" onSubmit={handleSubmit}>
+    <form
+      className="pulse-form-card"
+      onSubmit={handleSubmit}
+      onInput={markDirty}
+      onChange={markDirty}
+    >
       <div className="pulse-form-head">
         <h2>{editing ? "Edit recurring bill" : "Add recurring bill"}</h2>
-        {editing
-          ? <p>Update billing amount, schedule, or reminder timing.</p>
-          : <ReceiptEntry onManual={() => nameInput.current?.focus()} />}
+        <p>
+          {editing
+            ? "Update billing amount, schedule, or reminder timing."
+            : "Pick a template or enter your billing details."}
+        </p>
       </div>
 
       {!editing && (
