@@ -182,9 +182,22 @@ export const BULK_SKIP_LABELS: Record<string, string> = {
   not_found: "it is no longer available",
 };
 
+/** A response that is not the expected shape is treated like a failed request, never shown as data. */
+async function expectShape<T>(promise: Promise<T>, ok: (value: T) => boolean): Promise<T> {
+  const value = await promise;
+  if (!ok(value)) throw new ReviewApiError(502, "unexpected_response");
+  return value;
+}
+
+function isSummary(value: ReviewSummary): boolean {
+  return Boolean(value) && typeof value.pendingCount === "number" && typeof value.unreadNotifications === "number"
+    && Array.isArray(value.unconfirmedMonthlyEstimates) && typeof value.processing === "object" && value.processing !== null;
+}
+
 export const reviewApi = {
-  summary: () => request<ReviewSummary>("/review/summary"),
-  list: (state: CandidateState = "pending") => request<ReviewCandidate[]>(`/review/candidates?state=${state}`),
+  summary: () => expectShape(request<ReviewSummary>("/review/summary"), isSummary),
+  list: (state: CandidateState = "pending") =>
+    expectShape(request<ReviewCandidate[]>(`/review/candidates?state=${state}`), Array.isArray),
   get: (id: string) => request<ReviewCandidate>(`/review/candidates/${encodeURIComponent(id)}`),
   confirm: (id: string, fields: Record<string, unknown>, allowDuplicate = false) =>
     request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/confirm`, "POST", { fields, allowDuplicate }),
@@ -197,12 +210,13 @@ export const reviewApi = {
     request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/dismiss`, "POST", { reason }),
   duplicates: (input: { name: string; currency: "THB" | "USD"; billingAccount?: string; excludeSubscriptionId?: string }) =>
     request<{ subscriptions: PossibleDuplicate[]; candidates: ReviewCandidate[] }>("/review/duplicates", "POST", input),
-  notifications: () => request<NotificationItem[]>("/notifications"),
+  notifications: () => expectShape(request<NotificationItem[]>("/notifications"), Array.isArray),
   markRead: (id: string) => request<void>(`/notifications/${encodeURIComponent(id)}/read`, "POST", {}),
   markAllRead: () => request<{ marked: number }>("/notifications/read-all", "POST", {}),
-  ignoreRules: () => request<IgnoreRule[]>("/ignore-rules"),
+  ignoreRules: () => expectShape(request<IgnoreRule[]>("/ignore-rules"), Array.isArray),
   revokeRule: (id: string) => request<void>(`/ignore-rules/${encodeURIComponent(id)}/revoke`, "POST", {}),
-  emailAccounts: () => request<{ gmailAvailable: boolean; accounts: EmailAccount[] }>("/email-accounts"),
+  emailAccounts: () =>
+    expectShape(request<{ gmailAvailable: boolean; accounts: EmailAccount[] }>("/email-accounts"), (v) => Boolean(v) && Array.isArray(v.accounts)),
   connectGmail: (rangeDays: 90 | 365) => request<{ authorizationUrl: string }>("/email-accounts/gmail/connect", "POST", { rangeDays }),
   sync: (id: string, rangeDays?: 90 | 365) =>
     request<EmailSyncJob>(`/email-accounts/${encodeURIComponent(id)}/sync`, "POST", rangeDays ? { rangeDays } : {}),

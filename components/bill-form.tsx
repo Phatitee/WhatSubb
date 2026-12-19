@@ -25,6 +25,8 @@ import {
 import { billCategoryLabel } from "../lib/dashboard";
 import { reviewApi, type PossibleDuplicate, type ReviewCandidate } from "../lib/review-api";
 import type { TrackerBill } from "../lib/tracker-api";
+import { normalizeMerchantKey } from "../lib/discovery";
+import { useReview } from "./review-center";
 import { ReceiptEntry } from "./receipt-entry";
 import { BillLogo, billMoney } from "./bill-dashboard";
 import { ActionLabel, prefersReducedMotion } from "./loading-ui";
@@ -143,6 +145,7 @@ export function BillForm({
   onError,
   onCancel,
   onSubmit,
+  existingBills = [],
 }: {
   starter?: Starter;
   editing: TrackerBill | null;
@@ -153,7 +156,10 @@ export function BillForm({
   onError: (message: string) => void;
   onCancel: () => void;
   onSubmit: (item: Bill, options?: { linkCandidateIds?: string[] }) => Promise<void>;
+  /** Bills already loaded, so a duplicate check only goes to the server when one could exist. */
+  existingBills?: readonly Pick<Bill, "name" | "currency">[];
 }) {
+  const review = useReview();
   const template = !editing && starter ? QUICK_TEMPLATES.find(t => t.name === starter) : undefined;
   const [name, setName] = useState(editing?.name ?? template?.name ?? "");
   const [category, setCategory] = useState<BillCategory>(
@@ -477,7 +483,11 @@ export function BillForm({
     // Before saving a new bill, look for one already tracked and for matching items in
     // Pending Review, so both can be resolved in one step.
     const checkKey = `${trimmedName.toLowerCase()}|${currency}`;
-    if (duplicateCheck?.key !== checkKey) {
+    const nameKey = normalizeMerchantKey(trimmedName);
+    const mayDuplicate =
+      (review?.summary?.pendingCount ?? 0) > 0 ||
+      existingBills.some((b) => b.currency === currency && normalizeMerchantKey(b.name) === nameKey);
+    if (mayDuplicate && duplicateCheck?.key !== checkKey) {
       try {
         const found = await reviewApi.duplicates({ name: trimmedName, currency });
         if (found.subscriptions.length || found.candidates.length) {

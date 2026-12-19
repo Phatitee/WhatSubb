@@ -286,8 +286,6 @@ export function AppHeader({
               </button>
             )}
 
-            {account && showNav && <NotificationBell />}
-
             {account ? (
               <div className="pulse-account-menu" ref={menuRef}>
                 <button
@@ -362,6 +360,8 @@ export function AppHeader({
                 Sign in
               </a>
             ) : null}
+
+            {account && showNav && <NotificationBell />}
           </div>
         </div>
       </header>

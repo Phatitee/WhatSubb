@@ -137,7 +137,7 @@ export function EmailSyncSection() {
         WhatSubb asks for read-only access and searches for receipts and invoices. Nothing is tracked until you confirm it in
         Pending Review. Email text is read once and not kept.
       </p>
-      <p role="status" className={message ? "pulse-banner pulse-banner-notice" : "sr"}>{message}</p>
+      {message && <p role="status" className="pulse-banner pulse-banner-notice">{message}</p>}
       {error && <p role="alert" className="pulse-banner pulse-banner-alert">{error}</p>}
 
       {available === false && (

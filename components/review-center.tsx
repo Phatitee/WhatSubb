@@ -932,7 +932,7 @@ export function CandidateReview({
       )}
 
       {candidate.evidence && candidate.evidence.length > 0 && (
-        <details className="pulse-card pulse-evidence">
+        <details className="pulse-card pulse-evidence" open={candidate.evidence.length <= 3}>
           <summary>Evidence ({candidate.evidence.length})</summary>
           <ul>
             {candidate.evidence.map((e) => (

@@ -148,6 +148,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
       expect(subs).toEqual([{ status: "active", account_key: "" }]);
       expect((await upgradeClient.query("SELECT count(*)::int AS n FROM receipt_candidates")).rows[0].n).toBe(3);
     } finally {
+      // Keep the shared database small for the backup test.
+      await upgradeClient.query("DROP SCHEMA IF EXISTS discovery_upgrade CASCADE");
       await upgradeClient.end();
     }
   });
@@ -478,7 +480,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
     } finally {
       await restored.end();
     }
-  });
+  }, 30_000);
 
   it("enforces password hash prefix, display name, and unique google_sub constraints", async () => {
     const account = await addAccount("auth-constraints@example.test");

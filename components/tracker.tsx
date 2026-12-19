@@ -238,6 +238,7 @@ export function Tracker({
           <BillForm
             starter={starter}
             key={editing?.id ?? "new"}
+            existingBills={bills}
             editing={editing}
             busy={busy}
             stale={stale}
