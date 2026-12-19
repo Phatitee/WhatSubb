@@ -5,7 +5,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type MouseEventHandler,
   type Ref,
 } from "react";
 import Link from "next/link";
@@ -13,23 +12,30 @@ import {
   CalendarBlankIcon,
   CaretDownIcon,
   GearSixIcon,
+  HouseSimpleIcon,
   ListBulletsIcon,
   PlusIcon,
   SignOutIcon,
+  UserCircleIcon,
+  type Icon,
 } from "@phosphor-icons/react";
 import type { AccountProfile } from "../lib/tracker-api";
 import { userInitials } from "../lib/user-initials";
 import { prefersReducedMotion } from "./loading-ui";
+import { MobileAddMenu } from "./mobile-add-menu";
 import { PulseBrand } from "./pulse-brand";
 
 export type AppNavTab = "schedule" | "bills" | "calendar" | "account";
 
-const NAV_ITEMS: { key: AppNavTab; label: string; href: string }[] = [
-  { key: "schedule", label: "Schedule", href: "/app/" },
-  { key: "bills", label: "Bills", href: "/app/bills/" },
-  { key: "calendar", label: "Calendar", href: "/app/calendar/" },
-  { key: "account", label: "Account", href: "/app/account/" },
+const NAV_ITEMS: { key: AppNavTab; label: string; href: string; icon: Icon }[] = [
+  { key: "schedule", label: "Schedule", href: "/app/", icon: HouseSimpleIcon },
+  { key: "bills", label: "Bills", href: "/app/bills/", icon: ListBulletsIcon },
+  { key: "calendar", label: "Calendar", href: "/app/calendar/", icon: CalendarBlankIcon },
+  { key: "account", label: "Account", href: "/app/account/", icon: UserCircleIcon },
 ];
+
+/** Mobile dock: two tabs, the center add button, then two tabs. */
+const MOBILE_SPLIT = 2;
 
 type IndicatorRect = {
   x: number;
@@ -159,7 +165,7 @@ export function AppHeader({
   onLogout: () => void;
   busy?: boolean;
   activeNav?: AppNavTab;
-  onAdd?: MouseEventHandler<HTMLButtonElement>;
+  onAdd?: (trigger: HTMLButtonElement) => void;
   addButton?: Ref<HTMLButtonElement>;
   addDisabled?: boolean;
   authError?: boolean;
@@ -196,6 +202,25 @@ export function AppHeader({
       document.removeEventListener("keydown", handleKey);
     };
   }, [open]);
+
+  function renderMobileTab(item: (typeof NAV_ITEMS)[number]) {
+    const TabIcon = item.icon;
+    const current = activeNav === item.key;
+    return (
+      <Link
+        key={item.key}
+        ref={(el) => {
+          mobileNav.itemRefs.current[item.key] = el;
+        }}
+        href={item.href}
+        className="pulse-mobile-tab"
+        aria-current={current ? "page" : undefined}
+      >
+        <TabIcon size={24} weight={current ? "fill" : "regular"} aria-hidden="true" />
+        <span className="pulse-mobile-tab-label">{item.label}</span>
+      </Link>
+    );
+  }
 
   return (
     <>
@@ -252,7 +277,7 @@ export function AppHeader({
                 aria-disabled={!account || Boolean(addDisabled) || undefined}
                 onClick={(event) => {
                   if (!account) return;
-                  onAdd?.(event);
+                  onAdd?.(event.currentTarget);
                 }}
               >
                 <PlusIcon size={18} weight="bold" aria-hidden="true" />
@@ -357,19 +382,13 @@ export function AppHeader({
                 height: `${mobileNav.indicator.height}px`,
               }}
             />
-            {NAV_ITEMS.map((item) => (
-              <Link
-                key={item.key}
-                ref={(el) => {
-                  mobileNav.itemRefs.current[item.key] = el;
-                }}
-                href={item.href}
-                className="pulse-mobile-tab"
-                aria-current={activeNav === item.key ? "page" : undefined}
-              >
-                {item.label}
-              </Link>
-            ))}
+            {NAV_ITEMS.slice(0, MOBILE_SPLIT).map(renderMobileTab)}
+            <MobileAddMenu
+              enabled={Boolean(account) && !addDisabled}
+              closeKey={activeNav}
+              onManual={onAdd}
+            />
+            {NAV_ITEMS.slice(MOBILE_SPLIT).map(renderMobileTab)}
           </nav>
         </div>
       )}

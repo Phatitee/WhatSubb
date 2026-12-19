@@ -190,7 +190,7 @@ export function CalendarPageView() {
   }
 
   const handleAdd = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => openForm(null, event.currentTarget),
+    (trigger: HTMLButtonElement) => openForm(null, trigger),
     [openForm],
   );
   const handleLogout = useCallback(() => {

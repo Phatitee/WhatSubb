@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openManualAddBill } from "./add-bill";
 
 const ACCOUNT_A = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -366,7 +367,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     ).toBeVisible();
 
     // M09: Template chip auto-fills and briefly tints auto-filled fields
-    await page.getByRole("button", { name: "Add bill" }).click();
+    await openManualAddBill(page);
     await page.getByRole("button", { name: "Spotify Premium" }).click();
     await expect(page.getByLabel("Bill name")).toHaveValue("Spotify Premium");
     await expect(page.getByLabel("Bill name")).toHaveClass(/pulse-field-autofilled/);
@@ -935,23 +936,28 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(150);
 
-    const mobileAddBtn = page.getByRole("button", { name: "Add bill" });
-    const mobileAccountBtn = page.locator(".pulse-account-trigger");
+    // Below 960px the header Add bill gives way to the + button in the center of the bottom dock
+    const mobileDock = page.getByRole("navigation", { name: "Mobile navigation" });
+    const mobileAddBtn = mobileDock.getByRole("button", { name: "Add bill" });
+    await expect(page.locator(".pulse-header-actions .pulse-add-cta")).toBeHidden();
     const mobileAddBeforeScroll = (await mobileAddBtn.boundingBox())!;
-    const mobileAccountBox = (await mobileAccountBtn.boundingBox())!;
-    // Mobile header places Add bill to the left of the Account trigger, both inside 390px, matching Tab order
-    expect(mobileAddBeforeScroll.x + mobileAddBeforeScroll.width).toBeLessThanOrEqual(mobileAccountBox.x);
-    expect(mobileAccountBox.x + mobileAccountBox.width).toBeLessThanOrEqual(390);
-    await mobileAddBtn.focus();
+    const mobileDockBox = (await mobileDock.boundingBox())!;
+    expect(mobileAddBeforeScroll.x).toBeGreaterThanOrEqual(0);
+    expect(mobileAddBeforeScroll.x + mobileAddBeforeScroll.width).toBeLessThanOrEqual(390);
+    expect(
+      Math.abs(mobileAddBeforeScroll.x + mobileAddBeforeScroll.width / 2 - (mobileDockBox.x + mobileDockBox.width / 2)),
+    ).toBeLessThanOrEqual(2);
+    // Tab order follows the dock: Schedule, Bills, Add bill, Calendar, Account
+    await mobileDock.getByRole("link", { name: "Bills" }).focus();
     await page.keyboard.press("Tab");
-    await expect(mobileAccountBtn).toBeFocused();
+    await expect(mobileAddBtn).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(mobileDock.getByRole("link", { name: "Calendar" })).toBeFocused();
     await page.evaluate(() => window.scrollTo(0, 500));
     await page.waitForTimeout(80);
     const mobileAddAfterScroll = (await mobileAddBtn.boundingBox())!;
-    const mobileDockRect = (await page.locator(".pulse-mobile-nav").boundingBox())!;
-    // Mobile Add bill stays fixed at top while scrolling and well clear of the bottom dock
+    // The dock + stays fixed while scrolling
     expect(Math.abs(mobileAddAfterScroll.y - mobileAddBeforeScroll.y)).toBeLessThanOrEqual(2);
-    expect(mobileAddAfterScroll.y + mobileAddAfterScroll.height).toBeLessThan(mobileDockRect.y);
     await page.evaluate(() => window.scrollTo(0, 0));
 
     const mobileFrames: string[] = [];

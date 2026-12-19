@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { isDockLayout, openManualAddBill } from "./add-bill";
 
 async function mockAuth(page: Page, signedIn: boolean) {
   const bills: Record<string, unknown>[] = [];
@@ -81,6 +82,11 @@ test("keyboard users can open and cancel the manual form without losing their pl
   await expect(add).toBeEnabled();
   await add.focus();
   await page.keyboard.press("Enter");
+  if (isDockLayout(page)) {
+    // The dock's + opens its menu with focus on the manual option
+    await expect(page.getByRole("menuitem", { name: /Enter bill details/ })).toBeFocused();
+    await page.keyboard.press("Enter");
+  }
   await expect(page.getByLabel("Bill name")).toBeFocused();
 
   const cancel = page.getByRole("button", { name: "Cancel" });
@@ -126,7 +132,7 @@ test("the landing example, login, and app stay within a narrow dark viewport", a
   await page.unrouteAll();
   await mockAuth(page, true);
   await page.goto("/app/");
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page
     .getByLabel("Bill name")
     .fill("VeryLongSubscriptionName".repeat(4));
@@ -139,12 +145,17 @@ test("the landing example, login, and app stay within a narrow dark viewport", a
   await expect(page.getByRole("button", { name: /^Edit / })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
-  // Mobile header Add bill CTA and Account control stay ordered (Add bill left of Account) and inside the viewport
-  const addRect = await page.getByRole("button", { name: "Add bill" }).boundingBox();
+  // At 320px Add bill is the dock's center + button, inside the viewport; the Account control stays in the header
+  const dock = page.getByRole("navigation", { name: "Mobile navigation" });
+  const addRect = await dock.getByRole("button", { name: "Add bill" }).boundingBox();
+  const dockRect = await dock.boundingBox();
   const accountRect = await page.locator(".pulse-account-trigger").boundingBox();
   expect(addRect).not.toBeNull();
+  expect(dockRect).not.toBeNull();
   expect(accountRect).not.toBeNull();
-  expect(addRect!.x + addRect!.width).toBeLessThanOrEqual(accountRect!.x);
+  expect(addRect!.x).toBeGreaterThanOrEqual(0);
+  expect(addRect!.x + addRect!.width).toBeLessThanOrEqual(320);
+  expect(Math.abs(addRect!.x + addRect!.width / 2 - (dockRect!.x + dockRect!.width / 2))).toBeLessThanOrEqual(2);
   expect(accountRect!.x + accountRect!.width).toBeLessThanOrEqual(320);
 
   // Scrolling to bottom clears the fixed mobile pill navigation bar
