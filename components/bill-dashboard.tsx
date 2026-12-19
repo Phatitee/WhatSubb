@@ -552,6 +552,15 @@ export function BillDetail({
                     {payment.scheduledDueDate && (
                       <small>Scheduled for {dayMonth.format(utc(payment.scheduledDueDate))}</small>
                     )}
+                    {payment.evidence && (
+                      <small>
+                        Verified by{" "}
+                        {[
+                          payment.evidence.ocr ? `${payment.evidence.ocr} receipt${payment.evidence.ocr === 1 ? "" : "s"}` : null,
+                          payment.evidence.gmail ? `${payment.evidence.gmail} email${payment.evidence.gmail === 1 ? "" : "s"}` : null,
+                        ].filter(Boolean).join(" and ")}
+                      </small>
+                    )}
                   </div>
                   <div className="pulse-history-right">
                     <div style={{ textAlign: "right" }}>

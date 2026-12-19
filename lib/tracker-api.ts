@@ -31,6 +31,8 @@ export interface PaymentRecord {
   amountInMinorUnits: number;
   currency: "THB" | "USD";
   createdAt: string;
+  /** Receipts and emails that prove this payment; one payment however many sources. */
+  evidence?: { ocr: number; gmail: number };
 }
 
 type PrefetchedMeResult =

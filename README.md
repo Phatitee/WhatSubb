@@ -41,7 +41,7 @@ All routes below are under `/api/v1`. Requests that change data must send an `Or
 - **Payments (C-08)**. Use `GET/POST /subscriptions/:id/payments` to list or record payments. `POST /subscriptions/:id/payments/undo` or `DELETE /subscriptions/:id/payments/:paymentId` undoes the latest payment. Advancing a bill preserves its anchor day when a month is shorter.
 - **Reminders (C-20, C-21)**. Use `GET/PUT /subscriptions/:id/reminders` to view or set `remindersEnabled` and `reminderOffsets`. The default reminder is three days before the charge at 09:00 in the account's time zone.
 - **Bill logos**. Bills support `si:<slug>`, `domain:<host>`, or a default logo. The signed-in `GET /logos?domain=<host>` route fetches and caches approved image types over HTTPS.
-- **Receipt attachments and review (C-28–C-32)**. Use `/documents` to upload, view, extract, or delete JPEG, PNG, and PDF files up to 10 MB. Use `/receipt-address` to manage the account's forwarding address and `/inbound/deliveries` to see delivery status. Review the extracted fields under `/candidates` and confirm a create, update, or skip decision. `/receipts/metrics` reports corrections made during review.
+- **Receipt attachments and review (C-28–C-32)**. Use `/documents` to upload, view, extract, or delete JPEG, PNG, and PDF files up to 10 MB. Use `/receipt-address` to manage the account's forwarding address and `/inbound/deliveries` to see delivery status. Scans run in the background. Each result becomes a Pending Review card under `/review/candidates`, where it can be confirmed, edited and confirmed, linked to an existing subscription, dismissed, or left for later. `/review/summary` feeds the bell badge and dashboard banner. `/receipts/metrics` reports corrections made during review.
 
 ### Receipt forwarding and OCR
 
@@ -52,6 +52,17 @@ All routes below are under `/api/v1`. Requests that change data must send an `Or
 | `INBOUND_WEBHOOK_SECRET` and `INBOUND_EMAIL_DOMAIN` | Set the signing secret and receiving domain for `POST /api/v1/inbound/email`. A Cloudflare Email Worker can send a signed payload, and `?provider=brevo` selects the Brevo payload mapping. |
 | `RECEIPT_OCR_PROVIDER`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY` | Use `openrouter` with `OPENROUTER_API_KEY` or `gemini` with `GEMINI_API_KEY`. The `fake` default is for local development and tests. Live extraction is disabled in tests and CI. |
 | `RECEIPT_OCR_MODEL` and `RECEIPT_OCR_TIMEOUT_MS` | Optional model override and timeout. OpenRouter defaults to `google/gemini-3.5-flash-lite`, Gemini defaults to `gemini-2.5-flash`, and both use a 30-second timeout. |
+
+### Gmail subscription discovery
+
+| Setting | Use |
+|---|---|
+| `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET` | Google OAuth client with the Gmail read-only scope. Falls back to `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Add `<WEB_ORIGIN>/api/v1/email-accounts/gmail/callback` as a redirect URI. |
+| `EMAIL_TOKEN_ENCRYPTION_KEY` | 32 random bytes in base64 (`openssl rand -base64 32`). Refresh tokens are stored encrypted with AES-256-GCM. Gmail stays off until this and the OAuth client are set. Rotating it requires reconnecting mailboxes. |
+| `GMAIL_PROVIDER=fixture` | Synthetic mailbox for local development. Ignored when `NODE_ENV=production` or on Render. |
+| `DISCOVERY_WORKER_ENABLED` and `DISCOVERY_POLL_MS` | The API resumes receipt scans and Gmail syncs left unfinished by a restart every 30 seconds by default. Set `DISCOVERY_WORKER_ENABLED=0` to turn this off. |
+
+Gmail sync reads 90 days of mail first and can be extended to 12 months. Only successful payments become Pending Review cards. Nothing becomes an active subscription until the user confirms it, and email bodies, receipt images and tokens are never logged.
 
 Receipt controls remain visible on Render. Actions with missing storage, OCR, or forwarding settings return HTTP 503 with a setup message. An attachment can be uploaded to a configured bucket while OCR and email forwarding are still being set up. See [.env.example](.env.example) and the [receipt OCR architecture](outputs/archive/whatsubb-phase-4-architecture.md).
 
