@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openManualAddBill } from "./add-bill";
+import { openAddChooser } from "./add-bill";
 
 const VALID_PNG_BYTES = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -452,14 +452,28 @@ test.describe("Receipt OCR & Attachments UI (C-28..C-31)", () => {
     await expect(page.getByText("Receipt email forwarding is not configured yet.")).toBeVisible();
     await page.getByRole("checkbox", { name: "Allow AI OCR receipt reading" }).click();
     await expect(page.getByText("Receipt scanning is not configured yet.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Upload receipt", exact: true })).toBeVisible();
-    await page.getByLabel("Upload receipt for OCR").setInputFiles({
+
+    // Asking for consent inside the scan step explains the same setup gap
+    await openAddChooser(page);
+    await page.getByRole("button", { name: /^Scan receipt/ }).click();
+    const scan = page.getByRole("dialog", { name: "Scan receipt" });
+    await scan.getByRole("button", { name: "Allow AI reading" }).click();
+    await expect(scan.getByText("Receipt scanning is not configured yet.")).toBeVisible();
+
+    // With consent on, a storage gap shows on upload
+    await page.route("**/api/v1/receipt-ocr/consent", (route) => route.fulfill({ json: { ocrConsentAccepted: true } }));
+    await scan.getByRole("button", { name: "Close" }).click();
+    await openAddChooser(page);
+    await page.getByRole("button", { name: /^Scan receipt/ }).click();
+    await expect(scan.getByRole("button", { name: "Upload a file" })).toBeVisible();
+    await scan.getByLabel("Upload receipt for OCR").setInputFiles({
       name: "synthetic.png", mimeType: "image/png", buffer: Buffer.from("synthetic"),
     });
-    await expect(page.getByText("Receipt storage is not configured yet.")).toBeVisible();
+    await expect(scan.getByText("Receipt storage is not configured yet.")).toBeVisible();
+    await expect(scan.getByRole("button", { name: "Enter manually" })).toBeVisible();
   });
 
-  test("Account page manages forwarding address, inbox statuses, and OCR review-before-save (C-29, C-30, C-31)", async ({
+  test("Account manages forwarding, and the scan step lists receipts and opens review before save (C-29, C-30, C-31)", async ({
     page,
   }) => {
     await installMockReceiptApi(page);
@@ -478,15 +492,27 @@ test.describe("Receipt OCR & Attachments UI (C-28..C-31)", () => {
     await page.getByRole("button", { name: "Enable forwarding" }).click();
     await expect(addressCode).toBeVisible();
 
-    // Inbox displays Reading, Ready to review, and Failed statuses
-    const inbox = page.getByRole("list", { name: "Receipt inbox" });
+    // Account keeps settings only: no scan action and no upload inbox
+    const main = page.getByRole("main");
+    await expect(main.getByRole("checkbox", { name: "Allow AI OCR receipt reading" })).toBeVisible();
+    await expect(main.getByRole("button", { name: /Upload|Scan/ })).toHaveCount(0);
+    await expect(main.getByRole("link", { name: /Scan/ })).toHaveCount(0);
+    await expect(main.getByRole("list", { name: "Receipt inbox" })).toHaveCount(0);
+    await expect(main.getByRole("heading", { name: "Install WhatSubb" })).toBeVisible();
+
+    // The scan step lists Reading, Ready to review, and Failed receipts
+    await openAddChooser(page);
+    await page.getByRole("button", { name: /^Scan receipt/ }).click();
+    const overlay = page.getByRole("dialog", { name: "Scan receipt" });
+    const inbox = overlay.getByRole("list", { name: "Receipt inbox" });
     await expect(inbox.getByText("Ready to review")).toBeVisible();
     await expect(inbox.getByText("Reading")).toBeVisible();
     await expect(inbox.getByText("Failed")).toBeVisible();
+    await expect(inbox.getByRole("button", { name: /^Retry / })).toBeVisible();
 
     // C-30 & C-31: Review & edit before saving, in the same review card as Pending Review
-    await page.getByRole("button", { name: "Review & save" }).click();
-    const dialog = page.getByRole("dialog", { name: "Review scanned receipt" });
+    await inbox.getByRole("button", { name: "Review & save" }).click();
+    const dialog = page.getByRole("dialog", { name: "Review receipt" });
     await expect(dialog).toBeVisible();
     // Explainable confidence: the uncertain field opens for editing, says why, and quotes the text
     await expect(dialog.getByLabel("Service")).toBeFocused();
@@ -503,7 +529,11 @@ test.describe("Receipt OCR & Attachments UI (C-28..C-31)", () => {
 
     await expect(dialog).toBeHidden();
     await expect(page.getByText(/Now tracking MelodyPlus/)).toBeVisible();
-    await expect(inbox.getByText("Saved")).toBeVisible();
+    await expect(page).toHaveURL(/\/app\/account\/$/);
+
+    await openAddChooser(page);
+    await page.getByRole("button", { name: /^Scan receipt/ }).click();
+    await expect(overlay.getByRole("list", { name: "Receipt inbox" }).getByText("Saved")).toBeVisible();
   });
 
   test("Bill detail attaches PNG, rejects unsupported file with reason, and deletes attachment (C-28)", async ({
@@ -543,7 +573,7 @@ test.describe("Receipt OCR & Attachments UI (C-28..C-31)", () => {
     await expect(dialog.getByText("Deleted netflix-receipt.png.")).toBeVisible();
   });
 
-  test("Account receipt forwarding & review dialog fit cleanly at 320px mobile width", async ({
+  test("Account receipt forwarding, the scan step and review fit cleanly at 320px mobile width", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 320, height: 640 });
@@ -556,8 +586,10 @@ test.describe("Receipt OCR & Attachments UI (C-28..C-31)", () => {
     );
     expect(overflowAccount).toBe(false);
 
+    await openAddChooser(page);
+    await page.getByRole("button", { name: /^Scan receipt/ }).click();
     await page.getByRole("button", { name: "Review & save" }).click();
-    await expect(page.getByRole("dialog", { name: "Review scanned receipt" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Review receipt" })).toBeVisible();
     const overflowDialog = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 1,
     );
@@ -565,38 +597,51 @@ test.describe("Receipt OCR & Attachments UI (C-28..C-31)", () => {
   });
 });
 
-test("UX-31 Add exposes consent-aware scanning and Bills counts only reviewable receipts", async ({ page }) => {
+test("UX-31 Add exposes consent-aware scanning in place and Bills counts only reviewable receipts", async ({ page }) => {
   await installMockReceiptApi(page);
   const writes: string[] = [];
   page.on("request", request => {
     if (request.method() !== "GET" && request.url().includes("/api/v1/")) writes.push(request.url());
   });
   await page.goto("/app/bills/");
-  const inbox = page.getByRole("link", { name: /Receipt inbox.*1 to review/ });
+  const inbox = page.getByRole("button", { name: /Receipt inbox.*1 to review/ });
   await expect(inbox).toBeVisible();
   await inbox.click();
-  await expect(page.getByRole("list", { name: "Receipt inbox" }).getByText("Ready to review")).toBeInViewport();
+  const scan = page.getByRole("dialog", { name: "Scan receipt" });
+  await expect(scan.getByRole("list", { name: "Receipt inbox" }).getByText("Ready to review")).toBeVisible();
+  await expect(page).toHaveURL(/\/app\/bills\/$/);
+  await scan.getByRole("button", { name: "Close" }).click();
+
+  // Consent on: two taps reach capture or upload
   await page.goto("/app/");
-  await openManualAddBill(page);
-  await page.getByRole("link", { name: "Scan receipt" }).click();
-  await expect(page.getByRole("button", { name: "Upload receipt", exact: true })).toBeInViewport();
+  await openAddChooser(page);
+  await page.getByRole("button", { name: /^Scan receipt/ }).click();
+  await expect(scan.getByRole("button", { name: "Upload a file" })).toBeVisible();
+
+  // Consent off: the scan step asks first and offers manual entry when declined
   await page.route("**/api/v1/receipt-ocr/consent", route => route.fulfill({ json: { ocrConsentAccepted: false } }));
   await page.goto("/app/bills/");
-  await openManualAddBill(page);
-  await expect(page.getByRole("link", { name: "Scan receipt" })).toHaveAttribute("href", "/app/account/#receipt-consent");
-  await expect(page.getByText(/requires your consent/)).toBeVisible();
+  await openAddChooser(page);
+  await page.getByRole("button", { name: /^Scan receipt/ }).click();
+  await expect(scan.getByText("Allow AI to read your receipts?")).toBeVisible();
+  await expect(scan.getByRole("button", { name: "Upload a file" })).toHaveCount(0);
+  await scan.getByRole("button", { name: "Not now" }).click();
+  await scan.getByRole("button", { name: "Enter manually" }).click();
+  await expect(page.getByLabel("Bill name")).toBeFocused();
+
+  // Consent unknown: scanning shows as unavailable with recovery options
   await page.route("**/api/v1/receipt-ocr/consent", route => route.fulfill({ status: 503, json: {} }));
   await page.reload();
-  await openManualAddBill(page);
-  await expect(page.getByText(/Scanning is unavailable/)).toBeVisible();
-  const manual = page.getByRole("button", { name: "Enter manually" });
-  await expect(manual).toHaveCSS("color", "rgb(255, 255, 255)");
-  await manual.click();
+  await openAddChooser(page);
+  await page.getByRole("button", { name: /^Scan receipt/ }).click();
+  await expect(scan.getByText(/Scanning is unavailable/)).toBeVisible();
+  await expect(scan.getByRole("button", { name: "Try again" })).toBeVisible();
+  await scan.getByRole("button", { name: "Enter manually" }).click();
   await expect(page.getByLabel("Bill name")).toBeFocused();
   expect(writes).toHaveLength(0);
 });
 
-test("Mobile dock + offers consent-aware receipt scanning next to manual entry", async ({ page }) => {
+test("Mobile dock + and old receipt inbox links open the same scan step", async ({ page }) => {
   await installMockReceiptApi(page);
   await page.setViewportSize({ width: 390, height: 844 });
   const writes: string[] = [];
@@ -605,33 +650,25 @@ test("Mobile dock + offers consent-aware receipt scanning next to manual entry",
   });
   const dock = page.getByRole("navigation", { name: "Mobile navigation" });
   const add = dock.getByRole("button", { name: "Add bill" });
-  const menu = page.getByRole("menu", { name: "Add a bill" });
-  const scan = menu.getByRole("menuitem", { name: /Scan a receipt/ });
+  const scan = page.getByRole("dialog", { name: "Scan receipt" });
 
-  // AI reading on: the scan option opens the receipt inbox upload
+  // Two taps: + then Scan receipt, on the page the user started from
   await page.goto("/app/bills/");
   await add.click();
-  await expect(menu.getByRole("menuitem")).toHaveCount(2);
-  await expect(scan).toHaveAttribute("href", "/app/account/#receipt-inbox");
-  await scan.click();
-  await expect(page).toHaveURL(/\/app\/account\/#receipt-inbox$/);
-  await expect(page.getByRole("button", { name: "Upload receipt", exact: true })).toBeInViewport();
-  await expect(menu).toHaveCount(0);
+  await page.getByRole("button", { name: /^Scan receipt/ }).click();
+  await expect(scan.getByRole("button", { name: "Upload a file" })).toBeVisible();
+  await expect(page).toHaveURL(/\/app\/bills\/$/);
 
-  // AI reading off: the scan option goes to the consent switch first
-  await page.route("**/api/v1/receipt-ocr/consent", route => route.fulfill({ json: { ocrConsentAccepted: false } }));
-  await page.goto("/app/bills/");
-  await add.click();
-  await expect(scan).toHaveAttribute("href", "/app/account/#receipt-consent");
-  await expect(scan).toContainText("Turn on AI reading in Account first");
+  // The old Account inbox link opens the scan step and drops the fragment
+  await page.goto("/app/account/#receipt-inbox");
+  await expect(scan).toBeVisible();
+  await expect(page).toHaveURL(/\/app\/account\/$/);
+  await scan.getByRole("button", { name: "Close" }).click();
+  await expect(scan).toHaveCount(0);
 
-  // Consent unknown: scanning shows as unavailable while manual entry still works
-  await page.route("**/api/v1/receipt-ocr/consent", route => route.fulfill({ status: 503, json: {} }));
-  await page.reload();
-  await add.click();
-  await expect(scan).toHaveAttribute("aria-disabled", "true");
-  await expect(scan).toContainText("Scanning is unavailable right now");
-  await menu.getByRole("menuitem", { name: /Enter bill details/ }).click();
-  await expect(page.getByLabel("Bill name")).toBeFocused();
+  // The consent link still goes to the setting itself
+  await page.goto("/app/account/#receipt-consent");
+  await expect(page.locator("#receipt-consent")).toBeFocused();
+  await expect(scan).toHaveCount(0);
   expect(writes).toHaveLength(0);
 });

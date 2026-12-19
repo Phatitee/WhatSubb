@@ -344,7 +344,7 @@ export function InstallGuideDialog({
     <dialog
       ref={dialogRef}
       className="pulse-install"
-      aria-labelledby={headingId}
+      aria-label="Home Screen guide"
       aria-describedby={statusId}
       data-reduced-motion={reduced || undefined}
       onKeyDown={onKeyDown}

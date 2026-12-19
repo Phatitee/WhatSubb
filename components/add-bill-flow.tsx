@@ -88,6 +88,8 @@ export function AddFlowProvider({
   const [dirty, setDirty] = useState(false);
   const [toast, setToast] = useState("");
   const openerRef = useRef<HTMLElement | null>(null);
+  const dialogElRef = useRef<HTMLDialogElement | null>(null);
+  const adapterByOwner = useRef(new Map<symbol, ManualFormAdapter>());
   const stateRef = useRef(state);
   stateRef.current = state;
   const review = useReview();
@@ -182,6 +184,15 @@ export function AddFlowProvider({
   adapterRef.current = adapter;
 
   const registerManualForm = useCallback((owner: symbol, next: ManualFormAdapter | null) => {
+    const before = adapterByOwner.current.get(owner);
+    if (next) adapterByOwner.current.set(owner, next);
+    else adapterByOwner.current.delete(owner);
+    // A save closed the page's form. Close the dialog now, before the page moves focus to its
+    // confirmation, because nothing outside an open modal dialog can take focus.
+    if (before?.open && next && !next.open && stateRef.current.open && stateRef.current.step === "manual") {
+      const dialog = dialogElRef.current;
+      if (dialog?.open) dialog.close();
+    }
     setPageAdapters((prev) => {
       const index = prev.findIndex(([key]) => key === owner);
       if (!next) return index === -1 ? prev : prev.filter(([key]) => key !== owner);
@@ -279,6 +290,7 @@ export function AddFlowProvider({
       {children}
       {state.open && account && (
         <AddBillOverlay
+          dialogElRef={dialogElRef}
           state={state}
           setState={setState}
           adapter={adapter}
@@ -334,6 +346,7 @@ function useVisualViewportVars(ref: React.RefObject<HTMLElement | null>) {
 }
 
 function AddBillOverlay({
+  dialogElRef,
   state,
   setState,
   adapter,
@@ -343,6 +356,7 @@ function AddBillOverlay({
   onFinish,
   onOpenPendingReview,
 }: {
+  dialogElRef: React.MutableRefObject<HTMLDialogElement | null>;
   state: FlowState;
   setState: (next: FlowState) => void;
   adapter: ManualFormAdapter;
@@ -352,7 +366,7 @@ function AddBillOverlay({
   onFinish: (message?: string) => void;
   onOpenPendingReview: () => void;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   const previousStep = useRef<AddFlowStep | null>(null);
@@ -407,7 +421,10 @@ function AddBillOverlay({
 
   return (
     <dialog
-      ref={dialogRef}
+      ref={(el) => {
+        dialogRef.current = el;
+        dialogElRef.current = el;
+      }}
       className="pulse-flow"
       data-step={state.step}
       aria-labelledby={titleId}
@@ -500,6 +517,7 @@ function AddBillOverlay({
             <CandidateReview
               candidateId={state.candidateId}
               backLabel="Back to receipts"
+              showBack={false}
               onBack={goBack}
               onDone={(message) => onFinish(message)}
             />

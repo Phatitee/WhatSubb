@@ -213,6 +213,8 @@ export function ScanReceiptStep({
         onReview(doc.candidateId);
       } else if (doc.ocrStatus === "ready" && doc.candidateId) {
         setNotice("This receipt matches one you already reviewed, so nothing new was added.");
+      } else if (doc.ocrStatus === "none") {
+        setNotice(`Uploaded ${doc.originalFilename}. AI reading didn’t run, so nothing was added.`);
       } else if (doc.ocrStatus === "failed") {
         setFailedDocId(doc.id);
         setError(doc.ocrErrorMessage || "Could not read bill details from this file.");
@@ -554,6 +556,11 @@ export function ScanReceiptStep({
                         >
                           <ArrowsClockwiseIcon size={14} aria-hidden="true" />
                           <ActionLabel idle="Retry" busy="Retrying…" isBusy={isScanning} />
+                        </button>
+                      )}
+                      {isFailed && !doc.candidateId && (
+                        <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onManual}>
+                          Enter manually
                         </button>
                       )}
                       {doc.ocrStatus === "none" && !doc.candidateId && (

@@ -424,7 +424,7 @@ test("[C-04] stores trial end date separately from first charge date and shows t
   await page.getByLabel("Trial end date").fill("2028-02-15");
   await page.getByLabel("Next billing date").fill("2028-02-10");
   await page.getByRole("button", { name: "Save bill" }).click();
-  await expect(page.getByRole("main").getByRole("alert")).toContainText("Trial end date cannot be after the next billing date.");
+  await expect(page.getByRole("dialog", { name: "Add manually" }).getByRole("alert")).toContainText("Trial end date cannot be after the next billing date.");
 
   await page.getByLabel("Trial end date").fill("2028-02-08");
   await page.getByLabel("Next billing date").fill("2028-02-10");

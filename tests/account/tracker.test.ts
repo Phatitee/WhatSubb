@@ -99,6 +99,7 @@ it("signs up, verifies, synchronizes two sessions, protects stale edits, and sig
     ).toBeVisible();
 
     await a.getByRole("button", { name: "Add bill" }).click();
+    await a.getByRole("button", { name: /^Add manually/ }).click();
     await a.getByLabel("Bill name").fill("Shared");
     await a.getByLabel("Amount per bill").fill("129");
     await a.getByRole("button", { name: "Save bill" }).click();
@@ -188,6 +189,7 @@ it("shows loading and retry separately from an empty account and redirects to /l
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Add bill" }).click();
+    await page.getByRole("button", { name: /^Add manually/ }).click();
     await page.getByLabel("Bill name").fill("Private bill");
     await page.getByLabel("Amount per bill").fill("75");
     await page.getByRole("button", { name: "Save bill" }).click();
@@ -270,6 +272,7 @@ it("saves and synchronizes new billing cycles and trial dates across account ses
     await signUpAndVerify(a, "Cycle", "cycles-sync@example.test", "correct-horse");
 
     await a.getByRole("button", { name: "Add bill" }).click();
+    await a.getByRole("button", { name: /^Add manually/ }).click();
     await a.getByLabel("Bill name").fill("ค่าเทอมบัญชี");
     await a.getByLabel("Billing cycle").selectOption("custom_dates");
     await a.getByLabel("Amount (entry 1)").fill("12000");
@@ -280,6 +283,7 @@ it("saves and synchronizes new billing cycles and trial dates across account ses
     ).toContainText("฿2,000.00");
 
     await a.getByRole("button", { name: "Add bill" }).click();
+    await a.getByRole("button", { name: /^Add manually/ }).click();
     await a.getByLabel("Bill name").fill("ทดลองสตรีมมิ่ง");
     await a.getByLabel("Amount per bill").fill("349");
     await a.getByLabel("Trial end date").fill("2099-12-18");
