@@ -4671,3 +4671,4 @@
 .pulse-center-status:empty { margin: 0; }
 /* Dark buttons in the review banner and Notification Center keep white text. */
 .pulse-review-banner .pulse-btn-dark, .pulse-center .pulse-btn-dark { color: #fff; }
+.pulse-review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
