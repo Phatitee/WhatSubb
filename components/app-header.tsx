@@ -24,6 +24,7 @@ import { userInitials } from "../lib/user-initials";
 import { prefersReducedMotion } from "./loading-ui";
 import { MobileAddMenu } from "./mobile-add-menu";
 import { PulseBrand } from "./pulse-brand";
+import { NotificationBell } from "./review-center";
 
 export type AppNavTab = "schedule" | "bills" | "calendar" | "account";
 
@@ -359,6 +360,8 @@ export function AppHeader({
                 Sign in
               </a>
             ) : null}
+
+            {account && showNav && <NotificationBell />}
           </div>
         </div>
       </header>

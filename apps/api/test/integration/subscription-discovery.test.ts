@@ -1,0 +1,635 @@
+import { fileURLToPath } from "node:url";
+import type { INestApplication } from "@nestjs/common";
+import {
+  PostgreSqlContainer,
+  type StartedPostgreSqlContainer,
+} from "@testcontainers/postgresql";
+import { runner } from "node-pg-migrate";
+import { Pool } from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { buildSyntheticDocumentBytes } from "../../../../eval/receipts/fixtures";
+import { createApi } from "../../src/api";
+import { DiscoveryService } from "../../src/discovery/discovery-service";
+import { FixtureGmailClient, type FixtureMessage } from "../../src/discovery/gmail";
+import { DeterministicFakeOcrExtractor } from "../../src/receipts/ocr-adapter";
+import { ReceiptOcrService } from "../../src/receipts/receipt-service";
+import { MemoryDocumentStorage } from "../../src/receipts/storage";
+
+// Every email and receipt here is synthetic. Nothing is fetched from Google.
+let db: StartedPostgreSqlContainer;
+let pool: Pool;
+let app: INestApplication;
+let base: string;
+const gmail = new FixtureGmailClient();
+const origin = "https://whatsubb.example.test";
+const codeInbox = new Map<string, string>();
+const discoveryLogs: Record<string, unknown>[] = [];
+let currentNow = new Date("2026-12-19T03:00:00Z");
+let historyCounter = 10;
+
+function call(path: string, method = "GET", body?: object, headers: Record<string, string> = {}) {
+  return fetch(base + path, {
+    method,
+    redirect: "manual",
+    headers: { origin, "content-type": "application/json", ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+async function json<T>(res: Response, status = 200): Promise<T> {
+  if (res.status !== status) throw new Error(`Expected ${status}, got ${res.status}: ${await res.text()}`);
+  return (await res.json()) as T;
+}
+
+async function signup(email: string): Promise<string> {
+  const res = await call("/auth/signup", "POST", { name: "Tester", email, password: "discovery-password-1", consent: true });
+  expect(res.status).toBe(202);
+  const verify = await call("/auth/verify-email", "POST", { email, code: codeInbox.get(email) }, {
+    cookie: res.headers.get("set-cookie")!.split(";")[0],
+  });
+  expect(verify.status).toBe(204);
+  return verify.headers.get("set-cookie")!.split(";")[0];
+}
+
+function receiptEmail(input: {
+  id: string;
+  merchant: string;
+  account?: string;
+  invoice?: string;
+  paidOn: string;
+  amount: string;
+  currency?: "THB" | "USD";
+  cycle?: string;
+  subject?: string;
+  extra?: string[];
+}): FixtureMessage {
+  historyCounter += 1;
+  return {
+    id: input.id,
+    historyId: historyCounter,
+    from: `${input.merchant} <billing@${input.merchant.toLowerCase().replace(/\s+/g, "")}.example>`,
+    subject: input.subject ?? `Your ${input.merchant} receipt`,
+    receivedAt: `${input.paidOn}T02:00:00Z`,
+    text: [
+      "Payment received",
+      `Service: ${input.merchant}`,
+      ...(input.account ? [`Account: ${input.account}`] : []),
+      ...(input.invoice ? [`Invoice No: ${input.invoice}`] : []),
+      `Payment date: ${input.paidOn}`,
+      ...(input.cycle ? [`Billing cycle: ${input.cycle}`] : []),
+      `Total: ${input.currency ?? "THB"} ${input.amount}`,
+      ...(input.extra ?? []),
+    ].join("\n"),
+  };
+}
+
+async function drain() {
+  await app.get(ReceiptOcrService).drain();
+  await app.get(DiscoveryService).drain();
+}
+
+async function connectGmail(cookie: string, rangeDays = 90, code = "ok"): Promise<string> {
+  const start = await json<{ authorizationUrl: string }>(await call("/email-accounts/gmail/connect", "POST", { rangeDays }, { cookie }));
+  const url = new URL(start.authorizationUrl);
+  expect(url.searchParams.get("scope")).toBe("https://www.googleapis.com/auth/gmail.readonly");
+  const state = url.searchParams.get("state")!;
+  const callback = await call(`/email-accounts/gmail/callback?state=${encodeURIComponent(state)}&code=${code}`, "GET", undefined, { cookie });
+  expect(callback.status).toBe(302);
+  expect(callback.headers.get("location")).toContain("gmail=connected");
+  await drain();
+  const accounts = await json<{ accounts: { id: string; status: string }[] }>(await call("/email-accounts", "GET", undefined, { cookie }));
+  return accounts.accounts[0].id;
+}
+
+async function summary(cookie: string) {
+  return json<{ pendingCount: number; unreadNotifications: number; unconfirmedMonthlyEstimates: { currency: string; amountInMinorUnits: number }[] }>(
+    await call("/review/summary", "GET", undefined, { cookie }),
+  );
+}
+
+interface Card {
+  id: string;
+  kind: string;
+  state: string;
+  serviceName: string;
+  billingAccount: string | null;
+  amountInMinorUnits: number | null;
+  previousAmountInMinorUnits: number | null;
+  currency: string;
+  cycle: string | null;
+  cycleSource: string | null;
+  periodCount: number;
+  evidenceCount: number;
+  sources: { ocr: number; gmail: number };
+  latestPaidOn: string | null;
+  renewalDate: string | null;
+  renewalDateSource: string | null;
+  missingFields: string[];
+  bulkBlockers: string[];
+  match: { subscriptionId: string; reason: string | null } | null;
+  version: number;
+}
+
+async function pending(cookie: string): Promise<Card[]> {
+  return json<Card[]>(await call("/review/candidates", "GET", undefined, { cookie }));
+}
+
+async function activeSubscriptions(cookie: string) {
+  const subs = await json<{ id: string; status: string; amountInMinorUnits: number; cycle: string; nextBillingDate: string | null; billingAccount: string | null }[]>(
+    await call("/subscriptions", "GET", undefined, { cookie }),
+  );
+  return subs.filter((s) => s.status === "active");
+}
+
+async function confirmFields(cookie: string, card: Card, overrides: Record<string, unknown> = {}) {
+  return call(`/review/candidates/${card.id}/confirm`, "POST", {
+    fields: {
+      name: card.serviceName,
+      amountInMinorUnits: card.amountInMinorUnits,
+      currency: card.currency,
+      cycle: card.cycle,
+      renewalDate: card.renewalDate,
+      billingAccount: card.billingAccount,
+      ...overrides,
+    },
+  }, { cookie });
+}
+
+async function payments(cookie: string, subscriptionId: string) {
+  return json<{ paidOn: string; amountInMinorUnits: number }[]>(await call(`/subscriptions/${subscriptionId}/payments`, "GET", undefined, { cookie }));
+}
+
+describe("Subscription discovery and confirmation", () => {
+  beforeAll(async () => {
+    db = await new PostgreSqlContainer("postgres:16-alpine").start();
+    const databaseUrl = db.getConnectionUri();
+    await runner({
+      databaseUrl,
+      dir: fileURLToPath(new URL("../../db/migrations/", import.meta.url)),
+      migrationsTable: "pgmigrations",
+      direction: "up",
+      singleTransaction: true,
+      checkOrder: true,
+      log: () => {},
+    });
+    pool = new Pool({ connectionString: databaseUrl });
+    app = await createApi({
+      pool,
+      origin,
+      now: () => new Date(currentNow.getTime()),
+      sendCode: async (email, code) => {
+        codeInbox.set(email, code);
+      },
+      receiptOcr: { storage: new MemoryDocumentStorage(), ocrExtractor: new DeterministicFakeOcrExtractor(), logger: () => {} },
+      discovery: {
+        gmailClient: gmail,
+        tokenEncryptionKey: Buffer.alloc(32, 9).toString("base64"),
+        logger: (record) => discoveryLogs.push(record),
+      },
+    });
+    await app.listen(0, "127.0.0.1");
+    base = (await app.getUrl()) + "/api/v1";
+  }, 120_000);
+
+  afterAll(async () => {
+    try {
+      await app?.close();
+    } finally {
+      await pool?.end();
+      await db?.stop();
+    }
+  }, 30_000);
+
+  beforeEach(() => {
+    currentNow = new Date("2026-12-19T03:00:00Z");
+    gmail.messages = [];
+    gmail.failAfterReads = null;
+    gmail.reads = 0;
+    gmail.revokedTokens.clear();
+  });
+
+  it("saves a valid manual entry as ACTIVE without adding to Pending Review", async () => {
+    const cookie = await signup("manual@example.test");
+    const before = await summary(cookie);
+    const res = await call("/subscriptions", "POST", {
+      name: "Gym Plus", amountInMinorUnits: 99000, currency: "THB", cycle: "monthly",
+      nextBillingDate: "2027-01-01", nextBillingDateSource: "user-confirmed",
+    }, { cookie });
+    expect(res.status).toBe(201);
+    expect((await activeSubscriptions(cookie))).toHaveLength(1);
+    expect((await summary(cookie)).pendingCount).toBe(before.pendingCount);
+
+    // Duplicate check before saving another one
+    const dupes = await json<{ subscriptions: { name: string }[] }>(
+      await call("/review/duplicates", "POST", { name: "GYM PLUS", currency: "THB" }, { cookie }),
+    );
+    expect(dupes.subscriptions.map((s) => s.name)).toEqual(["Gym Plus"]);
+  });
+
+  it("finishes a scan the server accepted after the user leaves, as one pending item", async () => {
+    const cookie = await signup("leave@example.test");
+    await call("/receipt-ocr/consent", "POST", { accepted: true }, { cookie });
+    const png = buildSyntheticDocumentBytes("png", ["Payment Receipt", "Service: NoteCloud", "Billing Cycle: Monthly", "Total: THB 99.00", "Paid Date: 2026-12-02"].join("\n"));
+    const upload = await call("/documents", "POST", { filename: "notecloud.png", contentBase64: png.bytes.toString("base64"), runOcr: true }, { cookie });
+    expect(upload.status).toBe(201);
+    // The user navigates away here; nothing else is requested.
+    await drain();
+    const cards = await pending(cookie);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ serviceName: "NoteCloud", amountInMinorUnits: 9900, sources: { ocr: 1, gmail: 0 } });
+    expect(await activeSubscriptions(cookie)).toHaveLength(0);
+    // Pending items never produce reminders or confirmed totals.
+    const jobs = await pool.query("SELECT count(*)::int AS n FROM reminder_jobs rj JOIN accounts a ON a.id = rj.account_id WHERE a.email = 'leave@example.test'");
+    expect(jobs.rows[0].n).toBe(0);
+  });
+
+  it("confirms in the OCR preview, leaves no pending card, and a retry creates nothing more", async () => {
+    const cookie = await signup("preview@example.test");
+    await call("/receipt-ocr/consent", "POST", { accepted: true }, { cookie });
+    const png = buildSyntheticDocumentBytes("png", ["Payment Receipt", "Service: PhotoVault", "Total: $2.99", "Paid Date: 2026-12-03"].join("\n"));
+    const upload = await json<{ id: string }>(await call("/documents", "POST", { filename: "pv.png", contentBase64: png.bytes.toString("base64"), runOcr: true }, { cookie }), 201);
+    await drain();
+    const doc = await json<{ candidateId: string; candidateState: string }>(await call(`/documents/${upload.id}`, "GET", undefined, { cookie }));
+    expect(doc.candidateState).toBe("pending");
+    const card = await json<Card>(await call(`/review/candidates/${doc.candidateId}`, "GET", undefined, { cookie }));
+    // The cycle was not on the receipt, so it is missing until the user picks one.
+    expect(card.missingFields).toEqual(["cycle", "renewalDate"]);
+    const incomplete = await confirmFields(cookie, card);
+    expect(incomplete.status).toBe(422);
+    expect(((await incomplete.json()) as { errors: Record<string, string> }).errors).toHaveProperty("cycle");
+
+    const ok = await confirmFields(cookie, card, { cycle: "monthly", renewalDateUnknown: true, renewalDate: undefined });
+    const result = await json<{ alreadyResolved: boolean; subscriptionId: string }>(ok);
+    expect(result.alreadyResolved).toBe(false);
+    const retry = await json<{ alreadyResolved: boolean }>(await confirmFields(cookie, card, { cycle: "monthly", renewalDateUnknown: true }));
+    expect(retry.alreadyResolved).toBe(true);
+
+    expect(await activeSubscriptions(cookie)).toHaveLength(1);
+    expect(await pending(cookie)).toHaveLength(0);
+    expect((await summary(cookie)).pendingCount).toBe(0);
+    // Unknown renewal date: reminders wait for a reliable date.
+    const jobs = await pool.query("SELECT count(*)::int AS n FROM reminder_jobs WHERE subscription_id = $1", [result.subscriptionId]);
+    expect(jobs.rows[0].n).toBe(0);
+  });
+
+  it("keeps the pending count when all notifications are marked read", async () => {
+    const cookie = await signup("bell@example.test");
+    const mailbox = await connectGmail(cookie);
+    gmail.messages = [
+      receiptEmail({ id: "b1", merchant: "StreamBox", account: "bell@example.test", paidOn: "2026-12-01", amount: "149.00", cycle: "Monthly" }),
+      receiptEmail({ id: "b2", merchant: "MusicHub", account: "bell@example.test", paidOn: "2026-12-02", amount: "129.00", cycle: "Monthly" }),
+      receiptEmail({ id: "b3", merchant: "NewsDaily", account: "bell@example.test", paidOn: "2026-12-03", amount: "59.00", cycle: "Monthly" }),
+    ];
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    const before = await summary(cookie);
+    expect(before.pendingCount).toBe(3);
+    const notes = await json<{ kind: string; title: string }[]>(await call("/notifications", "GET", undefined, { cookie }));
+    // One summary per sync, not one alert per email.
+    expect(notes.filter((n) => n.kind === "sync_summary")).toHaveLength(1);
+    await json(await call("/notifications/read-all", "POST", {}, { cookie }));
+    const after = await summary(cookie);
+    expect(after.unreadNotifications).toBe(0);
+    expect(after.pendingCount).toBe(3);
+    // Estimates are per currency and come from pending items only.
+    expect(after.unconfirmedMonthlyEstimates).toEqual([{ currency: "THB", amountInMinorUnits: 33700 }]);
+  });
+
+  it("groups three monthly receipts into one card and records each payment once", async () => {
+    const cookie = await signup("group@example.test");
+    const mailbox = await connectGmail(cookie);
+    gmail.messages = ["2026-10-05", "2026-11-05", "2026-12-05"].map((paidOn, i) =>
+      receiptEmail({ id: `g${i}`, merchant: "StreamBox", account: "ploy@example.test", invoice: `SBX-${i}`, paidOn, amount: "149.00" }),
+    );
+    // Promotions, failed charges, refunds and cancellations never become payments.
+    gmail.messages.push(
+      { ...receiptEmail({ id: "promo", merchant: "StreamBox", paidOn: "2026-12-06", amount: "99.00" }), subject: "50% off StreamBox", text: "Special offer: subscribe now for THB 99.00" },
+      { ...receiptEmail({ id: "failed", merchant: "StreamBox", paidOn: "2026-12-07", amount: "149.00" }), subject: "Payment failed", text: "Your card was declined. Amount: THB 149.00" },
+      { ...receiptEmail({ id: "refund", merchant: "StreamBox", paidOn: "2026-12-08", amount: "149.00" }), subject: "Refund issued", text: "We refunded THB 149.00" },
+    );
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    const cards = await pending(cookie);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({
+      serviceName: "StreamBox",
+      billingAccount: "p***@example.test",
+      amountInMinorUnits: 14900,
+      currency: "THB",
+      cycle: "monthly",
+      cycleSource: "inferred",
+      periodCount: 3,
+      latestPaidOn: "2026-12-05",
+      renewalDate: "2027-01-05",
+      renewalDateSource: "estimated",
+    });
+    const result = await json<{ subscriptionId: string }>(await confirmFields(cookie, cards[0]));
+    const subs = await activeSubscriptions(cookie);
+    expect(subs).toHaveLength(1);
+    expect(subs[0]).toMatchObject({ amountInMinorUnits: 14900, cycle: "monthly", nextBillingDate: "2027-01-05" });
+    const history = await payments(cookie, result.subscriptionId);
+    expect(history).toHaveLength(3);
+    expect(history.reduce((sum, p) => sum + p.amountInMinorUnits, 0)).toBe(44700);
+    // Reminders now exist, exactly once.
+    const jobs = await pool.query("SELECT count(*)::int AS n FROM reminder_jobs WHERE subscription_id = $1 AND status = 'pending'", [result.subscriptionId]);
+    expect(jobs.rows[0].n).toBe(1);
+
+    // A renewal price increase from THB 149 to THB 179
+    currentNow = new Date("2027-01-06T03:00:00Z");
+    gmail.messages.push(receiptEmail({ id: "g-price", merchant: "StreamBox", account: "ploy@example.test", invoice: "SBX-9", paidOn: "2027-01-05", amount: "179.00" }));
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    const afterIncrease = await payments(cookie, result.subscriptionId);
+    expect(afterIncrease.map((p) => p.amountInMinorUnits).sort()).toEqual([14900, 14900, 14900, 17900]);
+    const [sub] = await activeSubscriptions(cookie);
+    expect(sub.amountInMinorUnits).toBe(14900); // forecast unchanged until accepted
+    expect(sub.nextBillingDate).toBe("2027-02-05");
+    const priceCards = await pending(cookie);
+    expect(priceCards).toHaveLength(1);
+    expect(priceCards[0]).toMatchObject({ kind: "price_change", previousAmountInMinorUnits: 14900, amountInMinorUnits: 17900 });
+    const notes = await json<{ kind: string }[]>(await call("/notifications", "GET", undefined, { cookie }));
+    expect(notes.some((n) => n.kind === "price_change")).toBe(true);
+
+    // An older receipt arriving late never moves the renewal date backward.
+    gmail.messages.push(receiptEmail({ id: "g-old", merchant: "StreamBox", account: "ploy@example.test", invoice: "SBX-OLD", paidOn: "2026-09-05", amount: "149.00" }));
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    expect((await activeSubscriptions(cookie))[0].nextBillingDate).toBe("2027-02-05");
+    expect(await pending(cookie)).toHaveLength(1);
+
+    await json(await call(`/review/candidates/${priceCards[0].id}/confirm`, "POST", {}, { cookie }));
+    expect((await activeSubscriptions(cookie))[0].amountInMinorUnits).toBe(17900);
+    expect((await summary(cookie)).pendingCount).toBe(0);
+  });
+
+  it("keeps both sources of a receipt that was scanned and emailed, and counts the payment once", async () => {
+    const cookie = await signup("twin@example.test");
+    await call("/receipt-ocr/consent", "POST", { accepted: true }, { cookie });
+    const png = buildSyntheticDocumentBytes("png", ["Payment Receipt", "Service: CloudDrive", "Invoice No: CD-7781", "Billing Cycle: Monthly", "Total: THB 79.00", "Paid Date: 2026-12-04"].join("\n"));
+    await json(await call("/documents", "POST", { filename: "cd.png", contentBase64: png.bytes.toString("base64"), runOcr: true }, { cookie }), 201);
+    await drain();
+    const mailbox = await connectGmail(cookie);
+    gmail.messages = [receiptEmail({ id: "cd-mail", merchant: "CloudDrive", account: "twin@example.test", invoice: "CD-7781", paidOn: "2026-12-04", amount: "79.00", cycle: "Monthly" })];
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    // Repeat the sync: the same message is not stored twice.
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", { rangeDays: 365 }, { cookie }), 202);
+    await drain();
+    const cards = await pending(cookie);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ sources: { ocr: 1, gmail: 1 }, evidenceCount: 2, periodCount: 1 });
+    const result = await json<{ subscriptionId: string }>(await confirmFields(cookie, cards[0]));
+    expect(await payments(cookie, result.subscriptionId)).toHaveLength(1);
+    const stored = await pool.query("SELECT count(*)::int AS n FROM detection_sources WHERE subscription_id = $1", [result.subscriptionId]);
+    expect(stored.rows[0].n).toBe(2);
+  });
+
+  it("keeps the same service in two accounts separate, and ignoring one leaves the other", async () => {
+    const cookie = await signup("two-accounts@example.test");
+    const mailbox = await connectGmail(cookie);
+    gmail.messages = [
+      receiptEmail({ id: "a1", merchant: "StreamBox", account: "first@example.test", paidOn: "2026-12-01", amount: "149.00", cycle: "Monthly" }),
+      receiptEmail({ id: "b1", merchant: "StreamBox", account: "second@example.test", paidOn: "2026-12-01", amount: "149.00", cycle: "Monthly" }),
+    ];
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    const cards = await pending(cookie);
+    expect(cards.map((c) => c.billingAccount).sort()).toEqual(["f***@example.test", "s***@example.test"]);
+    const first = cards.find((c) => c.billingAccount === "f***@example.test")!;
+    await json(await call(`/review/candidates/${first.id}/dismiss`, "POST", { reason: "stop_service" }, { cookie }));
+
+    gmail.messages.push(
+      receiptEmail({ id: "a2", merchant: "StreamBox", account: "first@example.test", paidOn: "2027-01-01", amount: "149.00", cycle: "Monthly" }),
+      receiptEmail({ id: "b2", merchant: "StreamBox", account: "second@example.test", paidOn: "2027-01-01", amount: "149.00", cycle: "Monthly" }),
+    );
+    currentNow = new Date("2027-01-02T03:00:00Z");
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    const after = await pending(cookie);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ billingAccount: "s***@example.test", periodCount: 2 });
+
+    // The rule can be inspected and revoked; manual entry stays possible either way.
+    const rules = await json<{ id: string; serviceLabel: string; accountLabel: string; status: string }[]>(await call("/ignore-rules", "GET", undefined, { cookie }));
+    expect(rules).toMatchObject([{ serviceLabel: "StreamBox", accountLabel: "f***@example.test", status: "active" }]);
+    expect((await call(`/ignore-rules/${rules[0].id}/revoke`, "POST", {}, { cookie })).status).toBe(204);
+    expect((await json<{ status: string }[]>(await call("/ignore-rules", "GET", undefined, { cookie })))[0].status).toBe("revoked");
+  });
+
+  it("ignoring one receipt leaves the next bill eligible", async () => {
+    const cookie = await signup("ignore-one@example.test");
+    const mailbox = await connectGmail(cookie);
+    gmail.messages = [receiptEmail({ id: "i1", merchant: "FitApp", account: "ignore-one@example.test", paidOn: "2026-12-01", amount: "199.00" })];
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    const [card] = await pending(cookie);
+    await json(await call(`/review/candidates/${card.id}/dismiss`, "POST", { reason: "evidence" }, { cookie }));
+    expect(await pending(cookie)).toHaveLength(0);
+    gmail.messages.push(receiptEmail({ id: "i2", merchant: "FitApp", account: "ignore-one@example.test", paidOn: "2026-12-15", amount: "199.00" }));
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    const next = await pending(cookie);
+    expect(next).toHaveLength(1);
+    expect(next[0].latestPaidOn).toBe("2026-12-15");
+  });
+
+  it("lets exactly one decision win when two devices confirm, or Confirm races Dismiss", async () => {
+    const cookie = await signup("race@example.test");
+    const mailbox = await connectGmail(cookie);
+    gmail.messages = [
+      receiptEmail({ id: "r1", merchant: "VideoMax", account: "race@example.test", paidOn: "2026-12-10", amount: "299.00", cycle: "Monthly" }),
+      receiptEmail({ id: "r2", merchant: "PodPlus", account: "race@example.test", paidOn: "2026-12-11", amount: "89.00", cycle: "Monthly" }),
+    ];
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    const cards = await pending(cookie);
+    const video = cards.find((c) => c.serviceName === "VideoMax")!;
+    const pod = cards.find((c) => c.serviceName === "PodPlus")!;
+
+    const twoDevices = await Promise.all([confirmFields(cookie, video), confirmFields(cookie, video), confirmFields(cookie, video)]);
+    const bodies = await Promise.all(twoDevices.map((r) => json<{ alreadyResolved: boolean }>(r)));
+    expect(bodies.filter((b) => !b.alreadyResolved)).toHaveLength(1);
+
+    const raced = await Promise.all([
+      confirmFields(cookie, pod),
+      call(`/review/candidates/${pod.id}/dismiss`, "POST", { reason: "evidence" }, { cookie }),
+    ]);
+    const racedBodies = await Promise.all(raced.map((r) => json<{ alreadyResolved: boolean; candidate: { state: string } }>(r)));
+    expect(racedBodies.filter((b) => !b.alreadyResolved)).toHaveLength(1);
+    const finalState = racedBodies[0].candidate.state;
+    expect(racedBodies[1].candidate.state).toBe(finalState);
+
+    const subs = await activeSubscriptions(cookie);
+    expect(subs.filter((s) => s.amountInMinorUnits === 29900)).toHaveLength(1);
+    expect(subs).toHaveLength(finalState === "approved" ? 2 : 1);
+    const jobs = await pool.query(
+      `SELECT subscription_id, count(*)::int AS n FROM reminder_jobs
+       WHERE account_id = (SELECT id FROM accounts WHERE email = 'race@example.test') AND status = 'pending'
+       GROUP BY subscription_id`,
+    );
+    expect(jobs.rows.every((r) => r.n === 1)).toBe(true);
+  });
+
+  it("explains revoked Gmail access, keeps existing data, creates no false items, and resumes after reconnecting", async () => {
+    const cookie = await signup("revoked@example.test");
+    const mailbox = await connectGmail(cookie, 90, "first");
+    gmail.messages = [receiptEmail({ id: "v1", merchant: "StreamBox", account: "revoked@example.test", paidOn: "2026-12-01", amount: "149.00" })];
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    expect(await pending(cookie)).toHaveLength(1);
+
+    gmail.revokedTokens.add("fixture-refresh-first");
+    gmail.messages.push(receiptEmail({ id: "v2", merchant: "MusicHub", account: "revoked@example.test", paidOn: "2026-12-12", amount: "129.00" }));
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    const accounts = await json<{ accounts: { status: string; latestJob: { state: string; errorCode: string; errorMessage: string } }[] }>(
+      await call("/email-accounts", "GET", undefined, { cookie }),
+    );
+    expect(accounts.accounts[0].status).toBe("revoked");
+    expect(accounts.accounts[0].latestJob).toMatchObject({ state: "failed", errorCode: "access_revoked" });
+    expect(accounts.accounts[0].latestJob.errorMessage).toMatch(/Reconnect Gmail/);
+    expect(await pending(cookie)).toHaveLength(1); // existing item kept, nothing false added
+    expect((await summary(cookie)).pendingCount).toBe(1);
+    const token = await pool.query("SELECT token_ciphertext FROM email_accounts WHERE id = $1", [mailbox]);
+    expect(token.rows[0].token_ciphertext).toBeNull();
+    const retryWhileRevoked = await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie });
+    expect(retryWhileRevoked.status).toBe(400);
+
+    await connectGmail(cookie, 90, "second");
+    expect((await pending(cookie)).map((c) => c.serviceName).sort()).toEqual(["MusicHub", "StreamBox"]);
+    // Logs carry ids and counts only.
+    expect(JSON.stringify(discoveryLogs)).not.toMatch(/StreamBox|MusicHub|fixture-refresh|revoked@example/);
+  });
+
+  it("resumes an interrupted sync from its last checkpoint and extends to 12 months", async () => {
+    const cookie = await signup("resume@example.test");
+    gmail.messages = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"].map((d, i) =>
+      receiptEmail({ id: `res${i}`, merchant: `Service ${String.fromCharCode(65 + i)}`, account: "resume@example.test", paidOn: d, amount: "50.00" }),
+    );
+    gmail.messages.push(receiptEmail({ id: "annual", merchant: "AnnualVPN", account: "resume@example.test", paidOn: "2026-03-01", amount: "1990.00", cycle: "Annual" }));
+    gmail.failAfterReads = 3;
+    // Connecting starts the first 90-day search, which is interrupted on the second page.
+    const mailbox = await connectGmail(cookie);
+    const jobs = await json<{ state: string; errorCode: string; messagesScanned: number }[]>(await call(`/email-accounts/${mailbox}/jobs`, "GET", undefined, { cookie }));
+    expect(jobs[0]).toMatchObject({ state: "failed", errorCode: "sync_interrupted", messagesScanned: 3 });
+    expect(await pending(cookie)).toHaveLength(3);
+
+    gmail.failAfterReads = null;
+    gmail.reads = 0;
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    // The retry starts from the last saved page, so the first page is not read again.
+    expect(gmail.reads).toBe(2);
+    expect(await pending(cookie)).toHaveLength(4);
+
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", { rangeDays: 365 }, { cookie }), 202);
+    await drain();
+    const names = (await pending(cookie)).map((c) => c.serviceName);
+    expect(names).toContain("AnnualVPN");
+    const accounts = await json<{ accounts: { syncedRangeDays: number }[] }>(await call("/email-accounts", "GET", undefined, { cookie }));
+    expect(accounts.accounts[0].syncedRangeDays).toBe(365);
+
+    // Disconnecting stops syncing and deletes the token.
+    expect((await call(`/email-accounts/${mailbox}`, "DELETE", undefined, { cookie })).status).toBe(204);
+    expect((await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie })).status).toBe(400);
+  });
+
+  it("links a pending item while saving a manual entry, resolving both in one step", async () => {
+    const cookie = await signup("manual-link@example.test");
+    const mailbox = await connectGmail(cookie);
+    gmail.messages = [receiptEmail({ id: "m1", merchant: "LangLearn", account: "manual-link@example.test", paidOn: "2026-12-09", amount: "250.00" })];
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    const check = await json<{ candidates: { id: string }[] }>(await call("/review/duplicates", "POST", { name: "LangLearn", currency: "THB" }, { cookie }));
+    expect(check.candidates).toHaveLength(1);
+    const saved = await json<{ id: string; linkedCandidateIds: string[] }>(await call("/subscriptions", "POST", {
+      name: "LangLearn", amountInMinorUnits: 25000, currency: "THB", cycle: "monthly",
+      nextBillingDate: "2027-01-09", nextBillingDateSource: "user-confirmed", linkCandidateIds: [check.candidates[0].id],
+    }, { cookie }), 201);
+    expect(saved.linkedCandidateIds).toEqual([check.candidates[0].id]);
+    expect(await pending(cookie)).toHaveLength(0);
+    expect(await payments(cookie, saved.id)).toHaveLength(1);
+  });
+
+  it("denies another user viewing or linking a candidate and leaves every record unchanged", async () => {
+    const owner = await signup("owner@example.test");
+    const other = await signup("other@example.test");
+    const mailbox = await connectGmail(owner);
+    gmail.messages = [receiptEmail({ id: "o1", merchant: "SecretApp", account: "owner@example.test", paidOn: "2026-12-01", amount: "10.00" })];
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie: owner }), 202);
+    await drain();
+    const [card] = await pending(owner);
+    const otherSub = await json<{ id: string }>(await call("/subscriptions", "POST", {
+      name: "SecretApp", amountInMinorUnits: 1000, currency: "THB", cycle: "monthly",
+    }, { cookie: other }), 201);
+    const snapshot = async () => (await pool.query(
+      "SELECT state, version FROM subscription_candidates WHERE id = $1", [card.id],
+    )).rows[0];
+    const before = await snapshot();
+
+    expect((await call(`/review/candidates/${card.id}`, "GET", undefined, { cookie: other })).status).toBe(404);
+    expect((await call(`/review/candidates/${card.id}/link`, "POST", { subscriptionId: otherSub.id }, { cookie: other })).status).toBe(404);
+    expect((await call(`/review/candidates/${card.id}/confirm`, "POST", { fields: { name: "x" } }, { cookie: other })).status).toBe(404);
+    expect((await call(`/review/candidates/${card.id}/dismiss`, "POST", { reason: "evidence" }, { cookie: other })).status).toBe(404);
+    // The owner cannot attach evidence to another user's subscription either.
+    expect((await call(`/review/candidates/${card.id}/link`, "POST", { subscriptionId: otherSub.id }, { cookie: owner })).status).toBe(404);
+    expect((await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie: other })).status).toBe(404);
+
+    expect(await snapshot()).toEqual(before);
+    expect(await payments(other, otherSub.id)).toHaveLength(0);
+  });
+
+  it("confirms only the selected cards that are complete and unchanged, and leaves the rest pending", async () => {
+    const cookie = await signup("bulk@example.test");
+    gmail.messages = [
+      receiptEmail({ id: "b1", merchant: "NoteKeep", account: "bulk@example.test", paidOn: "2026-11-03", amount: "99.00", cycle: "Monthly" }),
+      receiptEmail({ id: "b2", merchant: "NoteKeep", account: "bulk@example.test", paidOn: "2026-12-03", amount: "99.00", cycle: "Monthly" }),
+      receiptEmail({ id: "b3", merchant: "PhotoVault", account: "bulk@example.test", paidOn: "2026-12-10", amount: "990.00", cycle: "Annual" }),
+      receiptEmail({ id: "b4", merchant: "MysteryApp", account: "bulk@example.test", paidOn: "2026-12-11", amount: "59.00" }),
+    ];
+    await connectGmail(cookie);
+    const cards = await pending(cookie);
+    const byName = (name: string) => cards.find((c) => c.serviceName === name)!;
+    expect(byName("NoteKeep").bulkBlockers).toEqual([]);
+    expect(byName("PhotoVault").bulkBlockers).toEqual([]);
+    expect(byName("MysteryApp").bulkBlockers).toContain("missing_fields");
+
+    const res = await json<{ results: { id: string; outcome: string; reason?: string }[] }>(
+      await call("/review/candidates/bulk-confirm", "POST", {
+        items: [
+          { id: byName("NoteKeep").id, version: byName("NoteKeep").version },
+          { id: byName("PhotoVault").id, version: byName("PhotoVault").version + 1 },
+          { id: byName("MysteryApp").id, version: byName("MysteryApp").version },
+        ],
+      }, { cookie }),
+    );
+    expect(res.results.map((r) => [r.outcome, r.reason ?? null])).toEqual([
+      ["approved", null],
+      ["skipped", "changed"],
+      ["skipped", "missing_fields"],
+    ]);
+    const subs = await activeSubscriptions(cookie);
+    expect(subs).toHaveLength(1);
+    expect(subs[0].nextBillingDate).toBe("2027-01-03");
+    expect((await summary(cookie)).pendingCount).toBe(2);
+
+    const again = await json<{ results: { outcome: string }[] }>(
+      await call("/review/candidates/bulk-confirm", "POST", { items: [{ id: byName("NoteKeep").id, version: byName("NoteKeep").version }] }, { cookie }),
+    );
+    expect(again.results[0].outcome).toBe("already_resolved");
+    expect(await activeSubscriptions(cookie)).toHaveLength(1);
+
+    expect((await call("/review/candidates/bulk-confirm", "POST", { items: [] }, { cookie })).status).toBe(400);
+    const other = await signup("bulk-other@example.test");
+    const foreign = await json<{ results: { outcome: string; reason?: string }[] }>(
+      await call("/review/candidates/bulk-confirm", "POST", { items: [{ id: byName("PhotoVault").id, version: byName("PhotoVault").version }] }, { cookie: other }),
+    );
+    expect(foreign.results[0]).toMatchObject({ outcome: "skipped", reason: "not_found" });
+    expect((await summary(cookie)).pendingCount).toBe(2);
+  });
+
+  it("requires sign-in for the review queue", async () => {
+    const res = await fetch(base.replace("/api/v1", "") + "/api/v1/review/summary");
+    expect(res.status).toBe(401);
+  });
+});

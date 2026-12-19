@@ -86,7 +86,7 @@ async function installMockReceiptApi(page: Page) {
     ocrErrorCode: string | null;
     ocrErrorMessage: string | null;
     candidateId: string | null;
-    candidateState: "awaiting_review" | "confirmed" | "skipped" | null;
+    candidateState: "pending" | "approved" | "linked" | "dismissed" | null;
     createdAt: string;
   }> = [
     {
@@ -103,7 +103,7 @@ async function installMockReceiptApi(page: Page) {
       ocrErrorCode: null,
       ocrErrorMessage: null,
       candidateId: "40000000-0000-4000-8000-000000000001",
-      candidateState: "awaiting_review",
+      candidateState: "pending",
       createdAt: "2026-12-17T06:05:00.000Z",
     },
     {
@@ -142,76 +142,57 @@ async function installMockReceiptApi(page: Page) {
     },
   ];
 
+  // Synthetic review card for the scanned receipt, as /review/candidates returns it.
   const candidate = {
     id: "40000000-0000-4000-8000-000000000001",
-    documentId: "20000000-0000-4000-8000-000000000001",
-    documentFilename: "th-melodyplus-receipt.pdf",
-    documentMimeType: "application/pdf",
-    documentSource: "email" as const,
-    state: "awaiting_review" as "awaiting_review" | "confirmed" | "skipped",
-    documentType: "receipt" as const,
-    extracted: {
-      name: "MelodyPlus",
-      amountInMinorUnits: 13900,
-      currency: "THB" as const,
-      cycle: "monthly" as const,
-      cycleInterval: null,
-      dueDate: null,
-      paidDate: "2026-12-05",
-      trialEndDate: null,
-      referenceNumber: "RCP-SYN-002",
-      documentType: "receipt" as const,
-    },
-    fieldsMeta: {
-      name: {
-        confidence: 0.68,
-        evidence: "บริการ: MelodyPlus",
-        page: 1,
-        uncertain: true,
-        uncertaintyReason: "low_confidence",
-      },
-      amountInMinorUnits: {
-        confidence: 0.97,
-        evidence: "จำนวนเงิน: 139.00 บาท",
-        page: 1,
-        uncertain: false,
-        uncertaintyReason: null,
-      },
-      currency: {
-        confidence: 0.99,
-        evidence: "139.00 บาท",
-        page: 1,
-        uncertain: false,
-        uncertaintyReason: null,
-      },
-      cycle: {
-        confidence: 0.9,
-        evidence: "รอบบิล: รายเดือน",
-        page: 1,
-        uncertain: false,
-        uncertaintyReason: null,
-      },
-      dueDate: {
-        confidence: 0,
-        evidence: null,
-        page: null,
-        uncertain: false,
-        uncertaintyReason: null,
-      },
-      paidDate: {
-        confidence: 0.95,
-        evidence: "วันที่จ่าย: 05 ธ.ค. 2569",
-        page: 1,
-        uncertain: false,
-        uncertaintyReason: null,
-      },
-    },
-    modelId: "whatsubb-fake-ocr-v1",
-    promptVersion: "whatsubb-ocr-v1",
-    confirmedSubscriptionId: null as string | null,
+    kind: "new" as const,
+    state: "pending" as "pending" | "approved" | "linked" | "dismissed",
+    serviceName: "MelodyPlus",
+    initials: "ME",
+    billingAccount: null,
+    sources: { ocr: 1, gmail: 0 },
+    evidenceCount: 1,
+    periodCount: 1,
+    amountInMinorUnits: 13900,
+    previousAmountInMinorUnits: null,
+    currency: "THB" as const,
+    cycle: "monthly" as const,
+    cycleInterval: null,
+    cycleSource: "extracted" as const,
+    latestPaidOn: "2026-12-05",
+    renewalDate: "2027-01-05",
+    renewalDateSource: "estimated" as const,
+    trialEndDate: null,
+    missingFields: [] as string[],
+    bulkBlockers: [] as string[],
+    match: null,
+    decision: null as string | null,
+    dismissReason: null,
+    targetSubscriptionId: null as string | null,
+    decidedAt: null,
     version: 1,
     createdAt: "2026-12-17T06:05:00.000Z",
-    suggestedMatches: [],
+    updatedAt: "2026-12-17T06:05:00.000Z",
+    evidence: [
+      {
+        id: "50000000-0000-4000-8000-000000000001",
+        sourceKind: "ocr" as const,
+        label: "th-melodyplus-receipt.pdf",
+        documentId: "20000000-0000-4000-8000-000000000001",
+        emailMessageId: null,
+        occurredOn: "2026-12-05",
+        amountInMinorUnits: 13900,
+        currency: "THB" as const,
+        invoiceRef: "RCP-SYN-002",
+        status: "active",
+        countedAsPaymentOf: null,
+        fieldsMeta: {
+          name: { confidence: 0.68, evidence: "บริการ: MelodyPlus", uncertain: true, uncertaintyReason: "low_confidence" },
+          amountInMinorUnits: { confidence: 0.97, evidence: "จำนวนเงิน: 139.00 บาท", uncertain: false, uncertaintyReason: null },
+          paidDate: { confidence: 0.95, evidence: "วันที่จ่าย: 05 ธ.ค. 2569", uncertain: false, uncertaintyReason: null },
+        },
+      },
+    ],
   };
 
   let docSeq = 10;
@@ -400,69 +381,52 @@ async function installMockReceiptApi(page: Page) {
     }
   });
 
-  await page.route("**/api/v1/candidates/*/decision", async (route) => {
+  await page.route("**/api/v1/review/candidates/*/confirm", async (route) => {
     const body = route.request().postDataJSON() as {
-      action: "create" | "update" | "skip";
-      fields?: {
-        name: string;
-        amountInMinorUnits: number;
-        currency: "THB" | "USD";
-        cycle: string;
-        category: string;
-        nextBillingDate: string | null;
-      };
+      fields: { name: string; amountInMinorUnits: number; currency: "THB" | "USD"; cycle: string; renewalDate: string | null };
     };
-    if (body.action === "skip") {
-      candidate.state = "skipped";
-      docs[0].candidateState = "skipped";
-      await route.fulfill({
-        status: 201,
-        contentType: "application/json",
-        body: JSON.stringify({ candidate, subscription: null, paymentRecorded: false }),
-      });
-      return;
-    }
     billSeq += 1;
     const newBill = {
       id: `10000000-0000-4000-8000-0000000000${billSeq}`,
-      name: body.fields!.name,
-      amountInMinorUnits: body.fields!.amountInMinorUnits,
-      currency: body.fields!.currency,
-      cycle: body.fields!.cycle,
-      category: body.fields!.category,
+      name: body.fields.name,
+      amountInMinorUnits: body.fields.amountInMinorUnits,
+      currency: body.fields.currency,
+      cycle: body.fields.cycle,
+      category: "subscription",
       logo: null,
       remindersEnabled: true,
       reminderOffsets: [3],
-      nextBillingDate: body.fields!.nextBillingDate,
-      nextBillingDateSource: body.fields!.nextBillingDate ? "user-confirmed" : null,
+      nextBillingDate: body.fields.renewalDate,
+      nextBillingDateSource: body.fields.renewalDate ? "user-confirmed" : null,
       trialEndDate: null,
       cycleInterval: null,
       installmentsTotal: null,
       installmentsPaid: null,
       variableRecentAmounts: null,
       customDates: null,
+      status: "active",
+      billingAccount: null,
       version: 1,
     };
     bills.push(newBill);
     confirmedCount += 1;
-    candidate.state = "confirmed";
-    candidate.confirmedSubscriptionId = newBill.id;
-    docs[0].candidateState = "confirmed";
+    candidate.state = "approved";
+    candidate.decision = "edit_confirm";
+    candidate.targetSubscriptionId = newBill.id;
+    docs[0].candidateState = "approved";
     docs[0].subscriptionId = newBill.id;
     docs[0].subscriptionName = newBill.name;
-    await route.fulfill({
-      status: 201,
-      contentType: "application/json",
-      body: JSON.stringify({ candidate, subscription: newBill, paymentRecorded: true }),
-    });
+    await route.fulfill({ json: { candidate, alreadyResolved: false, subscriptionId: newBill.id } });
   });
 
-  await page.route("**/api/v1/candidates/*", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(candidate),
-    });
+  await page.route("**/api/v1/review/candidates/*/dismiss", async (route) => {
+    candidate.state = "dismissed";
+    docs[0].candidateState = "dismissed";
+    await route.fulfill({ json: { candidate, alreadyResolved: false, subscriptionId: null } });
+  });
+
+  await page.route("**/api/v1/review/candidates/*", async (route) => {
+    await route.fulfill({ json: candidate });
   });
 }
 
@@ -520,27 +484,25 @@ test.describe("Receipt OCR & Attachments UI (C-28..C-31)", () => {
     await expect(inbox.getByText("Reading")).toBeVisible();
     await expect(inbox.getByText("Failed")).toBeVisible();
 
-    // C-30 & C-31: Review & edit before saving
+    // C-30 & C-31: Review & edit before saving, in the same review card as Pending Review
     await page.getByRole("button", { name: "Review & save" }).click();
-    const dialog = page.getByRole("dialog", { name: "Review extracted bill" });
+    const dialog = page.getByRole("dialog", { name: "Review scanned receipt" });
     await expect(dialog).toBeVisible();
+    // Explainable confidence: the uncertain field opens for editing, says why, and quotes the text
+    await expect(dialog.getByLabel("Service")).toBeFocused();
     await expect(dialog.getByText("Needs check", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("The scan was hard to read here.", { exact: false })).toBeVisible();
     await expect(dialog.getByText("บริการ: MelodyPlus")).toBeVisible();
-    await expect(dialog.getByText("จำนวนเงิน: 139.00 บาท")).toBeVisible();
+    // The renewal date is calculated, so it is labelled as an estimate
+    await expect(dialog.getByText(/Estimate: latest payment plus one billing cycle/)).toBeVisible();
+    await expect(dialog.getByRole("link", { name: "Open receipt" })).toHaveAttribute("href", /\/api\/v1\/documents\/.+\/content/);
 
-    // C-31 guardrail: paid date alone never populates Next due date
-    await expect(dialog.getByLabel("Next due date")).toHaveValue("");
-    await expect(dialog.getByLabel("Paid date (separate)")).toHaveValue("2026-12-05");
-    await expect(
-      dialog.getByText(/paid date never becomes the next due date/i),
-    ).toBeVisible();
-
-    // Edit amount & confirm create
-    await dialog.getByLabel("Amount").fill("149.00");
-    await dialog.getByRole("button", { name: "Confirm & create bill" }).click();
+    // Edit the price and confirm
+    await dialog.getByLabel("Price").fill("149.00");
+    await dialog.getByRole("button", { name: "Save & confirm" }).click();
 
     await expect(dialog).toBeHidden();
-    await expect(page.getByText("New bill created and receipt attached.")).toBeVisible();
+    await expect(page.getByText(/Now tracking MelodyPlus/)).toBeVisible();
     await expect(inbox.getByText("Saved")).toBeVisible();
   });
 
@@ -595,7 +557,7 @@ test.describe("Receipt OCR & Attachments UI (C-28..C-31)", () => {
     expect(overflowAccount).toBe(false);
 
     await page.getByRole("button", { name: "Review & save" }).click();
-    await expect(page.getByRole("dialog", { name: "Review extracted bill" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Review scanned receipt" })).toBeVisible();
     const overflowDialog = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 1,
     );

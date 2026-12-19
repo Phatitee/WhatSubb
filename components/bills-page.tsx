@@ -334,6 +334,7 @@ export function BillsPageView() {
         {formOpen && (
           <BillForm
             key={editing?.id ?? "new"}
+            existingBills={bills}
             editing={editing}
             busy={busy}
             stale={stale}

@@ -203,6 +203,7 @@ export async function syncSubscriptionReminders(
     installments_paid: number | null;
     variable_recent_amounts: number[] | null;
     sub_reminders_enabled: boolean;
+    status: string;
   }>(
     `SELECT a.timezone,
             a.reminders_enabled AS account_reminders_enabled,
@@ -215,7 +216,8 @@ export async function syncSubscriptionReminders(
             s.installments_total,
             s.installments_paid,
             s.variable_recent_amounts::float8[] AS variable_recent_amounts,
-            s.reminders_enabled AS sub_reminders_enabled
+            s.reminders_enabled AS sub_reminders_enabled,
+            s.status
      FROM subscriptions s
      JOIN accounts a ON a.id = s.account_id
      WHERE s.account_id = $1 AND s.id = $2`,
@@ -233,7 +235,8 @@ export async function syncSubscriptionReminders(
     idempotencyKey: string;
   }[] = [];
 
-  if (row.account_reminders_enabled && row.sub_reminders_enabled) {
+  // Only ACTIVE subscriptions get reminders; paused, cancelled and expired ones keep none.
+  if (row.account_reminders_enabled && row.sub_reminders_enabled && row.status === "active") {
     const customDates =
       row.cycle === "custom_dates"
         ? await loadCustomDatesForSub(db, accountId, subscriptionId)
@@ -472,6 +475,7 @@ export async function processDueReminders(
       installments_paid: number | null;
       variable_recent_amounts: number[] | null;
       sub_reminders_enabled: boolean;
+      status: string;
     }>(
       `SELECT a.email,
               a.timezone,
@@ -486,7 +490,8 @@ export async function processDueReminders(
               s.installments_total,
               s.installments_paid,
               s.variable_recent_amounts::float8[] AS variable_recent_amounts,
-              s.reminders_enabled AS sub_reminders_enabled
+              s.reminders_enabled AS sub_reminders_enabled,
+              s.status
        FROM subscriptions s
        JOIN accounts a ON a.id = s.account_id
        WHERE s.account_id = $1 AND s.id = $2`,
@@ -527,7 +532,7 @@ export async function processDueReminders(
     let stillValid = false;
     let amountInMinorUnits = 0;
 
-    if (row && row.account_reminders_enabled && row.sub_reminders_enabled) {
+    if (row && row.account_reminders_enabled && row.sub_reminders_enabled && row.status === "active") {
       const customDates =
         row.cycle === "custom_dates"
           ? await loadCustomDatesForSub(pool, job.account_id, job.subscription_id)

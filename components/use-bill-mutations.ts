@@ -26,6 +26,7 @@ import {
 } from "../lib/tracker-api";
 import type { MarkPaidInput, MarkPaidOutcome } from "./bill-dashboard";
 import { useAppShell } from "./app-shell";
+import { announceReviewChange } from "../lib/review-api";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -167,7 +168,7 @@ export function useBillMutations({
     }
   }
 
-  async function submitBill(item: Bill) {
+  async function submitBill(item: Bill, options: { linkCandidateIds?: string[] } = {}) {
     const payload = {
       name: item.name,
       amountInMinorUnits: item.amountInMinorUnits,
@@ -189,6 +190,8 @@ export function useBillMutations({
       installmentsPaid: item.installmentsPaid ?? null,
       variableRecentAmounts: item.variableRecentAmounts ?? null,
       customDates: item.customDates ?? null,
+      ...(editing && item.status ? { status: item.status } : {}),
+      ...(!editing && options.linkCandidateIds?.length ? { linkCandidateIds: options.linkCandidateIds } : {}),
     };
     await mutate(async () => {
       const response = editing
@@ -205,6 +208,8 @@ export function useBillMutations({
       setFormOpen(false);
       setPaidBanner(null);
       setLastSavedBillId(saved.id);
+      // Saving can resolve Pending Review items and changes the confirmed totals.
+      announceReviewChange();
       if (saveFocus === "confirmation") {
         setSavedBill(saved);
       } else {

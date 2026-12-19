@@ -32,8 +32,6 @@ import {
   MAX_DOCUMENT_BYTES,
   MAX_PDF_PAGES,
   OCR_CONSENT_VERSION,
-  computeEditedFields,
-  findMatchingBills,
   sanitizeFilename,
   validateDocumentBytes,
   validateExtractionPayload,
@@ -42,7 +40,9 @@ import {
   type SuggestedBillMatch,
   type ValidatedFieldMeta,
 } from "../../../../lib/receipt-ocr";
+import { isDiscoveryCycle } from "../../../../lib/discovery";
 import { hashIdentifier, recordDeletionAudit } from "../audit";
+import { ingestEvidence } from "../discovery/discovery-core";
 import {
   DEFAULT_REMINDER_OFFSETS,
   replaceReminderOffsets,
@@ -122,7 +122,7 @@ export interface DocumentSummary {
   ocrErrorCode: string | null;
   ocrErrorMessage: string | null;
   candidateId: string | null;
-  candidateState: "awaiting_review" | "confirmed" | "skipped" | null;
+  candidateState: "pending" | "approved" | "linked" | "dismissed" | null;
   duplicateOfDocumentId?: string | null;
   createdAt: string;
 }
@@ -134,58 +134,6 @@ export interface InboundDeliverySummary {
   rejectionReason: string | null;
   attachmentCount: number;
   receivedAt: string;
-}
-
-export interface CandidateView {
-  id: string;
-  documentId: string;
-  documentFilename: string;
-  documentMimeType: string;
-  documentSource: "upload" | "email";
-  state: "awaiting_review" | "confirmed" | "skipped";
-  documentType: DocumentType | null;
-  extracted: {
-    name: string | null;
-    amountInMinorUnits: number | null;
-    currency: "THB" | "USD" | null;
-    cycle: BillingCycle | null;
-    cycleInterval: number | null;
-    dueDate: string | null;
-    paidDate: string | null;
-    trialEndDate: string | null;
-    referenceNumber: string | null;
-    documentType: DocumentType | null;
-  };
-  fieldsMeta: Partial<Record<ExtractionFieldKey, ValidatedFieldMeta>>;
-  modelId: string | null;
-  promptVersion: string | null;
-  confirmedSubscriptionId: string | null;
-  version: number;
-  createdAt: string;
-  suggestedMatches: SuggestedBillMatch[];
-}
-
-export interface CandidateDecisionInput {
-  action: "create" | "update" | "skip";
-  candidateVersion: number;
-  targetSubscriptionId?: string;
-  targetSubscriptionVersion?: number;
-  fields?: {
-    name?: unknown;
-    amountInMinorUnits?: unknown;
-    currency?: unknown;
-    cycle?: unknown;
-    category?: unknown;
-    nextBillingDate?: unknown;
-    trialEndDate?: unknown;
-    cycleInterval?: unknown;
-    installmentsTotal?: unknown;
-    installmentsPaid?: unknown;
-    variableRecentAmounts?: unknown;
-    customDates?: unknown;
-    recordPayment?: unknown;
-    paidOn?: unknown;
-  };
 }
 
 export interface InboundHandleResult {
@@ -260,154 +208,6 @@ function parseOptionalIsoDate(raw: unknown, label: string): string | null {
   return raw;
 }
 
-function validateDecisionBillFields(
-  input: NonNullable<CandidateDecisionInput["fields"]>,
-) {
-  const name = input.name;
-  if (
-    typeof name !== "string" ||
-    !name.trim() ||
-    name.trim().length > 120 ||
-    name.includes("\0")
-  ) {
-    throw new BadRequestException("Invalid name");
-  }
-  const currency = input.currency;
-  if (currency !== "THB" && currency !== "USD") {
-    throw new BadRequestException("Invalid currency");
-  }
-  const cycle = input.cycle;
-  if (!isBillingCycle(cycle)) {
-    throw new BadRequestException("Invalid cycle");
-  }
-  const categoryRaw = input.category ?? DEFAULT_BILL_CATEGORY;
-  if (!isBillCategory(categoryRaw)) {
-    throw new BadRequestException("Invalid category");
-  }
-  const nextBillingDate = parseOptionalIsoDate(input.nextBillingDate, "nextBillingDate");
-  const trialEndDate = parseOptionalIsoDate(input.trialEndDate, "trialEndDate");
-  if (trialEndDate && nextBillingDate && trialEndDate > nextBillingDate) {
-    throw new BadRequestException("Trial end date cannot be after next billing date");
-  }
-  const paidOn = parseOptionalIsoDate(input.paidOn, "paidOn");
-  const recordPayment = Boolean(input.recordPayment && paidOn);
-
-  let amountInMinorUnits: number;
-  let cycleInterval: number | null = null;
-  let installmentsTotal: number | null = null;
-  let installmentsPaid: number | null = null;
-  let variableRecentAmounts: number[] | null = null;
-  let customDates: CustomDueDate[] | null = null;
-
-  switch (cycle) {
-    case "monthly":
-    case "annual":
-    case "weekly":
-    case "one_time":
-      if (!isValidMinorAmount(input.amountInMinorUnits)) {
-        throw new BadRequestException("Invalid amount");
-      }
-      amountInMinorUnits = input.amountInMinorUnits;
-      break;
-    case "every_n_months":
-    case "every_n_years":
-      if (
-        typeof input.cycleInterval !== "number" ||
-        !Number.isSafeInteger(input.cycleInterval) ||
-        input.cycleInterval < 2 ||
-        input.cycleInterval > maxCycleInterval
-      ) {
-        throw new BadRequestException("Invalid cycleInterval");
-      }
-      if (!isValidMinorAmount(input.amountInMinorUnits)) {
-        throw new BadRequestException("Invalid amount");
-      }
-      cycleInterval = input.cycleInterval;
-      amountInMinorUnits = input.amountInMinorUnits;
-      break;
-    case "installments": {
-      if (
-        typeof input.installmentsTotal !== "number" ||
-        !Number.isSafeInteger(input.installmentsTotal) ||
-        input.installmentsTotal < 2 ||
-        input.installmentsTotal > maxInstallmentsTotal
-      ) {
-        throw new BadRequestException("Invalid installmentsTotal");
-      }
-      const paid = input.installmentsPaid ?? 0;
-      if (
-        typeof paid !== "number" ||
-        !Number.isSafeInteger(paid) ||
-        paid < 0 ||
-        paid > input.installmentsTotal
-      ) {
-        throw new BadRequestException("Invalid installmentsPaid");
-      }
-      if (!isValidMinorAmount(input.amountInMinorUnits)) {
-        throw new BadRequestException("Invalid amount");
-      }
-      installmentsTotal = input.installmentsTotal;
-      installmentsPaid = paid;
-      amountInMinorUnits = input.amountInMinorUnits;
-      break;
-    }
-    case "variable":
-      if (
-        input.variableRecentAmounts !== undefined &&
-        input.variableRecentAmounts !== null
-      ) {
-        if (
-          !Array.isArray(input.variableRecentAmounts) ||
-          input.variableRecentAmounts.length > maxVariableRecentAmounts ||
-          !input.variableRecentAmounts.every(isValidMinorAmount)
-        ) {
-          throw new BadRequestException("Invalid variableRecentAmounts");
-        }
-        variableRecentAmounts =
-          input.variableRecentAmounts.length > 0 ? input.variableRecentAmounts : null;
-      }
-      if (!isValidMinorAmount(input.amountInMinorUnits)) {
-        throw new BadRequestException("Invalid amount");
-      }
-      amountInMinorUnits = input.amountInMinorUnits;
-      break;
-    case "custom_dates": {
-      if (
-        !Array.isArray(input.customDates) ||
-        input.customDates.length < 1 ||
-        input.customDates.length > maxCustomDueDates ||
-        !input.customDates.every((d) => isValidCustomDueDate(d as Partial<CustomDueDate>))
-      ) {
-        throw new BadRequestException("Invalid customDates");
-      }
-      customDates = input.customDates as CustomDueDate[];
-      const total = customDatesTotalInMinorUnits(customDates);
-      if (!isValidMinorAmount(total)) {
-        throw new BadRequestException("Invalid amount");
-      }
-      amountInMinorUnits = total;
-      break;
-    }
-  }
-
-  return {
-    name: name.trim(),
-    amountInMinorUnits,
-    currency: currency as "THB" | "USD",
-    cycle,
-    category: categoryRaw as BillCategory,
-    nextBillingDate,
-    trialEndDate,
-    cycleInterval,
-    installmentsTotal,
-    installmentsPaid,
-    variableRecentAmounts,
-    customDates,
-    recordPayment,
-    paidOn,
-  };
-}
-
 @Injectable()
 export class ReceiptOcrService {
   private readonly documentStorage: DocumentStorage | null;
@@ -430,8 +230,25 @@ export class ReceiptOcrService {
     this.logger = cfg.logger ?? defaultReceiptLogger;
   }
 
+  private readonly background = new Set<Promise<unknown>>();
+
   private get pool(): Pool {
     return this.options.pool;
+  }
+
+  /** Runs work after the response so it continues if the user closes the page. */
+  runInBackground(work: () => Promise<unknown>): void {
+    const promise = work()
+      .catch(() => {
+        // runExtractionForDocument records its own failures on the document.
+      })
+      .finally(() => this.background.delete(promise));
+    this.background.add(promise);
+  }
+
+  /** Waits for in-process background work (tests and graceful shutdown). */
+  async drain(): Promise<void> {
+    while (this.background.size) await Promise.all([...this.background]);
   }
 
   private get storage(): DocumentStorage {
@@ -744,7 +561,8 @@ export class ReceiptOcrService {
     }
 
     if (runOcr) {
-      await this.runExtractionForDocument(accountId, docId);
+      // The server owns the scan from here: it finishes even if the user leaves the page.
+      this.runInBackground(() => this.runExtractionForDocument(accountId, docId));
     }
 
     const doc = await this.getDocument(accountId, docId);
@@ -784,7 +602,7 @@ export class ReceiptOcrService {
       ocr_error_code: string | null;
       ocr_error_message: string | null;
       candidate_id: string | null;
-      candidate_state: "awaiting_review" | "confirmed" | "skipped" | null;
+      candidate_state: "pending" | "approved" | "linked" | "dismissed" | null;
       created_at: Date;
     }>(
       `SELECT d.id,
@@ -806,10 +624,11 @@ export class ReceiptOcrService {
        LEFT JOIN subscriptions s
          ON s.account_id = d.account_id AND s.id = d.subscription_id
        LEFT JOIN LATERAL (
-         SELECT id, state
-         FROM receipt_candidates rc
-         WHERE rc.account_id = d.account_id AND rc.document_id = d.id
-         ORDER BY rc.created_at DESC
+         SELECT sc.id, sc.state
+         FROM detection_sources ds
+         JOIN subscription_candidates sc
+           ON sc.account_id = ds.account_id AND sc.id = ds.candidate_id
+         WHERE ds.account_id = d.account_id AND ds.source_kind = 'ocr' AND ds.file_sha256 = d.sha256
          LIMIT 1
        ) c ON true
        WHERE ${where.join(" AND ")}
@@ -851,7 +670,7 @@ export class ReceiptOcrService {
       ocr_error_code: string | null;
       ocr_error_message: string | null;
       candidate_id: string | null;
-      candidate_state: "awaiting_review" | "confirmed" | "skipped" | null;
+      candidate_state: "pending" | "approved" | "linked" | "dismissed" | null;
       created_at: Date;
     }>(
       `SELECT d.id,
@@ -873,10 +692,11 @@ export class ReceiptOcrService {
        LEFT JOIN subscriptions s
          ON s.account_id = d.account_id AND s.id = d.subscription_id
        LEFT JOIN LATERAL (
-         SELECT id, state
-         FROM receipt_candidates rc
-         WHERE rc.account_id = d.account_id AND rc.document_id = d.id
-         ORDER BY rc.created_at DESC
+         SELECT sc.id, sc.state
+         FROM detection_sources ds
+         JOIN subscription_candidates sc
+           ON sc.account_id = ds.account_id AND sc.id = ds.candidate_id
+         WHERE ds.account_id = d.account_id AND ds.source_kind = 'ocr' AND ds.file_sha256 = d.sha256
          LIMIT 1
        ) c ON true
        WHERE d.account_id = $1 AND d.id = $2`,
@@ -1033,9 +853,9 @@ export class ReceiptOcrService {
         [deliveryId],
       );
       const cands = await this.pool.query<{ id: string }>(
-        `SELECT rc.id FROM receipt_candidates rc
-         JOIN documents d ON d.account_id = rc.account_id AND d.id = rc.document_id
-         WHERE d.inbound_delivery_id = $1`,
+        `SELECT DISTINCT ds.candidate_id AS id FROM detection_sources ds
+         JOIN documents d ON d.account_id = ds.account_id AND d.sha256 = ds.file_sha256
+         WHERE d.inbound_delivery_id = $1 AND ds.source_kind = 'ocr' AND ds.candidate_id IS NOT NULL`,
         [deliveryId],
       );
       this.log({
@@ -1498,7 +1318,7 @@ export class ReceiptOcrService {
       );
     });
 
-    await this.runExtractionForDocument(accountId, documentId);
+    this.runInBackground(() => this.runExtractionForDocument(accountId, documentId));
     return this.getDocument(accountId, documentId);
   }
 
@@ -1536,8 +1356,9 @@ export class ReceiptOcrService {
       storage_key: string;
       mime_type: "image/jpeg" | "image/png" | "application/pdf";
       original_filename: string;
+      sha256: string;
     }>(
-      `SELECT storage_key, mime_type, original_filename
+      `SELECT storage_key, mime_type, original_filename, sha256
        FROM documents WHERE account_id = $1 AND id = $2`,
       [accountId, documentId],
     );
@@ -1561,9 +1382,9 @@ export class ReceiptOcrService {
       if (jobId) {
         await db.query(
           `UPDATE extraction_jobs
-           SET state = 'reading', attempt = attempt + 1, started_at = $2
+           SET state = 'reading', attempt = attempt + 1, started_at = $2, lease_until = $3
            WHERE id = $1`,
-          [jobId, now],
+          [jobId, now, new Date(now.getTime() + 5 * 60 * 1000)],
         );
       }
     });
@@ -1604,37 +1425,25 @@ export class ReceiptOcrService {
       const finishedAt = this.now();
 
       const candidateId = await transaction(this.pool, async (db) => {
-        const inserted = await db.query<{ id: string }>(
-          `INSERT INTO receipt_candidates (
-            account_id, document_id, state, document_type,
-            extracted_name, extracted_amount_minor, extracted_currency,
-            extracted_cycle, extracted_cycle_interval,
-            extracted_due_date, extracted_paid_date, extracted_trial_end_date,
-            extracted_reference, fields_meta, model_id, prompt_version,
-            created_at, updated_at
-          ) VALUES (
-            $1,$2,'awaiting_review',$3,
-            $4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16
-          ) RETURNING id`,
-          [
-            accountId,
-            documentId,
-            data.documentType,
-            data.name,
-            data.amountInMinorUnits,
-            data.currency,
-            data.cycle,
-            data.cycleInterval,
-            data.dueDate,
-            data.paidDate,
-            data.trialEndDate,
-            data.referenceNumber,
-            JSON.stringify(data.fieldsMeta),
-            output.modelId,
-            output.promptVersion,
-            finishedAt,
-          ],
-        );
+        // The scan becomes evidence for the review queue. It never creates a subscription.
+        const outcome = await ingestEvidence(db, accountId, {
+          sourceKind: "ocr",
+          documentId,
+          fileSha256: doc.sha256,
+          eventKind: data.paidDate ? "payment" : "unknown",
+          merchantName: data.name,
+          billingAccount: null,
+          amountInMinorUnits: data.amountInMinorUnits,
+          currency: data.currency,
+          cycle: isDiscoveryCycle(data.cycle) ? data.cycle : null,
+          cycleInterval: isDiscoveryCycle(data.cycle) ? data.cycleInterval : null,
+          paidOn: data.paidDate,
+          renewalDate: data.dueDate,
+          trialEndDate: data.trialEndDate,
+          invoiceRef: data.referenceNumber,
+          documentType: data.documentType,
+          fieldsMeta: data.fieldsMeta as unknown as Record<string, unknown>,
+        }, finishedAt);
 
         await db.query(
           `UPDATE documents
@@ -1658,7 +1467,7 @@ export class ReceiptOcrService {
             ],
           );
         }
-        return inserted.rows[0].id;
+        return outcome.candidateId;
       });
 
       this.log({
@@ -1666,7 +1475,7 @@ export class ReceiptOcrService {
         correlationId,
         accountHash: hashIdentifier(accountId),
         documentId,
-        candidateId,
+        candidateId: candidateId ?? undefined,
         status: "ready",
       });
 
@@ -1724,12 +1533,12 @@ export class ReceiptOcrService {
       account_id: string;
       document_id: string;
     }>(
-      `SELECT account_id, document_id
+      `SELECT DISTINCT ON (document_id) account_id, document_id
        FROM extraction_jobs
-       WHERE state = 'queued'
-       ORDER BY created_at ASC
+       WHERE state = 'queued' OR (state = 'reading' AND lease_until < $2)
+       ORDER BY document_id, created_at DESC
        LIMIT $1`,
-      [limit],
+      [limit, this.now()],
     );
     let processed = 0;
     for (const row of rows) {
@@ -1737,473 +1546,6 @@ export class ReceiptOcrService {
       processed += 1;
     }
     return processed;
-  }
-
-  // ==========================================================================
-  // C-31: Review & Confirm Before Saving
-  // ==========================================================================
-
-  private async loadAccountBillsForMatching(accountId: string) {
-    const { rows } = await this.pool.query<{
-      id: string;
-      name: string;
-      amountInMinorUnits: number;
-      currency: "THB" | "USD";
-      cycle: BillingCycle;
-      nextBillingDate: string | null;
-      version: number;
-    }>(
-      `SELECT id, name, amount_in_minor_units::float8 AS "amountInMinorUnits",
-              currency, cycle, next_billing_date::text AS "nextBillingDate", version
-       FROM subscriptions
-       WHERE account_id = $1
-       ORDER BY name ASC`,
-      [accountId],
-    );
-    return rows.map((r) => ({ ...r, nextBillingDate: r.nextBillingDate ?? "" }));
-  }
-
-  private mapCandidateRow(
-    row: {
-      id: string;
-      document_id: string;
-      original_filename: string;
-      mime_type: string;
-      source: "upload" | "email";
-      state: "awaiting_review" | "confirmed" | "skipped";
-      document_type: DocumentType | null;
-      extracted_name: string | null;
-      extracted_amount_minor: number | null;
-      extracted_currency: "THB" | "USD" | null;
-      extracted_cycle: BillingCycle | null;
-      extracted_cycle_interval: number | null;
-      extracted_due_date: string | null;
-      extracted_paid_date: string | null;
-      extracted_trial_end_date: string | null;
-      extracted_reference: string | null;
-      fields_meta: Partial<Record<ExtractionFieldKey, ValidatedFieldMeta>>;
-      model_id: string | null;
-      prompt_version: string | null;
-      confirmed_subscription_id: string | null;
-      version: number;
-      created_at: Date;
-    },
-    existingBills: Awaited<ReturnType<ReceiptOcrService["loadAccountBillsForMatching"]>>,
-  ): CandidateView {
-    const suggestedMatches =
-      row.state === "awaiting_review"
-        ? findMatchingBills(
-            {
-              name: row.extracted_name,
-              currency: row.extracted_currency,
-              cycle: row.extracted_cycle,
-              amountInMinorUnits: row.extracted_amount_minor,
-            },
-            existingBills,
-          )
-        : [];
-
-    return {
-      id: row.id,
-      documentId: row.document_id,
-      documentFilename: row.original_filename,
-      documentMimeType: row.mime_type,
-      documentSource: row.source,
-      state: row.state,
-      documentType: row.document_type,
-      extracted: {
-        name: row.extracted_name,
-        amountInMinorUnits: row.extracted_amount_minor,
-        currency: row.extracted_currency,
-        cycle: row.extracted_cycle,
-        cycleInterval: row.extracted_cycle_interval,
-        dueDate: row.extracted_due_date,
-        paidDate: row.extracted_paid_date,
-        trialEndDate: row.extracted_trial_end_date,
-        referenceNumber: row.extracted_reference,
-        documentType: row.document_type,
-      },
-      fieldsMeta: row.fields_meta ?? {},
-      modelId: row.model_id,
-      promptVersion: row.prompt_version,
-      confirmedSubscriptionId: row.confirmed_subscription_id,
-      version: row.version,
-      createdAt: row.created_at.toISOString(),
-      suggestedMatches,
-    };
-  }
-
-  async listCandidates(accountId: string, state?: string): Promise<CandidateView[]> {
-    const params: unknown[] = [accountId];
-    let filterSql = "";
-    if (state) {
-      if (state !== "awaiting_review" && state !== "confirmed" && state !== "skipped") {
-        throw new BadRequestException("Invalid candidate state");
-      }
-      params.push(state);
-      filterSql = `AND rc.state = $${params.length}`;
-    }
-
-    const { rows } = await this.pool.query(
-      `SELECT rc.id, rc.document_id, d.original_filename, d.mime_type, d.source,
-              rc.state, rc.document_type,
-              rc.extracted_name,
-              rc.extracted_amount_minor::float8 AS extracted_amount_minor,
-              rc.extracted_currency,
-              rc.extracted_cycle,
-              rc.extracted_cycle_interval,
-              rc.extracted_due_date::text AS extracted_due_date,
-              rc.extracted_paid_date::text AS extracted_paid_date,
-              rc.extracted_trial_end_date::text AS extracted_trial_end_date,
-              rc.extracted_reference,
-              rc.fields_meta,
-              rc.model_id,
-              rc.prompt_version,
-              rc.confirmed_subscription_id,
-              rc.version,
-              rc.created_at
-       FROM receipt_candidates rc
-       JOIN documents d
-         ON d.account_id = rc.account_id AND d.id = rc.document_id
-       WHERE rc.account_id = $1 ${filterSql}
-       ORDER BY rc.created_at DESC, rc.id DESC`,
-      params,
-    );
-
-    const bills = await this.loadAccountBillsForMatching(accountId);
-    return rows.map((row) => this.mapCandidateRow(row, bills));
-  }
-
-  async getCandidate(accountId: string, candidateId: string): Promise<CandidateView> {
-    const { rows } = await this.pool.query(
-      `SELECT rc.id, rc.document_id, d.original_filename, d.mime_type, d.source,
-              rc.state, rc.document_type,
-              rc.extracted_name,
-              rc.extracted_amount_minor::float8 AS extracted_amount_minor,
-              rc.extracted_currency,
-              rc.extracted_cycle,
-              rc.extracted_cycle_interval,
-              rc.extracted_due_date::text AS extracted_due_date,
-              rc.extracted_paid_date::text AS extracted_paid_date,
-              rc.extracted_trial_end_date::text AS extracted_trial_end_date,
-              rc.extracted_reference,
-              rc.fields_meta,
-              rc.model_id,
-              rc.prompt_version,
-              rc.confirmed_subscription_id,
-              rc.version,
-              rc.created_at
-       FROM receipt_candidates rc
-       JOIN documents d
-         ON d.account_id = rc.account_id AND d.id = rc.document_id
-       WHERE rc.account_id = $1 AND rc.id = $2`,
-      [accountId, candidateId],
-    );
-    if (!rows.length) throw new NotFoundException();
-    const bills = await this.loadAccountBillsForMatching(accountId);
-    return this.mapCandidateRow(rows[0], bills);
-  }
-
-  async decideCandidate(
-    accountId: string,
-    candidateId: string,
-    input: CandidateDecisionInput,
-  ): Promise<{
-    candidate: CandidateView;
-    subscription: SubscriptionRow | null;
-    paymentRecorded: boolean;
-  }> {
-    if (
-      input.action !== "create" &&
-      input.action !== "update" &&
-      input.action !== "skip"
-    ) {
-      throw new BadRequestException("Invalid action");
-    }
-    if (
-      typeof input.candidateVersion !== "number" ||
-      !Number.isSafeInteger(input.candidateVersion) ||
-      input.candidateVersion < 1
-    ) {
-      throw new BadRequestException("candidateVersion is required");
-    }
-
-    const now = this.now();
-
-    const outcome = await transaction(this.pool, async (db) => {
-      const candRes = await db.query<{
-        id: string;
-        document_id: string;
-        state: "awaiting_review" | "confirmed" | "skipped";
-        extracted_name: string | null;
-        extracted_amount_minor: number | null;
-        extracted_currency: "THB" | "USD" | null;
-        extracted_cycle: BillingCycle | null;
-        extracted_due_date: string | null;
-        extracted_paid_date: string | null;
-        extracted_trial_end_date: string | null;
-        version: number;
-      }>(
-        `SELECT id, document_id, state,
-                extracted_name,
-                extracted_amount_minor::float8 AS extracted_amount_minor,
-                extracted_currency,
-                extracted_cycle,
-                extracted_due_date::text AS extracted_due_date,
-                extracted_paid_date::text AS extracted_paid_date,
-                extracted_trial_end_date::text AS extracted_trial_end_date,
-                version
-         FROM receipt_candidates
-         WHERE account_id = $1 AND id = $2
-         FOR UPDATE`,
-        [accountId, candidateId],
-      );
-      if (!candRes.rowCount) throw new NotFoundException();
-      const cand = candRes.rows[0];
-
-      if (cand.state !== "awaiting_review") {
-        throw new ConflictException("Candidate has already been decided");
-      }
-      if (cand.version !== input.candidateVersion) {
-        throw new HttpException("Reload the latest candidate version", 412);
-      }
-
-      if (input.action === "skip") {
-        await db.query(
-          `UPDATE receipt_candidates
-           SET state = 'skipped', version = version + 1, updated_at = $3
-           WHERE account_id = $1 AND id = $2`,
-          [accountId, candidateId, now],
-        );
-        await db.query(
-          `INSERT INTO candidate_decisions (
-            account_id, candidate_id, action, edited_fields, total_fields_reviewed, decided_at
-          ) VALUES ($1, $2, 'skip', '{}', 0, $3)`,
-          [accountId, candidateId, now],
-        );
-        return { subscription: null as SubscriptionRow | null, paymentRecorded: false };
-      }
-
-      if (!input.fields || typeof input.fields !== "object") {
-        throw new BadRequestException("fields are required when confirming");
-      }
-      const data = validateDecisionBillFields(input.fields);
-
-      let savedSubscription: SubscriptionRow;
-      let paymentRecorded = false;
-
-      if (input.action === "create") {
-        const createdRes = await db.query<SubscriptionRow>(
-          `INSERT INTO subscriptions (
-            account_id, name, amount_in_minor_units, currency, cycle,
-            category, logo, reminders_enabled,
-            next_billing_date, next_billing_date_source, trial_end_date,
-            cycle_interval, installments_total, installments_paid, variable_recent_amounts,
-            billing_anchor_day
-          ) VALUES ($1,$2,$3,$4,$5,$6,NULL,true,$7,$8,$9,$10,$11,$12,$13,$14)
-          RETURNING ${subscriptionColumns}`,
-          [
-            accountId,
-            data.name,
-            data.amountInMinorUnits,
-            data.currency,
-            data.cycle,
-            data.category,
-            data.nextBillingDate,
-            data.nextBillingDate ? "user-confirmed" : null,
-            data.trialEndDate,
-            data.cycleInterval,
-            data.installmentsTotal,
-            data.installmentsPaid,
-            data.variableRecentAmounts,
-            resolveBillingAnchorDay(data.nextBillingDate, data.cycle),
-          ],
-        );
-        const created = createdRes.rows[0];
-        if (data.customDates?.length) {
-          for (let pos = 0; pos < data.customDates.length; pos++) {
-            const entry = data.customDates[pos];
-            await db.query(
-              `INSERT INTO subscription_custom_dates
-                (account_id, subscription_id, due_month, due_day, amount_in_minor_units, position)
-               VALUES ($1,$2,$3,$4,$5,$6)`,
-              [accountId, created.id, entry.month, entry.day, entry.amountInMinorUnits, pos],
-            );
-          }
-        }
-        await replaceReminderOffsets(db, accountId, created.id, [...DEFAULT_REMINDER_OFFSETS]);
-        await syncSubscriptionReminders(db, accountId, created.id, now);
-        savedSubscription = await hydrateSubscriptionRow(db, accountId, created);
-      } else {
-        // action === "update"
-        const targetId = input.targetSubscriptionId;
-        if (
-          typeof targetId !== "string" ||
-          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-            targetId,
-          )
-        ) {
-          throw new BadRequestException("Valid targetSubscriptionId is required for update");
-        }
-        const current = await loadOwnedSubscription(db, accountId, targetId, true);
-        if (
-          typeof input.targetSubscriptionVersion !== "number" ||
-          current.version !== input.targetSubscriptionVersion
-        ) {
-          throw new HttpException("Reload the current bill version before updating", 412);
-        }
-
-        const updatedRes = await db.query<SubscriptionRow>(
-          `UPDATE subscriptions
-           SET name = $3,
-               amount_in_minor_units = $4,
-               currency = $5,
-               cycle = $6,
-               category = $7,
-               next_billing_date = $8,
-               next_billing_date_source = $9,
-               trial_end_date = $10,
-               cycle_interval = $11,
-               installments_total = $12,
-               installments_paid = $13,
-               variable_recent_amounts = $14,
-               billing_anchor_day = $15,
-               version = version + 1,
-               updated_at = $16
-           WHERE account_id = $1 AND id = $2
-           RETURNING ${subscriptionColumns}`,
-          [
-            accountId,
-            targetId,
-            data.name,
-            data.amountInMinorUnits,
-            data.currency,
-            data.cycle,
-            data.category,
-            data.nextBillingDate,
-            data.nextBillingDate ? "user-confirmed" : null,
-            data.trialEndDate,
-            data.cycleInterval,
-            data.installmentsTotal,
-            data.installmentsPaid,
-            data.variableRecentAmounts,
-            resolveBillingAnchorDay(data.nextBillingDate, data.cycle, current),
-            now,
-          ],
-        );
-        if (data.cycle === "custom_dates" && data.customDates) {
-          await db.query(
-            "DELETE FROM subscription_custom_dates WHERE account_id = $1 AND subscription_id = $2",
-            [accountId, targetId],
-          );
-          for (let pos = 0; pos < data.customDates.length; pos++) {
-            const entry = data.customDates[pos];
-            await db.query(
-              `INSERT INTO subscription_custom_dates
-                (account_id, subscription_id, due_month, due_day, amount_in_minor_units, position)
-               VALUES ($1,$2,$3,$4,$5,$6)`,
-              [accountId, targetId, entry.month, entry.day, entry.amountInMinorUnits, pos],
-            );
-          }
-        }
-        await syncSubscriptionReminders(db, accountId, targetId, now);
-        savedSubscription = await hydrateSubscriptionRow(db, accountId, updatedRes.rows[0]);
-      }
-
-      // Optionally record payment history when paidOn is explicitly confirmed
-      // (without altering next_billing_date — paid date NEVER becomes next due date automatically!)
-      if (data.recordPayment && data.paidOn) {
-        await db.query(
-          `INSERT INTO payments (
-            account_id, subscription_id, scheduled_due_date, paid_on,
-            amount_in_minor_units, currency,
-            previous_next_billing_date, previous_next_billing_date_source,
-            previous_installments_paid, previous_variable_recent_amounts,
-            created_at
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-          [
-            accountId,
-            savedSubscription.id,
-            null,
-            data.paidOn,
-            data.amountInMinorUnits,
-            data.currency,
-            savedSubscription.nextBillingDate,
-            savedSubscription.nextBillingDateSource,
-            savedSubscription.installmentsPaid,
-            savedSubscription.variableRecentAmounts,
-            now,
-          ],
-        );
-        paymentRecorded = true;
-      }
-
-      // Link document to the created/updated subscription
-      await db.query(
-        `UPDATE documents
-         SET subscription_id = $3
-         WHERE account_id = $1 AND id = $2`,
-        [accountId, cand.document_id, savedSubscription.id],
-      );
-
-      // Mark candidate confirmed
-      await db.query(
-        `UPDATE receipt_candidates
-         SET state = 'confirmed',
-             confirmed_subscription_id = $3,
-             version = version + 1,
-             updated_at = $4
-         WHERE account_id = $1 AND id = $2`,
-        [accountId, candidateId, savedSubscription.id, now],
-      );
-
-      // Record edited-field metrics for C-32
-      const diff = computeEditedFields(
-        {
-          name: cand.extracted_name,
-          amountInMinorUnits: cand.extracted_amount_minor,
-          currency: cand.extracted_currency,
-          cycle: cand.extracted_cycle,
-          dueDate: cand.extracted_due_date,
-          paidDate: cand.extracted_paid_date,
-          trialEndDate: cand.extracted_trial_end_date,
-        },
-        {
-          name: data.name,
-          amountInMinorUnits: data.amountInMinorUnits,
-          currency: data.currency,
-          cycle: data.cycle,
-          nextBillingDate: data.nextBillingDate,
-          paidOn: data.paidOn,
-          trialEndDate: data.trialEndDate,
-        },
-      );
-
-      await db.query(
-        `INSERT INTO candidate_decisions (
-          account_id, candidate_id, action, target_subscription_id,
-          edited_fields, total_fields_reviewed, decided_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [
-          accountId,
-          candidateId,
-          input.action,
-          savedSubscription.id,
-          diff.editedFields,
-          diff.totalFieldsReviewed,
-          now,
-        ],
-      );
-
-      return { subscription: savedSubscription, paymentRecorded };
-    });
-
-    const candidate = await this.getCandidate(accountId, candidateId);
-    return {
-      candidate,
-      subscription: outcome.subscription,
-      paymentRecorded: outcome.paymentRecorded,
-    };
   }
 
   // ==========================================================================
@@ -2220,7 +1562,19 @@ export class ReceiptOcrService {
     }>(
       `SELECT action, edited_fields, total_fields_reviewed
        FROM candidate_decisions
-       WHERE account_id = $1`,
+       WHERE account_id = $1
+       UNION ALL
+       -- Review decisions on scanned receipts in the discovery queue (legacy rows are above).
+       SELECT CASE c.state WHEN 'approved' THEN 'create' ELSE 'skip' END,
+              c.edited_fields,
+              CASE c.state WHEN 'approved' THEN 6 ELSE 0 END
+       FROM subscription_candidates c
+       WHERE c.account_id = $1 AND c.kind = 'new' AND c.state IN ('approved', 'dismissed')
+         AND c.legacy_receipt_candidate_id IS NULL
+         AND EXISTS (
+           SELECT 1 FROM detection_sources d
+           WHERE d.account_id = c.account_id AND d.candidate_id = c.id AND d.source_kind = 'ocr'
+         )`,
       [accountId],
     );
 

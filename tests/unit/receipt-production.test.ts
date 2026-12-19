@@ -62,7 +62,7 @@ it.each([false, true])("starts with production providers configured = %s and kee
     await app.listen(0, "127.0.0.1");
     const api = `${await app.getUrl()}/api/v1`;
     expect((await fetch(`${api}/me`)).status).toBe(401);
-    for (const path of ["documents", "receipt-address", "inbound/deliveries", "candidates", "receipts/metrics"]) {
+    for (const path of ["documents", "receipt-address", "inbound/deliveries", "review/candidates", "review/summary", "notifications", "email-accounts", "receipts/metrics"]) {
       expect((await fetch(`${api}/${path}`)).status, path).toBe(401);
     }
     const webhook = await fetch(`${api}/inbound/email`, { method: "POST" });

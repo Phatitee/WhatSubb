@@ -443,7 +443,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
             ocrErrorCode: null,
             ocrErrorMessage: null,
             candidateId: "cand-1",
-            candidateState: "awaiting_review",
+            candidateState: "pending",
             createdAt: "2026-12-17T06:05:00.000Z",
           },
           {
@@ -466,40 +466,26 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
         ]),
       });
     });
-    await page.route("**/api/v1/candidates/cand-1", async (route) => {
+    await page.route("**/api/v1/review/candidates/cand-1", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
-          id: "cand-1",
-          documentId: "doc-ready",
-          documentFilename: "melody.pdf",
-          documentMimeType: "application/pdf",
-          documentSource: "email",
-          state: "awaiting_review",
-          documentType: "receipt",
-          extracted: {
-            name: "MelodyPlus",
-            amountInMinorUnits: 13900,
-            currency: "THB",
-            cycle: "monthly",
-            cycleInterval: null,
-            dueDate: null,
-            paidDate: "2026-12-05",
-            trialEndDate: null,
-            referenceNumber: null,
-            documentType: "receipt",
-          },
-          fieldsMeta: {
-            name: { confidence: 0.6, evidence: "MelodyPlus", page: 1, uncertain: true, uncertaintyReason: "low_confidence" },
-            amountInMinorUnits: { confidence: 0.98, evidence: "139", page: 1, uncertain: false, uncertaintyReason: null },
-          },
-          modelId: "fake",
-          promptVersion: "v1",
-          confirmedSubscriptionId: null,
-          version: 1,
-          createdAt: "2026-12-17T06:05:00.000Z",
-          suggestedMatches: [],
+          id: "cand-1", kind: "new", state: "pending", serviceName: "MelodyPlus", initials: "ME", billingAccount: null,
+          sources: { ocr: 1, gmail: 0 }, evidenceCount: 1, periodCount: 1, amountInMinorUnits: 13900,
+          previousAmountInMinorUnits: null, currency: "THB", cycle: "monthly", cycleInterval: null, cycleSource: "extracted",
+          latestPaidOn: "2026-12-05", renewalDate: "2027-01-05", renewalDateSource: "estimated", trialEndDate: null,
+          missingFields: [], bulkBlockers: [], match: null, decision: null, dismissReason: null, targetSubscriptionId: null, decidedAt: null,
+          version: 1, createdAt: "2026-12-17T06:05:00.000Z", updatedAt: "2026-12-17T06:05:00.000Z",
+          evidence: [{
+            id: "src-1", sourceKind: "ocr", label: "melody.pdf", documentId: "doc-ready", emailMessageId: null,
+            occurredOn: "2026-12-05", amountInMinorUnits: 13900, currency: "THB", invoiceRef: null, status: "active",
+            countedAsPaymentOf: null,
+            fieldsMeta: {
+              name: { confidence: 0.6, evidence: "MelodyPlus", uncertain: true, uncertaintyReason: "low_confidence" },
+              amountInMinorUnits: { confidence: 0.98, evidence: "139", uncertain: false, uncertaintyReason: null },
+            },
+          }],
         }),
       });
     });
@@ -517,8 +503,8 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
 
     // M12: Opening Review & save automatically focuses the first uncertain field
     await page.getByRole("button", { name: "Review & save" }).click();
-    const dialog = page.getByRole("dialog", { name: "Review extracted bill" });
-    await expect(dialog.getByLabel("Bill or service name")).toBeFocused();
+    const dialog = page.getByRole("dialog", { name: "Review scanned receipt" });
+    await expect(dialog.getByLabel("Service")).toBeFocused();
   });
 
   test("[M03, Reduced Motion] auth step transition focuses input, accepts pasted code, and reduced motion disables shimmer", async ({
@@ -736,7 +722,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
             ocrErrorCode: null,
             ocrErrorMessage: null,
             candidateId: "cand-1",
-            candidateState: "awaiting_review",
+            candidateState: "pending",
             createdAt: "2026-12-17T06:05:00.000Z",
           },
         ]),

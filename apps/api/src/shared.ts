@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from "pg";
 import type { AuditLogger } from "./audit";
 import type { LogoServiceOptions } from "./logos";
 import type { SendEmail } from "./mail";
+import type { DiscoveryOptions } from "./discovery/discovery-service";
 import type { ReceiptOcrOptions } from "./receipts/receipt-service";
 
 export type CodePurpose = "verify_email" | "reset_password";
@@ -27,6 +28,7 @@ export interface ApiOptions {
   auditLogger?: AuditLogger;
   logoOptions?: LogoServiceOptions;
   receiptOcr?: ReceiptOcrOptions;
+  discovery?: DiscoveryOptions;
 }
 export const API_OPTIONS = Symbol("ApiOptions");
 

@@ -19,6 +19,7 @@ import {
 } from "../lib/session-cache";
 import type { AccountProfile } from "../lib/tracker-api";
 import { AppHeader, type AppNavTab } from "./app-header";
+import { ReviewProvider } from "./review-center";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -147,6 +148,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <AppShellContext.Provider value={ctxValue}>
+      <ReviewProvider enabled={Boolean(slot.account)}>
       <AppHeader
         account={slot.account}
         onLogout={slot.onLogout ?? (() => {})}
@@ -158,6 +160,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         authError={slot.authError}
       />
       {children}
+      </ReviewProvider>
     </AppShellContext.Provider>
   );
 }

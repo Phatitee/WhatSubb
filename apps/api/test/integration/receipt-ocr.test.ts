@@ -15,7 +15,7 @@ import { createApi } from "../../src/api";
 import type { DeletionAuditRecord } from "../../src/audit";
 import { signInboundWebhook } from "../../src/receipts/inbound-adapter";
 import { DeterministicFakeOcrExtractor } from "../../src/receipts/ocr-adapter";
-import type { ReceiptLogEvent } from "../../src/receipts/receipt-service";
+import { ReceiptOcrService, type ReceiptLogEvent } from "../../src/receipts/receipt-service";
 import { LocalDiskDocumentStorage } from "../../src/receipts/storage";
 
 let db: StartedPostgreSqlContainer;
@@ -75,6 +75,14 @@ function callSignedWebhook(
     headers,
     body: raw,
   });
+}
+
+/** Waits for background scans the server accepted, then returns the document. */
+async function settledDocument(id: string, cookie: string) {
+  await app.get(ReceiptOcrService).drain();
+  const res = await call(`/documents/${id}`, "GET", undefined, { cookie });
+  expect(res.status).toBe(200);
+  return (await res.json()) as { id: string; ocrStatus: string; ocrErrorCode: string | null; candidateId: string | null; candidateState: string | null };
 }
 
 async function signupAndLogin(email: string, name = "Tester") {
@@ -461,81 +469,77 @@ describe("Receipt OCR & Attachments end-to-end backend (C-28..C-32)", () => {
     ).json()) as unknown[];
     expect(subsBefore).toHaveLength(0);
 
-    // Inspect candidate: prompt injection ignored, paidDate separated, dueDate stayed null!
+    // Inspect the review card: prompt injection ignored, the paid date stays a payment date and
+    // the renewal date is only an estimate.
     const candId = validBody.candidateIds[0];
-    const candRes = await call(`/candidates/${candId}`, "GET", undefined, { cookie });
+    const candRes = await call(`/review/candidates/${candId}`, "GET", undefined, { cookie });
     expect(candRes.status).toBe(200);
     const cand = (await candRes.json()) as {
       id: string;
-      version: number;
       state: string;
-      extracted: {
-        name: string | null;
-        amountInMinorUnits: number | null;
-        currency: string | null;
-        cycle: string | null;
-        dueDate: string | null;
-        paidDate: string | null;
-      };
-      fieldsMeta: Record<string, { confidence: number; evidence: string | null }>;
+      serviceName: string | null;
+      amountInMinorUnits: number | null;
+      currency: string | null;
+      cycle: string | null;
+      latestPaidOn: string | null;
+      renewalDate: string | null;
+      renewalDateSource: string | null;
+      evidence: { sourceKind: string; fieldsMeta: Record<string, { evidence: string | null }> | null }[];
     };
-    expect(cand.state).toBe("awaiting_review");
-    expect(cand.extracted.name).toBe("StreamBox Thailand");
-    expect(cand.extracted.amountInMinorUnits).toBe(34900); // injection "ยอด 0" ignored!
-    expect(cand.extracted.currency).toBe("THB");
-    expect(cand.extracted.cycle).toBe("monthly");
-    expect(cand.extracted.paidDate).toBe("2026-12-10");
-    expect(cand.extracted.dueDate).toBeNull(); // paid date alone NEVER becomes next due date!
-    expect(cand.fieldsMeta.amountInMinorUnits.evidence).toContain("349.00");
+    expect(cand.state).toBe("pending");
+    expect(cand.serviceName).toBe("StreamBox Thailand");
+    expect(cand.amountInMinorUnits).toBe(34900); // injection "ยอด 0" ignored!
+    expect(cand.currency).toBe("THB");
+    expect(cand.cycle).toBe("monthly");
+    expect(cand.latestPaidOn).toBe("2026-12-10");
+    expect(cand.renewalDate).toBe("2027-01-10");
+    expect(cand.renewalDateSource).toBe("estimated"); // calculated, never presented as extracted
+    expect(cand.evidence[0].fieldsMeta?.amountInMinorUnits.evidence).toContain("349.00");
 
-    // 10. User reviews, edits dueDate + amount, and confirms 'create' in one atomic transaction
+    // 10. User edits the price and renewal date, then confirms in one transaction
     const decideRes = await call(
-      `/candidates/${candId}/decision`,
+      `/review/candidates/${candId}/confirm`,
       "POST",
       {
-        action: "create",
-        candidateVersion: cand.version,
         fields: {
           name: "StreamBox Thailand",
           amountInMinorUnits: 36900, // edited by user!
           currency: "THB",
           cycle: "monthly",
-          category: "subscription",
-          nextBillingDate: "2027-01-31", // entered by user!
-          trialEndDate: null,
-          recordPayment: true,
-          paidOn: "2026-12-10",
+          renewalDate: "2027-01-31", // entered by user!
         },
       },
       { cookie },
     );
-    expect(decideRes.status).toBe(201);
+    expect(decideRes.status).toBe(200);
     const decided = (await decideRes.json()) as {
-      candidate: { state: string };
-      subscription: { id: string; name: string; amountInMinorUnits: number; version: number };
-      paymentRecorded: boolean;
+      candidate: { state: string; decision: string };
+      subscriptionId: string;
+      alreadyResolved: boolean;
     };
-    expect(decided.candidate.state).toBe("confirmed");
-    expect(decided.subscription.amountInMinorUnits).toBe(36900);
-    expect(decided.subscription).toHaveProperty("billingAnchorDay", 31);
-    expect(decided.paymentRecorded).toBe(true);
+    expect(decided.alreadyResolved).toBe(false);
+    expect(decided.candidate.state).toBe("approved");
+    expect(decided.candidate.decision).toBe("edit_confirm");
+    const subRes = await call(`/subscriptions/${decided.subscriptionId}`, "GET", undefined, { cookie });
+    const createdSub = (await subRes.json()) as { amountInMinorUnits: number; status: string; billingAnchorDay: number };
+    expect(createdSub).toMatchObject({ amountInMinorUnits: 36900, status: "active", billingAnchorDay: 31 });
 
-    // Document is now linked to the created bill, and payment history was recorded
+    // Document is now linked to the created bill, and the actual payment was recorded once
     const linkedDocs = (await (
-      await call(`/documents?subscriptionId=${decided.subscription.id}`, "GET", undefined, {
+      await call(`/documents?subscriptionId=${decided.subscriptionId}`, "GET", undefined, {
         cookie,
       })
     ).json()) as { id: string }[];
     expect(linkedDocs).toHaveLength(1);
     const payments = (await (
-      await call(`/subscriptions/${decided.subscription.id}/payments`, "GET", undefined, {
+      await call(`/subscriptions/${decided.subscriptionId}/payments`, "GET", undefined, {
         cookie,
       })
-    ).json()) as { paidOn: string }[];
+    ).json()) as { paidOn: string; amountInMinorUnits: number }[];
     expect(payments).toHaveLength(1);
-    expect(payments[0].paidOn).toBe("2026-12-10");
+    expect(payments[0]).toMatchObject({ paidOn: "2026-12-10", amountInMinorUnits: 34900 });
 
-    // C-32: Live fix rate reflects the 2 fields edited (amountInMinorUnits, dueDate) out of 7 reviewed
+    // C-32: Live fix rate reflects the 2 fields edited (price, renewal date) out of 6 reviewed
     const metricsRes = await call("/receipts/metrics", "GET", undefined, { cookie });
     expect(metricsRes.status).toBe(200);
     const metrics = (await metricsRes.json()) as {
@@ -546,8 +550,8 @@ describe("Receipt OCR & Attachments end-to-end backend (C-28..C-32)", () => {
     };
     expect(metrics.confirmedCount).toBe(1);
     expect(metrics.editedFieldsCount).toBe(2);
-    expect(metrics.totalFieldsReviewed).toBe(7);
-    expect(metrics.byField).toEqual({ amountInMinorUnits: 1, dueDate: 1 });
+    expect(metrics.totalFieldsReviewed).toBe(6);
+    expect(metrics.byField).toEqual({ amountInMinorUnits: 1, renewalDate: 1 });
 
     // 11. Disable forwarding rejects future incoming mail
     const disRes = await call("/receipt-address/disable", "POST", {}, { cookie });
@@ -622,14 +626,25 @@ describe("Receipt OCR & Attachments end-to-end backend (C-28..C-32)", () => {
       { cookie },
     );
     expect(failDocRes.status).toBe(201);
-    const failDoc = (await failDocRes.json()) as {
-      ocrStatus: string;
-      ocrErrorCode: string;
-    };
+    // The server accepts the file and scans it in the background.
+    // The response may already show the outcome when the scan is quick.
+    expect(["queued", "reading", "failed"]).toContain(((await failDocRes.json()) as { ocrStatus: string }).ocrStatus);
+    const failDocId = (await pool.query<{ id: string }>(
+      "SELECT id FROM documents WHERE original_filename = 'blurry.png' ORDER BY created_at DESC LIMIT 1",
+    )).rows[0].id;
+    const failDoc = await settledDocument(failDocId, cookie);
     expect(failDoc.ocrStatus).toBe("failed");
     expect(failDoc.ocrErrorCode).toBe("unreadable_document");
+    expect(failDoc.candidateId).toBeNull(); // no false candidate
+    const summaryAfterFailure = (await (await call("/review/summary", "GET", undefined, { cookie })).json()) as { pendingCount: number };
+    expect(summaryAfterFailure.pendingCount).toBe(0);
 
-    // Create existing bill to test 'update' flow & suggestedMatches
+    // Retry after a failure is allowed.
+    const retry = await call(`/documents/${failDocId}/extract`, "POST", {}, { cookie });
+    expect(retry.status).toBe(201);
+    expect((await settledDocument(failDocId, cookie)).ocrStatus).toBe("failed");
+
+    // Existing bill entered by hand, without a billing account
     const subRes = await call(
       "/subscriptions",
       "POST",
@@ -646,7 +661,7 @@ describe("Receipt OCR & Attachments end-to-end backend (C-28..C-32)", () => {
     );
     const existingSub = (await subRes.json()) as { id: string; version: number };
 
-    // Upload readable receipt -> suggests matching existing bill
+    // A matching name alone is not enough: the scan stays pending and suggests Link Existing
     const okDocRes = await call(
       "/documents",
       "POST",
@@ -657,95 +672,178 @@ describe("Receipt OCR & Attachments end-to-end backend (C-28..C-32)", () => {
       },
       { cookie },
     );
-    const okDoc = (await okDocRes.json()) as { candidateId: string; ocrStatus: string };
+    const okDoc = await settledDocument(((await okDocRes.json()) as { id: string }).id, cookie);
     expect(okDoc.ocrStatus).toBe("ready");
+    expect(okDoc.candidateState).toBe("pending");
 
     const cand = (await (
-      await call(`/candidates/${okDoc.candidateId}`, "GET", undefined, { cookie })
-    ).json()) as {
-      id: string;
-      version: number;
-      suggestedMatches: { subscriptionId: string }[];
-    };
-    expect(cand.suggestedMatches[0]?.subscriptionId).toBe(existingSub.id);
+      await call(`/review/candidates/${okDoc.candidateId}`, "GET", undefined, { cookie })
+    ).json()) as { id: string; match: { subscriptionId: string; reason: string } | null };
+    expect(cand.match?.subscriptionId).toBe(existingSub.id);
+    expect(cand.match?.reason).toMatch(/billing account could not be compared/);
 
-    // Stale targetSubscriptionVersion returns 412
-    const staleUpdate = await call(
-      `/candidates/${cand.id}/decision`,
-      "POST",
-      {
-        action: "update",
-        candidateVersion: cand.version,
-        targetSubscriptionId: existingSub.id,
-        targetSubscriptionVersion: 99,
-        fields: {
-          name: "CloudDrive Pro",
-          amountInMinorUnits: 999,
-          currency: "USD",
-          cycle: "monthly",
-          category: "subscription",
-          nextBillingDate: "2027-01-15",
-          trialEndDate: null,
-        },
-      },
-      { cookie },
+    // Another owner cannot link this evidence to their bill, or link it to this owner's bill
+    const intruder = await signupAndLogin("c31-intruder@example.test", "Intruder");
+    const intruderLink = await call(`/review/candidates/${cand.id}/link`, "POST", { subscriptionId: existingSub.id }, { cookie: intruder });
+    expect(intruderLink.status).toBe(404);
+
+    // Link Existing attaches the evidence without changing the bill or creating another one
+    const linkRes = await call(`/review/candidates/${cand.id}/link`, "POST", { subscriptionId: existingSub.id }, { cookie });
+    expect(linkRes.status).toBe(200);
+    expect(((await linkRes.json()) as { candidate: { state: string } }).candidate.state).toBe("linked");
+    const linkedSub = (await (await call(`/subscriptions/${existingSub.id}`, "GET", undefined, { cookie })).json()) as { amountInMinorUnits: number; nextBillingDate: string };
+    expect(linkedSub.amountInMinorUnits).toBe(899);
+    expect(linkedSub.nextBillingDate).toBe("2026-12-15");
+
+    // Scanning the same file again does not create another item
+    const again = await call("/documents", "POST", { filename: "cloud-jan-again.png", contentBase64: enPng.bytes.toString("base64"), runOcr: true }, { cookie });
+    const againDoc = await settledDocument(((await again.json()) as { id: string }).id, cookie);
+    expect(againDoc.candidateId).toBe(cand.id);
+
+    // Another receipt is dismissed as "ignore this evidence only" -> bill count stays 1
+    const otherPng = buildSyntheticDocumentBytes(
+      "png",
+      ["Payment Receipt", "Service: PhotoVault", "Total: $2.99", "Paid Date: 01 Dec 2026"].join("\n"),
     );
-    expect(staleUpdate.status).toBe(412);
-
-    // Correct version updates existing bill in place
-    const okUpdate = await call(
-      `/candidates/${cand.id}/decision`,
-      "POST",
-      {
-        action: "update",
-        candidateVersion: cand.version,
-        targetSubscriptionId: existingSub.id,
-        targetSubscriptionVersion: existingSub.version,
-        fields: {
-          name: "CloudDrive Pro",
-          amountInMinorUnits: 999,
-          currency: "USD",
-          cycle: "monthly",
-          category: "subscription",
-          nextBillingDate: "2027-01-31",
-          trialEndDate: null,
-        },
-      },
-      { cookie },
-    );
-    expect(okUpdate.status).toBe(201);
-    const updated = (await okUpdate.json()) as {
-      subscription: { id: string; amountInMinorUnits: number; nextBillingDate: string };
-    };
-    expect(updated.subscription.id).toBe(existingSub.id);
-    expect(updated.subscription.amountInMinorUnits).toBe(999);
-    expect(updated.subscription.nextBillingDate).toBe("2027-01-31");
-    expect(updated.subscription).toHaveProperty("billingAnchorDay", 31);
-
-    // Upload another receipt and SKIP -> bill count stays 1
     const skipDocRes = await call(
       "/documents",
       "POST",
       {
-        filename: "cloud-skip.png",
-        contentBase64: enPng.bytes.toString("base64"),
+        filename: "photo-skip.png",
+        contentBase64: otherPng.bytes.toString("base64"),
         runOcr: true,
       },
       { cookie },
     );
-    const skipDoc = (await skipDocRes.json()) as { candidateId: string };
+    const skipDoc = await settledDocument(((await skipDocRes.json()) as { id: string }).id, cookie);
     const skipRes = await call(
-      `/candidates/${skipDoc.candidateId}/decision`,
+      `/review/candidates/${skipDoc.candidateId}/dismiss`,
       "POST",
-      { action: "skip", candidateVersion: 1 },
+      { reason: "evidence" },
       { cookie },
     );
-    expect(skipRes.status).toBe(201);
-    expect((await skipRes.json()).candidate.state).toBe("skipped");
+    expect(skipRes.status).toBe(200);
+    expect((await skipRes.json()).candidate.state).toBe("dismissed");
 
     const allSubs = (await (
       await call("/subscriptions", "GET", undefined, { cookie })
     ).json()) as unknown[];
     expect(allSubs).toHaveLength(1);
+  });
+
+  it("C-19 & C-28: deleting a bill keeps its attachments and confirmed receipts, unlinked from the bill", async () => {
+    const cookie = await signupAndLogin("c28-delete-bill@example.test", "Lime");
+
+    // A bill entered by hand, with an attached PDF
+    const manualRes = await call(
+      "/subscriptions",
+      "POST",
+      {
+        name: "Home Insurance",
+        amountInMinorUnits: 1200000,
+        currency: "THB",
+        cycle: "annual",
+        category: "insurance_health",
+        nextBillingDate: "2027-03-01",
+        nextBillingDateSource: "user-confirmed",
+      },
+      { cookie },
+    );
+    expect(manualRes.status).toBe(201);
+    const manual = (await manualRes.json()) as { id: string; version: number };
+    const pdf = buildSyntheticDocumentBytes("pdf", "Policy: HomeSafe");
+    const uploadRes = await call(
+      "/documents",
+      "POST",
+      {
+        filename: "home-policy.pdf",
+        contentBase64: pdf.bytes.toString("base64"),
+        subscriptionId: manual.id,
+        runOcr: false,
+      },
+      { cookie },
+    );
+    expect(uploadRes.status).toBe(201);
+    const attached = (await uploadRes.json()) as { id: string };
+
+    const deleteManual = await call(`/subscriptions/${manual.id}`, "DELETE", undefined, {
+      cookie,
+      "if-match": `"${manual.version}"`,
+    });
+    expect(deleteManual.status).toBe(204);
+    expect(
+      (await call(`/subscriptions/${manual.id}`, "GET", undefined, { cookie })).status,
+    ).toBe(404);
+
+    // The file stays in the account, no longer linked to the deleted bill
+    const keptRes = await call(`/documents/${attached.id}`, "GET", undefined, { cookie });
+    expect(keptRes.status).toBe(200);
+    expect(((await keptRes.json()) as { subscriptionId: string | null }).subscriptionId).toBeNull();
+    const content = await fetch(`${base}/documents/${attached.id}/content`, {
+      headers: { cookie },
+    });
+    expect(content.status).toBe(200);
+    expect(Buffer.from(await content.arrayBuffer()).equals(pdf.bytes)).toBe(true);
+    expect(auditEvents.some((e) => e.scope === "subscription" && e.itemsDeleted === 1)).toBe(true);
+
+    // A bill created from a scanned receipt
+    await call("/receipt-ocr/consent", "POST", { accepted: true }, { cookie });
+    const receipt = buildSyntheticDocumentBytes(
+      "png",
+      [
+        "Payment Receipt",
+        "Service: PhotoVault",
+        "Billing Cycle: Monthly",
+        "Total: $2.99",
+        "Next Billing Date: 20 Jan 2027",
+      ].join("\n"),
+    );
+    const scanRes = await call(
+      "/documents",
+      "POST",
+      {
+        filename: "photovault.png",
+        contentBase64: receipt.bytes.toString("base64"),
+        runOcr: true,
+      },
+      { cookie },
+    );
+    expect(scanRes.status).toBe(201);
+    const scanned = await settledDocument(((await scanRes.json()) as { id: string }).id, cookie);
+    const createRes = await call(
+      `/review/candidates/${scanned.candidateId}/confirm`,
+      "POST",
+      {
+        fields: {
+          name: "PhotoVault",
+          amountInMinorUnits: 299,
+          currency: "USD",
+          cycle: "monthly",
+          renewalDate: "2027-01-20",
+        },
+      },
+      { cookie },
+    );
+    expect(createRes.status).toBe(200);
+    const created = (await createRes.json()) as { subscriptionId: string };
+    const createdSub = (await (await call(`/subscriptions/${created.subscriptionId}`, "GET", undefined, { cookie })).json()) as { version: number };
+
+    const deleteScanned = await call(`/subscriptions/${created.subscriptionId}`, "DELETE", undefined, {
+      cookie,
+      "if-match": `"${createdSub.version}"`,
+    });
+    expect(deleteScanned.status).toBe(204);
+
+    const candidateRes = await call(`/review/candidates/${scanned.candidateId}`, "GET", undefined, { cookie });
+    expect(candidateRes.status).toBe(200);
+    const candidate = (await candidateRes.json()) as {
+      state: string;
+      targetSubscriptionId: string | null;
+    };
+    expect(candidate.state).toBe("approved");
+    expect(candidate.targetSubscriptionId).toBeNull();
+    const scannedDoc = await call(`/documents/${scanned.id}`, "GET", undefined, { cookie });
+    expect(scannedDoc.status).toBe(200);
+    expect(((await scannedDoc.json()) as { subscriptionId: string | null }).subscriptionId).toBeNull();
   });
 });

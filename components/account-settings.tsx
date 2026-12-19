@@ -32,6 +32,7 @@ import {
   useDelayedVisible,
   useSlowWait,
 } from "./loading-ui";
+import { EmailSyncSection } from "./email-sync";
 import { ReceiptForwardingSection } from "./receipt-forwarding";
 
 const useIsomorphicLayoutEffect =
@@ -514,6 +515,8 @@ export function AccountSettings() {
                 });
               }}
             />
+
+            <EmailSyncSection />
 
             <section className="pulse-card" aria-labelledby="reminders-heading">
               <h2 id="reminders-heading" className="pulse-section-title">
