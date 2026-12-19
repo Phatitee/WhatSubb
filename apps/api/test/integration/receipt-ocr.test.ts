@@ -748,4 +748,125 @@ describe("Receipt OCR & Attachments end-to-end backend (C-28..C-32)", () => {
     ).json()) as unknown[];
     expect(allSubs).toHaveLength(1);
   });
+
+  it("C-19 & C-28: deleting a bill keeps its attachments and confirmed receipts, unlinked from the bill", async () => {
+    const cookie = await signupAndLogin("c28-delete-bill@example.test", "Lime");
+
+    // A bill entered by hand, with an attached PDF
+    const manualRes = await call(
+      "/subscriptions",
+      "POST",
+      {
+        name: "Home Insurance",
+        amountInMinorUnits: 1200000,
+        currency: "THB",
+        cycle: "annual",
+        category: "insurance_health",
+        nextBillingDate: "2027-03-01",
+        nextBillingDateSource: "user-confirmed",
+      },
+      { cookie },
+    );
+    expect(manualRes.status).toBe(201);
+    const manual = (await manualRes.json()) as { id: string; version: number };
+    const pdf = buildSyntheticDocumentBytes("pdf", "Policy: HomeSafe");
+    const uploadRes = await call(
+      "/documents",
+      "POST",
+      {
+        filename: "home-policy.pdf",
+        contentBase64: pdf.bytes.toString("base64"),
+        subscriptionId: manual.id,
+        runOcr: false,
+      },
+      { cookie },
+    );
+    expect(uploadRes.status).toBe(201);
+    const attached = (await uploadRes.json()) as { id: string };
+
+    const deleteManual = await call(`/subscriptions/${manual.id}`, "DELETE", undefined, {
+      cookie,
+      "if-match": `"${manual.version}"`,
+    });
+    expect(deleteManual.status).toBe(204);
+    expect(
+      (await call(`/subscriptions/${manual.id}`, "GET", undefined, { cookie })).status,
+    ).toBe(404);
+
+    // The file stays in the account, no longer linked to the deleted bill
+    const keptRes = await call(`/documents/${attached.id}`, "GET", undefined, { cookie });
+    expect(keptRes.status).toBe(200);
+    expect(((await keptRes.json()) as { subscriptionId: string | null }).subscriptionId).toBeNull();
+    const content = await fetch(`${base}/documents/${attached.id}/content`, {
+      headers: { cookie },
+    });
+    expect(content.status).toBe(200);
+    expect(Buffer.from(await content.arrayBuffer()).equals(pdf.bytes)).toBe(true);
+    expect(auditEvents.some((e) => e.scope === "subscription" && e.itemsDeleted === 1)).toBe(true);
+
+    // A bill created from a scanned receipt
+    await call("/receipt-ocr/consent", "POST", { accepted: true }, { cookie });
+    const receipt = buildSyntheticDocumentBytes(
+      "png",
+      [
+        "Payment Receipt",
+        "Service: PhotoVault",
+        "Billing Cycle: Monthly",
+        "Total: $2.99",
+        "Next Billing Date: 20 Jan 2027",
+      ].join("\n"),
+    );
+    const scanRes = await call(
+      "/documents",
+      "POST",
+      {
+        filename: "photovault.png",
+        contentBase64: receipt.bytes.toString("base64"),
+        runOcr: true,
+      },
+      { cookie },
+    );
+    expect(scanRes.status).toBe(201);
+    const scanned = (await scanRes.json()) as { id: string; candidateId: string };
+    const createRes = await call(
+      `/candidates/${scanned.candidateId}/decision`,
+      "POST",
+      {
+        action: "create",
+        candidateVersion: 1,
+        fields: {
+          name: "PhotoVault",
+          amountInMinorUnits: 299,
+          currency: "USD",
+          cycle: "monthly",
+          category: "subscription",
+          nextBillingDate: "2027-01-20",
+          trialEndDate: null,
+        },
+      },
+      { cookie },
+    );
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      subscription: { id: string; version: number };
+    };
+
+    const deleteScanned = await call(`/subscriptions/${created.subscription.id}`, "DELETE", undefined, {
+      cookie,
+      "if-match": `"${created.subscription.version}"`,
+    });
+    expect(deleteScanned.status).toBe(204);
+
+    const candidateRes = await call(`/candidates/${scanned.candidateId}`, "GET", undefined, { cookie });
+    expect(candidateRes.status).toBe(200);
+    const candidate = (await candidateRes.json()) as {
+      state: string;
+      confirmedSubscriptionId: string | null;
+    };
+    expect(candidate.state).toBe("confirmed");
+    expect(candidate.confirmedSubscriptionId).toBeNull();
+    const scannedDoc = await call(`/documents/${scanned.id}`, "GET", undefined, { cookie });
+    expect(scannedDoc.status).toBe(200);
+    expect(((await scannedDoc.json()) as { subscriptionId: string | null }).subscriptionId).toBeNull();
+  });
 });
