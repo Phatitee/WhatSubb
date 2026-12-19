@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openManualAddBill } from "./add-bill";
 
 const VALID_PNG_BYTES = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -614,21 +615,61 @@ test("UX-31 Add exposes consent-aware scanning and Bills counts only reviewable 
   await inbox.click();
   await expect(page.getByRole("list", { name: "Receipt inbox" }).getByText("Ready to review")).toBeInViewport();
   await page.goto("/app/");
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByRole("link", { name: "Scan receipt" }).click();
   await expect(page.getByRole("button", { name: "Upload receipt", exact: true })).toBeInViewport();
   await page.route("**/api/v1/receipt-ocr/consent", route => route.fulfill({ json: { ocrConsentAccepted: false } }));
   await page.goto("/app/bills/");
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await expect(page.getByRole("link", { name: "Scan receipt" })).toHaveAttribute("href", "/app/account/#receipt-consent");
   await expect(page.getByText(/requires your consent/)).toBeVisible();
   await page.route("**/api/v1/receipt-ocr/consent", route => route.fulfill({ status: 503, json: {} }));
   await page.reload();
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await expect(page.getByText(/Scanning is unavailable/)).toBeVisible();
   const manual = page.getByRole("button", { name: "Enter manually" });
   await expect(manual).toHaveCSS("color", "rgb(255, 255, 255)");
   await manual.click();
+  await expect(page.getByLabel("Bill name")).toBeFocused();
+  expect(writes).toHaveLength(0);
+});
+
+test("Mobile dock + offers consent-aware receipt scanning next to manual entry", async ({ page }) => {
+  await installMockReceiptApi(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() !== "GET" && request.url().includes("/api/v1/")) writes.push(request.url());
+  });
+  const dock = page.getByRole("navigation", { name: "Mobile navigation" });
+  const add = dock.getByRole("button", { name: "Add bill" });
+  const menu = page.getByRole("menu", { name: "Add a bill" });
+  const scan = menu.getByRole("menuitem", { name: /Scan a receipt/ });
+
+  // AI reading on: the scan option opens the receipt inbox upload
+  await page.goto("/app/bills/");
+  await add.click();
+  await expect(menu.getByRole("menuitem")).toHaveCount(2);
+  await expect(scan).toHaveAttribute("href", "/app/account/#receipt-inbox");
+  await scan.click();
+  await expect(page).toHaveURL(/\/app\/account\/#receipt-inbox$/);
+  await expect(page.getByRole("button", { name: "Upload receipt", exact: true })).toBeInViewport();
+  await expect(menu).toHaveCount(0);
+
+  // AI reading off: the scan option goes to the consent switch first
+  await page.route("**/api/v1/receipt-ocr/consent", route => route.fulfill({ json: { ocrConsentAccepted: false } }));
+  await page.goto("/app/bills/");
+  await add.click();
+  await expect(scan).toHaveAttribute("href", "/app/account/#receipt-consent");
+  await expect(scan).toContainText("Turn on AI reading in Account first");
+
+  // Consent unknown: scanning shows as unavailable while manual entry still works
+  await page.route("**/api/v1/receipt-ocr/consent", route => route.fulfill({ status: 503, json: {} }));
+  await page.reload();
+  await add.click();
+  await expect(scan).toHaveAttribute("aria-disabled", "true");
+  await expect(scan).toContainText("Scanning is unavailable right now");
+  await menu.getByRole("menuitem", { name: /Enter bill details/ }).click();
   await expect(page.getByLabel("Bill name")).toBeFocused();
   expect(writes).toHaveLength(0);
 });

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openManualAddBill } from "./add-bill";
 
 import { mixedSchedule } from "../mixed-schedule";
 
@@ -292,7 +293,7 @@ test("[BR-01, BR-02, BR-05] add, edit, and delete a manual subscription", async 
   await page.goto("/app/");
   const summary = page.getByRole("region", { name: "Monthly average" });
 
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Cloud storage");
   await page.getByLabel("Amount per bill").fill("1200");
   await page.getByLabel("Billing cycle").selectOption("annual");
@@ -327,7 +328,7 @@ test("[BR-05] keeps form input after a failed save so the user can retry", async
     .getByRole("alert")
     .filter({ hasText: "Couldn’t save" });
   const summary = page.getByRole("region", { name: "Monthly average" });
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Music");
   await page.getByLabel("Amount per bill").fill("139");
   await page.getByRole("button", { name: "Save bill" }).click();
@@ -348,7 +349,7 @@ test("[C-03] adds and displays all billing cycle types with accurate monthly ave
   const summary = page.getByRole("region", { name: "Monthly average" });
 
   // Weekly 100 THB -> 433.33 THB/month
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("ค่าเรียนพิเศษ");
   await page.getByLabel("Billing cycle").selectOption("weekly");
   await page.getByLabel("Amount per bill").fill("100");
@@ -356,7 +357,7 @@ test("[C-03] adds and displays all billing cycle types with accurate monthly ave
   await expect(summary).toContainText("฿433.33");
 
   // Every 3 months 900 THB -> +300.00 = 733.33 THB/month
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("ไส้กรองน้ำ");
   await page.getByLabel("Billing cycle").selectOption("every_n_months");
   await page.getByLabel("Amount per bill").fill("900");
@@ -365,7 +366,7 @@ test("[C-03] adds and displays all billing cycle types with accurate monthly ave
   await expect(summary).toContainText("฿733.33");
 
   // Variable with 3 recent amounts (1200, 1500, 1800) -> +1500.00 = 2,233.33 THB/month + "Estimate"
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("ค่าไฟ");
   await page.getByLabel("Billing cycle").selectOption("variable");
   await page.getByLabel("Recent bill 1").fill("1200");
@@ -375,7 +376,7 @@ test("[C-03] adds and displays all billing cycle types with accurate monthly ave
   await expect(summary).toContainText("฿2,233.33");
 
   // Custom dates (May 15 = 15,000, Nov 15 = 15,000 -> +2,500.00 = 4,733.33 THB/month)
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("ค่าเทอม");
   await page.getByLabel("Billing cycle").selectOption("custom_dates");
   await page.getByLabel("Amount (entry 1)").fill("15000");
@@ -384,7 +385,7 @@ test("[C-03] adds and displays all billing cycle types with accurate monthly ave
   await expect(summary).toContainText("฿4,733.33");
 
   // Installments (closed: 10/10 -> excluded from average)
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("ผ่อนประกันรถ");
   await page.getByLabel("Billing cycle").selectOption("installments");
   await page.getByLabel("Amount per bill").fill("1800");
@@ -394,7 +395,7 @@ test("[C-03] adds and displays all billing cycle types with accurate monthly ave
   await expect(summary).toContainText("฿4,733.33");
 
   // One-time 5,000 THB due in the future -> excluded from average, shown in bill list
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("ซ่อมรถ");
   await page.getByLabel("Billing cycle").selectOption("one_time");
   await page.getByLabel("Amount per bill").fill("5000");
@@ -417,7 +418,7 @@ test("[C-04] stores trial end date separately from first charge date and shows t
   await installMockAccountApi(page);
   await page.goto("/app/");
 
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Streaming Trial");
   await page.getByLabel("Amount per bill").fill("349");
   await page.getByLabel("Trial end date").fill("2028-02-15");
@@ -446,7 +447,7 @@ test("[C-22, C-24] shows summary above week-strip schedule, opens bill detail, a
   await page.setViewportSize({ width: 320, height: 720 });
   await installMockAccountApi(page);
   await page.goto("/app/");
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Netflix");
   await page.getByLabel("Amount per bill").fill("249");
   await page.getByLabel("Next billing date").fill("2028-01-31");
@@ -497,7 +498,7 @@ test("[C-05, C-08, Logos] filters by category on /app/bills/, saves a tier-2 dom
   await page.goto("/app/");
 
   // Add Netflix in Subscriptions
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Netflix");
   await page.getByLabel("Category").selectOption("subscription");
   await page.getByLabel("Amount per bill").fill("349");
@@ -505,7 +506,7 @@ test("[C-05, C-08, Logos] filters by category on /app/bills/, saves a tier-2 dom
   await page.getByRole("button", { name: "Save bill" }).click();
 
   // Add Electricity in Home & utilities with a tier-2 website domain logo
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Electricity");
   await page.getByLabel("Category").selectOption("home_utilities");
   await page.getByLabel("Amount per bill").fill("1500");
@@ -554,7 +555,7 @@ test("[C-05, C-08, Logos] filters by category on /app/bills/, saves a tier-2 dom
 test("[C-19, C-20] manages reminder toggles, preview, and confirmed data/account deletion on /app/account/", async ({ page }) => {
   await installMockAccountApi(page);
   await page.goto("/app/");
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Netflix");
   await page.getByLabel("Amount per bill").fill("349");
   await page.getByLabel("Next billing date").fill("2028-02-10");
@@ -732,7 +733,7 @@ test("UX-19 successful retry and long-list edit focus one visible confirmation",
   await installMockAccountApi(page, { failFirstPost: true });
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/app/");
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Netflix");
   await page.getByLabel("Amount per bill").fill("349");
   await page.getByLabel("Next billing date").fill("2026-12-19");
@@ -765,7 +766,7 @@ test("UX-20 undated yearly bill contributes to the average and can be scheduled"
   await installMockAccountApi(page);
   await page.clock.setFixedTime(new Date("2026-12-17T10:00:00"));
   await page.goto("/app/");
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Cloud storage");
   await page.getByLabel("Billing cycle").selectOption("annual");
   await page.getByLabel("Amount per bill").fill("1200");
@@ -843,7 +844,7 @@ test("UX-12 a final payment has no invented next date", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-12-17T10:00:00"));
   await installMockAccountApi(page);
   await page.goto("/app/");
-  await page.getByRole("button", { name: "Add bill" }).click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Final fee");
   await page.getByLabel("Billing cycle").selectOption("one_time");
   await page.getByLabel("Amount per bill").fill("350");
@@ -863,7 +864,7 @@ test("UX-19 Calendar returns focus to Add bill when the shared form closes after
   await installMockAccountApi(page);
   await page.goto("/app/calendar/");
   const add = page.getByRole("button", { name: "Add bill" });
-  await add.click();
+  await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Calendar bill");
   await page.getByLabel("Amount per bill").fill("199");
   await page.getByRole("button", { name: "Save bill" }).click();

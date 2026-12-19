@@ -380,28 +380,31 @@
 .pulse-mobile-nav {
   position: relative;
   anchor-name: --mobile-dock;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   pointer-events: auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 6px;
   max-width: 100%;
   background: var(--bg-surface);
   border: 1px solid var(--border-essential);
-  padding: 4px;
+  padding: 5px;
   border-radius: var(--r-pill);
   box-shadow: var(--shadow-nav);
 }
 
+/* Icon-only tabs; the text label stays for screen readers. */
 .pulse-mobile-tab {
   position: relative;
   z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
-  padding: 8px 14px;
+  flex: 0 0 auto;
+  width: 52px;
+  min-height: 44px;
+  padding: 0;
   border-radius: var(--r-pill);
   font-size: 13.5px;
   font-weight: 700;
@@ -410,6 +413,178 @@
   text-decoration: none;
   line-height: 1.2;
   transition: none;
+}
+
+.pulse-mobile-tab svg {
+  flex-shrink: 0;
+}
+
+.pulse-mobile-tab-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.pulse-mobile-tab:focus-visible,
+.pulse-dock-add:focus-visible,
+.pulse-dock-menu-item:focus-visible {
+  outline: 3px solid var(--ink-green);
+  outline-offset: 2px;
+}
+
+/* Center add button, raised above the dock like a floating action button. */
+.pulse-dock-add-wrap {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: center;
+  width: 60px;
+  height: 44px;
+  margin-inline: 2px;
+}
+
+.pulse-dock-add {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--ink);
+  border: 5px solid var(--bg-surface);
+  box-shadow: 0 8px 18px rgba(13, 20, 14, 0.2), 0 0 0 1px var(--border-essential);
+  cursor: pointer;
+  transition: background 120ms var(--ease);
+}
+
+.pulse-dock-add:hover:not([aria-disabled="true"]) {
+  background: var(--accent-hover);
+}
+
+.pulse-dock-add[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.pulse-dock-add svg {
+  transition: transform 160ms var(--ease);
+}
+
+.pulse-dock-add[data-open="true"] {
+  background: var(--bg-dark);
+  color: var(--accent);
+}
+
+.pulse-dock-add[data-open="true"] svg {
+  transform: rotate(45deg);
+}
+
+.pulse-dock-menu {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 30px);
+  width: min(300px, calc(100vw - 20px));
+  transform: translateX(-50%);
+  transform-origin: 50% 100%;
+  display: grid;
+  gap: 2px;
+  padding: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: 0 18px 40px rgba(13, 20, 14, 0.18), 0 2px 8px rgba(13, 20, 14, 0.08);
+  animation: pulse-dock-menu-in 160ms var(--ease) both;
+}
+
+.pulse-dock-menu::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+@keyframes pulse-dock-menu-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+.pulse-dock-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 58px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 15px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pulse-dock-menu-item:hover:not([aria-disabled="true"]),
+.pulse-dock-menu-item:focus-visible {
+  background: var(--bg-subtle);
+}
+
+.pulse-dock-menu-item[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.pulse-dock-menu-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--ink-green);
+}
+
+.pulse-dock-menu-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.pulse-dock-menu-title {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.pulse-dock-menu-hint {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
 }
 
 .pulse-mobile-tab:hover {
@@ -469,11 +644,11 @@
     padding: 12px 6px max(12px, env(safe-area-inset-bottom));
   }
   .pulse-mobile-nav {
-    padding: 3px;
-    gap: 1px;
+    padding: 4px;
+    gap: 2px;
   }
   .pulse-mobile-tab {
-    padding: 8px 10px;
+    width: 48px;
     font-size: 12px;
   }
 }
@@ -4091,6 +4266,10 @@
 }
 
 @media (max-width: 959px) {
+  /* The mobile dock's center + replaces the header Add bill button. */
+  .pulse-header-actions .pulse-add-cta {
+    display: none;
+  }
   .pulse-btn-sm,
   .pulse-quick-pay,
   .pulse-filter-chip,
@@ -4108,7 +4287,7 @@
 
 @media (max-width: 370px) {
   .pulse-mobile-tab {
-    min-height: 40px;
+    min-height: 44px;
   }
   .pulse-btn-icon {
     width: 40px;

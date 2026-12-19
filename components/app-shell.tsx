@@ -7,7 +7,6 @@ import {
   useLayoutEffect,
   useMemo,
   useState,
-  type MouseEventHandler,
   type ReactNode,
   type Ref,
 } from "react";
@@ -28,7 +27,8 @@ export type AppHeaderSlot = {
   account: AccountProfile | null;
   onLogout?: () => void;
   busy?: boolean;
-  onAdd?: MouseEventHandler<HTMLButtonElement>;
+  /** Opens the add-bill form; the trigger gets focus back when the form closes. */
+  onAdd?: (trigger: HTMLButtonElement) => void;
   addButton?: Ref<HTMLButtonElement>;
   addDisabled?: boolean;
   authError?: boolean;
