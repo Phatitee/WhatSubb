@@ -36,8 +36,8 @@ test.describe("Add a bill overlay", () => {
       const scrollBefore = await page.evaluate(() => window.scrollY);
       const widthBefore = await page.evaluate(() => document.documentElement.clientWidth);
 
-      // A real click; Playwright's own click would first scroll the sticky header button into
-      // view past the page's scroll padding, which a user's click never does.
+      // Dispatch the click: Playwright's click first scrolls the sticky header button past the
+      // page's scroll padding, which a person's click on a visible button never does.
       await trigger.dispatchEvent("click");
       const dialog = chooser(page);
       await expect(dialog).toBeVisible();
