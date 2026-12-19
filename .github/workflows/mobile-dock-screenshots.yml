@@ -1,0 +1,53 @@
+name: PR 12 screenshots (temporary)
+
+# Temporary: captures screenshots for PR #12 and commits them to this branch. Not for merging.
+on:
+  push:
+    branches: [chore/mobile-dock-screenshots]
+    paths-ignore: ["docs/pr-12-screenshots/**"]
+
+permissions:
+  contents: write
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          ref: develop
+          path: before-app
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install and build this branch
+        run: npm ci && npm run build
+      - name: Install and build develop
+        working-directory: before-app
+        run: npm ci && npm run build
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Capture
+        run: |
+          mkdir -p docs/pr-12-screenshots
+          npm exec -- serve out --listen tcp://127.0.0.1:4173 --no-port-switching &
+          npm exec -- serve before-app/out --listen tcp://127.0.0.1:4174 --no-port-switching &
+          npx wait-on http://127.0.0.1:4173/tracker/ http://127.0.0.1:4174/tracker/ 2>/dev/null || sleep 8
+          SHOT_SET=after SHOT_BASE_URL=http://127.0.0.1:4173 SHOT_DIR=docs/pr-12-screenshots npx playwright test -c screenshot-capture/playwright.config.ts
+          SHOT_SET=before SHOT_BASE_URL=http://127.0.0.1:4174 SHOT_DIR=docs/pr-12-screenshots npx playwright test -c screenshot-capture/playwright.config.ts
+      - name: Commit screenshots
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add docs/pr-12-screenshots
+          git commit -m "chore: PR 12 screenshots"
+          git push
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: pr-12-screenshots
+          path: docs/pr-12-screenshots/
+          if-no-files-found: ignore
