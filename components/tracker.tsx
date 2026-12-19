@@ -172,9 +172,9 @@ export function Tracker({
 
   const updatedLabel = lastUpdatedAt ? formatUpdatedTime(lastUpdatedAt) : "";
   const handleAdd = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => {
+    (trigger: HTMLButtonElement) => {
       setStarter(undefined);
-      openForm(null, event.currentTarget);
+      openForm(null, trigger);
     },
     [openForm],
   );
