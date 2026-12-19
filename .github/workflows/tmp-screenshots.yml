@@ -1,0 +1,29 @@
+name: Temporary discovery screenshots
+on:
+  push:
+    branches: [tmp/discovery-screenshots]
+permissions:
+  contents: read
+jobs:
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npx vitest run --config vitest.screens.config.mts
+      - name: Print screenshots
+        if: always()
+        run: |
+          for f in screens/*.png; do
+            echo "SHOTBEGIN $(basename "$f")"
+            base64 -w 0 "$f" | fold -w 8000
+            echo
+            echo "SHOTEND"
+          done
