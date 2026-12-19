@@ -4669,3 +4669,5 @@
 .pulse-bulk-list .pulse-badge { margin-left: 6px; }
 .pulse-center-status { margin: 0 0 8px; font-size: 13px; color: var(--ink); }
 .pulse-center-status:empty { margin: 0; }
+/* Dark buttons in the review banner and Notification Center keep white text. */
+.pulse-review-banner .pulse-btn-dark, .pulse-center .pulse-btn-dark { color: #fff; }

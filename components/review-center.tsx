@@ -400,7 +400,7 @@ function PendingList({ onOpen }: { onOpen: (id: string) => void }) {
           ))}
         </ul>
         <div className="pulse-review-actions">
-          <button type="button" className="pulse-btn pulse-btn-primary" disabled={busy} onClick={() => void confirmSelected()}>
+          <button type="button" className="pulse-btn pulse-btn-accent" disabled={busy} onClick={() => void confirmSelected()}>
             <ActionLabel
               idle={chosen.length === 1 ? "Confirm 1 subscription" : `Confirm ${chosen.length} subscriptions`}
               busy="Confirming…"

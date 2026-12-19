@@ -1387,7 +1387,7 @@ export async function refreshNotifications(db: Db, accountId: string, now: Date)
     const parts = [...totals.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([c, v]) => formatMoney(v, c));
     await insertNotification(db, accountId, {
       kind: "monthly_summary",
-      title: `Your ${month} subscription summary`,
+      title: `Your ${new Date(`${month}-01T00:00:00Z`).toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" })} subscription summary`,
       body: `${active.length} active subscription${active.length === 1 ? "" : "s"} average ${parts.join(" and ")} per month.`,
       dedupeKey: `monthly:${month}`,
     }, now);
