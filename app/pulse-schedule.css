@@ -5424,9 +5424,7 @@ button.pulse-section-link {
 }
 
 /* `.pulse-app button { color: inherit }` outranks `.pulse-btn-dark`; keep dark buttons readable. */
-.pulse-flow .pulse-btn-dark,
-.pulse-install .pulse-btn-dark,
-#install-whatsubb .pulse-btn-dark {
+.pulse-app .pulse-btn-dark {
   color: #ffffff;
 }
 

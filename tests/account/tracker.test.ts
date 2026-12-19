@@ -120,7 +120,7 @@ it("signs up, verifies, synchronizes two sessions, protects stale edits, and sig
     await browserExpect(a.getByLabel("Bill name")).toHaveCount(0);
 
     await b.getByRole("button", { name: "Save bill" }).click();
-    await browserExpect(b.getByRole("main").getByRole("alert")).toContainText(
+    await browserExpect(b.locator("dialog.pulse-flow").getByRole("alert")).toContainText(
       "This bill changed on another device",
     );
     await browserExpect(b.getByLabel("Amount per bill")).toHaveValue("199");
@@ -202,7 +202,10 @@ it("shows loading and retry separately from an empty account and redirects to /l
       ["expiry@example.test"],
     );
     await page.getByRole("button", { name: "Save bill" }).click();
-    await browserExpect(page).toHaveURL(origin + "/login/?reason=expired");
+    // The bills page is kept so sign-in can return there
+    await browserExpect(page).toHaveURL(
+      origin + "/login/?reason=expired&next=%2Fapp%2Fbills%2F",
+    );
     await browserExpect(page.getByRole("status")).toContainText("Your session expired");
     await browserExpect(
       page.getByText("Private bill", { exact: true }),
