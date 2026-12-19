@@ -94,6 +94,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881611000_deletion_audit_logs" },
       { name: "1795881612000_billing_anchor_day" },
       { name: "1795881613000_receipt_ocr" },
+      { name: "1795881614000_receipt_fk_set_null_column" },
     ]);
   });
 
@@ -150,7 +151,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
           version: 1,
         },
       ]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(14);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(15);
       const { rows: offsetRows } = await upgradeClient.query(
         "SELECT days_before FROM reminder_offsets WHERE account_id = $1 ORDER BY subscription_id",
         [id],
@@ -193,7 +194,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       );
 
       await migrate("legacy_trial_test");
-      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(14);
+      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(15);
       const { rows } = await legacyClient.query(
         `SELECT name, next_billing_date::text, trial_end_date::text, billing_anchor_day
          FROM subscriptions WHERE account_id = $1`,
@@ -586,5 +587,60 @@ describe("Phase 2 PostgreSQL migrations", () => {
     await client.query("DELETE FROM accounts WHERE id = $1", [first]);
     expect((await client.query("SELECT 1 FROM documents WHERE id = $1", [docId])).rowCount).toBe(0);
     expect((await client.query("SELECT 1 FROM receipt_candidates WHERE id = $1", [candId])).rowCount).toBe(0);
+  });
+
+  it("unlinks receipt records without clearing their account when a bill, address or delivery is deleted", async () => {
+    const account = await addAccount("ocr-unlink@example.test");
+    const sub = await addSubscription(account, "Cloud");
+    const { rows: [{ id: addressId }] } = await client.query<{ id: string }>(
+      "INSERT INTO receipt_addresses (account_id, token) VALUES ($1, $2) RETURNING id",
+      [account, "u".repeat(40)],
+    );
+    const { rows: [{ id: deliveryId }] } = await client.query<{ id: string }>(
+      `INSERT INTO inbound_deliveries
+         (account_id, receipt_address_id, provider, provider_event_id, sender_hash, status, raw_expires_at)
+       VALUES ($1, $2, 'cloudflare', 'evt-unlink-1', $3, 'processed', now() + interval '1 day')
+       RETURNING id`,
+      [account, addressId, "1".repeat(64)],
+    );
+    const { rows: [{ id: docId }] } = await client.query<{ id: string }>(
+      `INSERT INTO documents
+         (account_id, subscription_id, inbound_delivery_id, source, original_filename, mime_type, size_bytes, sha256, storage_key)
+       VALUES ($1, $2, $3, 'email', 'cloud.pdf', 'application/pdf', 1024, $4, 'k-unlink-1')
+       RETURNING id`,
+      [account, sub, deliveryId, "2".repeat(64)],
+    );
+    const { rows: [{ id: candId }] } = await client.query<{ id: string }>(
+      `INSERT INTO receipt_candidates (account_id, document_id, state, confirmed_subscription_id)
+       VALUES ($1, $2, 'confirmed', $3) RETURNING id`,
+      [account, docId, sub],
+    );
+    const { rows: [{ id: decisionId }] } = await client.query<{ id: string }>(
+      `INSERT INTO candidate_decisions (account_id, candidate_id, action, target_subscription_id)
+       VALUES ($1, $2, 'create', $3) RETURNING id`,
+      [account, candId, sub],
+    );
+
+    await client.query("DELETE FROM receipt_addresses WHERE id = $1", [addressId]);
+    expect((await client.query(
+      "SELECT account_id, receipt_address_id FROM inbound_deliveries WHERE id = $1",
+      [deliveryId],
+    )).rows).toEqual([{ account_id: account, receipt_address_id: null }]);
+
+    await client.query("DELETE FROM inbound_deliveries WHERE id = $1", [deliveryId]);
+    await client.query("DELETE FROM subscriptions WHERE id = $1", [sub]);
+
+    expect((await client.query(
+      "SELECT account_id, subscription_id, inbound_delivery_id FROM documents WHERE id = $1",
+      [docId],
+    )).rows).toEqual([{ account_id: account, subscription_id: null, inbound_delivery_id: null }]);
+    expect((await client.query(
+      "SELECT account_id, state, confirmed_subscription_id FROM receipt_candidates WHERE id = $1",
+      [candId],
+    )).rows).toEqual([{ account_id: account, state: "confirmed", confirmed_subscription_id: null }]);
+    expect((await client.query(
+      "SELECT account_id, target_subscription_id FROM candidate_decisions WHERE id = $1",
+      [decisionId],
+    )).rows).toEqual([{ account_id: account, target_subscription_id: null }]);
   });
 });
