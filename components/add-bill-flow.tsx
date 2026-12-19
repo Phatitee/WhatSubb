@@ -399,6 +399,12 @@ function AddBillOverlay({
     if (before !== null) titleRef.current?.focus();
   }, [state.step]);
 
+  // The page's form mounts here a render after the page opened it, so focus the service name
+  // once it exists (Add manually, Edit, templates and returning to a draft).
+  useEffect(() => {
+    if (state.step === "manual" && adapter.open) adapter.nameInput.current?.focus();
+  }, [state.step, adapter.open, adapter.formKey, adapter.nameInput]);
+
   const goBack = () => {
     if (state.step === "review") setState({ ...state, step: "scan", candidateId: undefined });
     else setState({ open: true, step: "choose", mode: "add" });

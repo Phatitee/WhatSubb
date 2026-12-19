@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { bill, longSchedule, mockApp, PNG_BYTES } from "./app-fixtures";
+import { settled } from "./add-bill";
 
 // These checks set their own viewport, so one browser project is enough.
 test.beforeEach(({}, testInfo) => {
@@ -38,15 +39,18 @@ test.describe("Add a bill overlay", () => {
       await trigger.click();
       const dialog = chooser(page);
       await expect(dialog).toBeVisible();
+      await settled(dialog);
       const box = (await dialog.boundingBox())!;
+      // Classic scrollbars keep their gutter, so measure against the area left of it
+      const viewportWidth = await page.evaluate(() => document.documentElement.clientWidth);
       if (width < 960) {
         // Bottom sheet over the dock
         expect(Math.round(box.y + box.height)).toBe(800);
-        expect(Math.round(box.width)).toBe(width);
+        expect(Math.round(box.width)).toBe(viewportWidth);
       } else {
         // Centered dialog about 480px wide
         expect(Math.round(box.width)).toBe(480);
-        expect(Math.abs(box.x + box.width / 2 - width / 2)).toBeLessThanOrEqual(1);
+        expect(Math.abs(box.x + box.width / 2 - viewportWidth / 2)).toBeLessThanOrEqual(1);
       }
 
       // Nothing behind it moved, scrolled or changed width
@@ -145,7 +149,7 @@ test.describe("Add a bill overlay", () => {
     await expect(page.getByRole("status").filter({ hasText: "Cloud backup added." })).toBeVisible();
     await expect(page).toHaveURL(/\/app\/account\/$/);
     expect(state.writes).toEqual(["POST /api/v1/subscriptions"]);
-    await page.getByRole("link", { name: "Bills" }).first().click();
+    await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Bills", exact: true }).click();
     await expect(page.locator(".billList article").filter({ hasText: "Cloud backup" })).toBeVisible();
   });
 
@@ -183,6 +187,7 @@ test.describe("Scan receipt step", () => {
     const review = page.getByRole("dialog", { name: "Review receipt" });
     await expect(review).toBeVisible();
     await expect(review.getByText("MelodyPlus").first()).toBeVisible();
+    await settled(review);
     // The receipt comparison has more room than the chooser
     expect(Math.round((await review.boundingBox())!.width)).toBe(760);
     expect(state.writes).toEqual(["POST /api/v1/receipt-ocr/consent", "POST /api/v1/documents"]);
