@@ -144,7 +144,15 @@ export type Bill = {
   installmentsPaid?: number;
   variableRecentAmounts?: number[];
   customDates?: CustomDueDate[];
+  /** Absent for local bills. Only ACTIVE bills count toward totals, forecasts and reminders. */
+  status?: "active" | "paused" | "cancelled" | "expired";
+  billingAccount?: string | null;
 };
+
+/** Only ACTIVE subscriptions count toward recurring totals, Upcoming Bills and forecasts. */
+export function isActiveBill(bill: Pick<Bill, "status">): boolean {
+  return bill.status === undefined || bill.status === "active";
+}
 
 export type UpcomingEntry<T extends Bill = Bill> = {
   bill: T;

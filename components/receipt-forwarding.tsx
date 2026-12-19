@@ -18,6 +18,7 @@ import { MAX_DOCUMENT_BYTES } from "../lib/receipt-ocr";
 import {
   canReviewReceipt,
   deleteDocument,
+  getDocument,
   disableReceiptAddress,
   documentContentUrl,
   enableReceiptAddress,
@@ -25,7 +26,6 @@ import {
   fetchReceiptAddress,
   fetchReceiptMetrics,
   formatFileSize,
-  getCandidate,
   listDocuments,
   mimeShortLabel,
   receiptActionError,
@@ -34,7 +34,6 @@ import {
   triggerDocumentExtract,
   uploadDocumentFile,
   type ReceiptAddressInfo,
-  type ReceiptCandidate,
   type ReceiptDocumentItem,
   type ReceiptMetrics,
 } from "../lib/receipts-api";
@@ -50,7 +49,8 @@ import {
   useDelayedVisible,
   useSlowWait,
 } from "./loading-ui";
-import { ReceiptReviewDialog } from "./receipt-review-dialog";
+import { announceReviewChange } from "../lib/review-api";
+import { CandidateReviewDialog } from "./review-center";
 
 function statusBadge(doc: ReceiptDocumentItem, isScanningLocally: boolean): {
   label: string;
@@ -60,11 +60,14 @@ function statusBadge(doc: ReceiptDocumentItem, isScanningLocally: boolean): {
   if (isScanningLocally) {
     return { label: "Reading", className: "pulse-badge pulse-badge-trial", isReading: true };
   }
-  if (doc.candidateState === "confirmed") {
+  if (doc.candidateState === "approved") {
     return { label: "Saved", className: "pulse-badge pulse-badge-paid" };
   }
-  if (doc.candidateState === "skipped") {
-    return { label: "Skipped", className: "pulse-badge pulse-badge-soft" };
+  if (doc.candidateState === "linked") {
+    return { label: "Linked", className: "pulse-badge pulse-badge-paid" };
+  }
+  if (doc.candidateState === "dismissed") {
+    return { label: "Dismissed", className: "pulse-badge pulse-badge-soft" };
   }
   if (doc.ocrStatus === "queued" || doc.ocrStatus === "reading") {
     return { label: "Reading", className: "pulse-badge pulse-badge-trial", isReading: true };
@@ -115,7 +118,58 @@ export function ReceiptForwardingSection({
   const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [reviewCandidate, setReviewCandidate] = useState<ReceiptCandidate | null>(null);
+  const [reviewCandidate, setReviewCandidate] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  /**
+   * Follows a scan the server accepted. If the user leaves, polling stops but the server
+   * finishes the scan, and the result waits in Pending Review.
+   */
+  const followScan = useCallback(async (documentId: string): Promise<ReceiptDocumentItem | null> => {
+    for (let attempt = 0; attempt < 60 && mountedRef.current; attempt++) {
+      let doc: ReceiptDocumentItem;
+      try {
+        doc = await getDocument(documentId);
+      } catch {
+        return null;
+      }
+      if (!mountedRef.current) return null;
+      setDocuments((prev) => {
+        const next = prev.map((d) => (d.id === doc.id ? doc : d));
+        setCachedReceiptState(accountId, { documents: next, hasDocuments: true });
+        return next;
+      });
+      if (doc.ocrStatus === "ready" || doc.ocrStatus === "failed" || doc.ocrStatus === "none") {
+        announceReviewChange();
+        return doc;
+      }
+      await new Promise((resolve) => setTimeout(resolve, attempt < 5 ? 600 : 2000));
+    }
+    return null;
+  }, [accountId]);
+
+  function afterScan(doc: ReceiptDocumentItem | null) {
+    if (!doc) {
+      setNotice("Still reading. You can leave this page; the result will wait in Pending Review.");
+      return;
+    }
+    if (doc.ocrStatus === "ready" && doc.candidateId && doc.candidateState === "pending") {
+      setReviewCandidate(doc.candidateId);
+    } else if (doc.ocrStatus === "ready" && doc.candidateId) {
+      setNotice("This receipt matches one you already reviewed, so nothing new was added.");
+    } else if (doc.ocrStatus === "failed") {
+      setError(
+        (doc.ocrErrorMessage || "Could not read bill details from this file.") +
+          " Use Retry, or enter the bill manually.",
+      );
+    }
+  }
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const docsLoadInFlightRef = useRef(false);
   const prevStatusRef = useRef<Map<string, ReceiptDocumentItem["ocrStatus"]>>(
@@ -320,17 +374,14 @@ export function ReceiptForwardingSection({
         setCachedReceiptState(accountId, { documents: next, hasDocuments: true });
         return next;
       });
-      if (doc.ocrStatus === "ready" && doc.candidateId) {
-        const cand = await getCandidate(doc.candidateId);
-        setReviewCandidate(cand);
+      if (runOcr) {
+        setNotice(`Reading ${doc.originalFilename}…`);
+        const settled = doc.ocrStatus === "queued" || doc.ocrStatus === "reading" ? await followScan(doc.id) : doc;
+        setNotice("");
+        afterScan(settled);
       } else if (!runOcr) {
         setNotice(
           `Uploaded ${doc.originalFilename}. Turn on AI OCR consent to extract bill fields automatically.`,
-        );
-      } else if (doc.ocrStatus === "failed") {
-        setError(
-          doc.ocrErrorMessage ||
-            "Could not read bill details from this file. Enter them manually instead.",
         );
       }
     } catch (err) {
@@ -345,10 +396,7 @@ export function ReceiptForwardingSection({
     setBusyDocs((prev) => ({ ...prev, [doc.id]: "reviewing" }));
     setError("");
     try {
-      const cand = await getCandidate(doc.candidateId);
-      setReviewCandidate(cand);
-    } catch {
-      setError("Couldn’t load extracted receipt details.");
+      setReviewCandidate(doc.candidateId);
     } finally {
       setBusyDocs((prev) => {
         const next = { ...prev };
@@ -380,12 +428,7 @@ export function ReceiptForwardingSection({
         setCachedReceiptState(accountId, { documents: next, hasDocuments: true });
         return next;
       });
-      if (updated.ocrStatus === "ready" && updated.candidateId) {
-        const cand = await getCandidate(updated.candidateId);
-        setReviewCandidate(cand);
-      } else if (updated.ocrStatus === "failed") {
-        setError(updated.ocrErrorMessage || "Could not read this document.");
-      }
+      afterScan(updated.ocrStatus === "queued" || updated.ocrStatus === "reading" ? await followScan(updated.id) : updated);
     } catch (err) {
       // Restore failed state on this specific row only
       setDocuments((prev) =>
@@ -766,21 +809,15 @@ export function ReceiptForwardingSection({
       )}
 
       {reviewCandidate && (
-        <ReceiptReviewDialog
-          candidate={reviewCandidate}
-          bills={bills}
-          onClose={() => setReviewCandidate(null)}
-          onDecided={(result) => {
+        <CandidateReviewDialog
+          candidateId={reviewCandidate}
+          onClose={(message) => {
             setReviewCandidate(null);
-            onBillChanged(result.subscription);
             void loadDocs();
-            setNotice(
-              result.action === "create"
-                ? "New bill created and receipt attached."
-                : result.action === "update"
-                  ? "Existing bill updated and receipt attached."
-                  : "Receipt skipped. No bills were changed.",
-            );
+            if (message) {
+              onBillChanged(null);
+              setNotice(message);
+            }
           }}
         />
       )}

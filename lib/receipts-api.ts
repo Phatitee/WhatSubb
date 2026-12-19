@@ -33,42 +33,13 @@ export interface ReceiptDocumentItem {
   ocrErrorCode: string | null;
   ocrErrorMessage: string | null;
   candidateId: string | null;
-  candidateState: "awaiting_review" | "confirmed" | "skipped" | null;
+  candidateState: "pending" | "approved" | "linked" | "dismissed" | null;
   duplicateOfDocumentId?: string | null;
   createdAt: string;
 }
 
 export function canReviewReceipt(doc: ReceiptDocumentItem): boolean {
-  return doc.ocrStatus === "ready" && Boolean(doc.candidateId) && doc.candidateState === "awaiting_review";
-}
-
-export interface ReceiptCandidate {
-  id: string;
-  documentId: string;
-  documentFilename: string;
-  documentMimeType: string;
-  documentSource: "upload" | "email";
-  state: "awaiting_review" | "confirmed" | "skipped";
-  documentType: DocumentType | null;
-  extracted: {
-    name: string | null;
-    amountInMinorUnits: number | null;
-    currency: "THB" | "USD" | null;
-    cycle: BillingCycle | null;
-    cycleInterval: number | null;
-    dueDate: string | null;
-    paidDate: string | null;
-    trialEndDate: string | null;
-    referenceNumber: string | null;
-    documentType: DocumentType | null;
-  };
-  fieldsMeta: Partial<Record<ExtractionFieldKey, ValidatedFieldMeta>>;
-  modelId: string | null;
-  promptVersion: string | null;
-  confirmedSubscriptionId: string | null;
-  version: number;
-  createdAt: string;
-  suggestedMatches: SuggestedBillMatch[];
+  return doc.ocrStatus === "ready" && Boolean(doc.candidateId) && doc.candidateState === "pending";
 }
 
 export interface ReceiptMetrics {
@@ -79,25 +50,6 @@ export interface ReceiptMetrics {
   editedFieldsCount: number;
   fixRate: number | null;
   byField: Record<string, number>;
-}
-
-export interface CandidateDecisionPayload {
-  action: "create" | "update" | "skip";
-  candidateVersion: number;
-  targetSubscriptionId?: string;
-  targetSubscriptionVersion?: number;
-  fields?: {
-    name: string;
-    amountInMinorUnits: number;
-    currency: "THB" | "USD";
-    cycle: BillingCycle;
-    category: BillCategory;
-    nextBillingDate: string | null;
-    trialEndDate: string | null;
-    cycleInterval?: number | null;
-    recordPayment?: boolean;
-    paidOn?: string | null;
-  };
 }
 
 export function documentContentUrl(documentId: string): string {
@@ -225,6 +177,11 @@ export async function uploadDocumentFile(
   return (await res.json()) as ReceiptDocumentItem;
 }
 
+export async function getDocument(documentId: string): Promise<ReceiptDocumentItem> {
+  const res = await apiWithMessage(`/documents/${encodeURIComponent(documentId)}`);
+  return (await res.json()) as ReceiptDocumentItem;
+}
+
 export async function triggerDocumentExtract(
   documentId: string,
 ): Promise<ReceiptDocumentItem> {
@@ -237,40 +194,6 @@ export async function triggerDocumentExtract(
 
 export async function deleteDocument(documentId: string): Promise<void> {
   await apiWithMessage(`/documents/${encodeURIComponent(documentId)}`, "DELETE");
-}
-
-export async function listCandidates(
-  state?: "awaiting_review" | "confirmed" | "skipped",
-): Promise<ReceiptCandidate[]> {
-  const path = state ? `/candidates?state=${encodeURIComponent(state)}` : "/candidates";
-  const res = await api(path);
-  const data = await res.json();
-  return Array.isArray(data) ? (data as ReceiptCandidate[]) : [];
-}
-
-export async function getCandidate(candidateId: string): Promise<ReceiptCandidate> {
-  const res = await api(`/candidates/${encodeURIComponent(candidateId)}`);
-  return (await res.json()) as ReceiptCandidate;
-}
-
-export async function submitCandidateDecision(
-  candidateId: string,
-  payload: CandidateDecisionPayload,
-): Promise<{
-  candidate: ReceiptCandidate;
-  subscription: ApiSubscriptionRow | null;
-  paymentRecorded: boolean;
-}> {
-  const res = await apiWithMessage(
-    `/candidates/${encodeURIComponent(candidateId)}/decision`,
-    "POST",
-    payload,
-  );
-  return (await res.json()) as {
-    candidate: ReceiptCandidate;
-    subscription: ApiSubscriptionRow | null;
-    paymentRecorded: boolean;
-  };
 }
 
 export async function fetchReceiptMetrics(): Promise<ReceiptMetrics> {

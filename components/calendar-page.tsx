@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowCounterClockwiseIcon } from "@phosphor-icons/react";
+import { isActiveBill } from "../lib/bills";
 import { isValidIsoDate } from "../lib/cycles";
 import {
   agendaTotalsByCurrency,
@@ -124,7 +125,7 @@ export function CalendarPageView() {
   }, [effectiveToday]);
 
   const entries = useMemo(
-    () => (effectiveMonth ? calendarEntries(bills, effectiveMonth) : []),
+    () => (effectiveMonth ? calendarEntries(bills.filter(isActiveBill), effectiveMonth) : []),
     [bills, effectiveMonth],
   );
 

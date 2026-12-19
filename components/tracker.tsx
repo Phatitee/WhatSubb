@@ -23,6 +23,9 @@ import {
   useSlowWait,
 } from "./loading-ui";
 import { localToday, useBillMutations } from "./use-bill-mutations";
+import { ReviewBanner } from "./review-center";
+import { BILLS_CHANGED_EVENT } from "../lib/review-api";
+import { isActiveBill } from "../lib/bills";
 
 export function Tracker({
   account,
@@ -170,6 +173,13 @@ export function Tracker({
     };
   }, [fetchBills]);
 
+  // A review decision can add a subscription or change a price; reload totals with it.
+  useEffect(() => {
+    const reload = () => void fetchBills({ isRetry: true });
+    window.addEventListener(BILLS_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(BILLS_CHANGED_EVENT, reload);
+  }, [fetchBills]);
+
   const updatedLabel = lastUpdatedAt ? formatUpdatedTime(lastUpdatedAt) : "";
   const handleAdd = useCallback(
     (trigger: HTMLButtonElement) => {
@@ -221,6 +231,8 @@ export function Tracker({
         {!savedBill && <p role="status" className={notice ? "pulse-banner pulse-banner-notice" : "sr"}>
           {notice}
         </p>}
+
+        <ReviewBanner />
 
         {formOpen && (
           <BillForm
@@ -303,7 +315,7 @@ export function Tracker({
           <BillDashboard
             savedBill={savedBill}
             updated={Boolean(editing)}
-            bills={bills}
+            bills={bills.filter(isActiveBill)}
             today={today}
             busy={busy || stale}
             lastSavedBillId={lastSavedBillId}
