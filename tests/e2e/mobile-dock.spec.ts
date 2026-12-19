@@ -80,7 +80,7 @@ test.describe("Mobile dock with icon tabs and a center Add bill button", () => {
     expect(Math.round(box.y + box.height)).toBe(844);
     expect(box.height).toBeLessThan(844 * 0.75);
     expect(box.x).toBe(0);
-    expect(Math.round(box.width)).toBe(390);
+    expect(Math.round(box.width)).toBe(await page.evaluate(() => document.documentElement.clientWidth));
 
     // Keyboard: focus starts on the first row, Escape closes and returns focus to +
     await expect(sheet.getByRole("button", { name: /^Add manually/ })).toBeFocused();
@@ -146,7 +146,8 @@ test.describe("Mobile dock with icon tabs and a center Add bill button", () => {
     await settled(dialog);
     const box = (await dialog.boundingBox())!;
     expect(Math.round(box.width)).toBe(480);
-    expect(Math.abs(box.x + box.width / 2 - 640)).toBeLessThanOrEqual(1);
+    const viewportWidth = await page.evaluate(() => document.documentElement.clientWidth);
+    expect(Math.abs(box.x + box.width / 2 - viewportWidth / 2)).toBeLessThanOrEqual(1);
     await dialog.getByRole("button", { name: /^Add manually/ }).click();
     await expect(page.getByLabel("Bill name")).toBeFocused();
   });
