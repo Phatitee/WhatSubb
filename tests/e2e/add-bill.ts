@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /** Below 960px the app shows the bottom dock, whose center + button holds Add bill. */
 export function isDockLayout(page: Page): boolean {
@@ -8,6 +8,11 @@ export function isDockLayout(page: Page): boolean {
 /** The shared Add a bill overlay. */
 export function addBillDialog(page: Page) {
   return page.getByRole("dialog", { name: /Add a bill|Add manually|Edit bill|Scan receipt|Find in Gmail|Review receipt/ });
+}
+
+/** Waits for the overlay's entrance animation, so its box is final before measuring. */
+export async function settled(locator: Locator): Promise<void> {
+  await locator.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined))));
 }
 
 /** Opens the Add a bill chooser from the header button (desktop) or the dock's + (mobile). */

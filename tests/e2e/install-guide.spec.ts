@@ -69,11 +69,11 @@ test.describe("Home Screen guide on iPhone Safari", () => {
     await page.mouse.move(art.x + 20, art.y + art.height / 2, { steps: 5 });
     await page.mouse.up();
     await expect(page.getByRole("heading", { name: "Choose Add to Home Screen" })).toBeVisible();
-    await expect(dialog.getByText(/Edit Actions/)).toBeVisible();
+    await expect(dialog.getByText(/tap Edit Actions/)).toBeVisible();
 
     await dialog.getByRole("button", { name: "Next" }).click();
     await expect(page.getByRole("heading", { name: "Tap Add" })).toBeVisible();
-    await expect(dialog.getByText(/Open as Web App/)).toBeVisible();
+    await expect(dialog.getByText(/If you see Open as Web App/)).toBeVisible();
     await dialog.getByRole("button", { name: "Got it" }).click();
     await expect(dialog).toHaveCount(0);
 
@@ -258,9 +258,12 @@ test.describe("Install prompt on Android Chrome", () => {
     await expect(dialog).toHaveCount(0);
     expect(await page.evaluate(() => (window as unknown as { __promptCalls: number }).__promptCalls)).toBe(1);
     expect((await readPrefs(page)).installed).toBe(true);
-    // The event is used once: Account offers no second native prompt
-    await page.goto("/app/account/");
-    await expect(page.locator("#install-whatsubb").getByRole("button", { name: "Install now" })).toHaveCount(0);
+    // The event is used once: Account (reached in the app, as the browser keeps no new prompt)
+    // offers no second native prompt and reports what the browser said
+    await page.getByRole("navigation", { name: "Mobile navigation" }).getByRole("link", { name: "Account" }).click();
+    const card = page.locator("#install-whatsubb");
+    await expect(card).toContainText("This browser reported that WhatSubb was installed.");
+    await expect(card.getByRole("button", { name: "Install now" })).toHaveCount(0);
   });
 
   test("a dismissed browser prompt waits 7 days, and manual steps explain bookmark shortcuts", async ({ page }) => {

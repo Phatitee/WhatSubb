@@ -470,7 +470,7 @@ test.describe("Receipt OCR & Attachments UI (C-28..C-31)", () => {
       name: "synthetic.png", mimeType: "image/png", buffer: Buffer.from("synthetic"),
     });
     await expect(scan.getByText("Receipt storage is not configured yet.")).toBeVisible();
-    await expect(scan.getByRole("button", { name: "Enter manually" })).toBeVisible();
+    await expect(scan.getByRole("alert").getByRole("button", { name: "Enter manually" })).toBeVisible();
   });
 
   test("Account manages forwarding, and the scan step lists receipts and opens review before save (C-29, C-30, C-31)", async ({
@@ -626,7 +626,7 @@ test("UX-31 Add exposes consent-aware scanning in place and Bills counts only re
   await expect(scan.getByText("Allow AI to read your receipts?")).toBeVisible();
   await expect(scan.getByRole("button", { name: "Upload a file" })).toHaveCount(0);
   await scan.getByRole("button", { name: "Not now" }).click();
-  await scan.getByRole("button", { name: "Enter manually" }).click();
+  await scan.locator(".pulse-scan-panel").getByRole("button", { name: "Enter manually" }).click();
   await expect(page.getByLabel("Bill name")).toBeFocused();
 
   // Consent unknown: scanning shows as unavailable with recovery options
@@ -636,7 +636,7 @@ test("UX-31 Add exposes consent-aware scanning in place and Bills counts only re
   await page.getByRole("button", { name: /^Scan receipt/ }).click();
   await expect(scan.getByText(/Scanning is unavailable/)).toBeVisible();
   await expect(scan.getByRole("button", { name: "Try again" })).toBeVisible();
-  await scan.getByRole("button", { name: "Enter manually" }).click();
+  await scan.locator(".pulse-scan-panel").getByRole("button", { name: "Enter manually" }).click();
   await expect(page.getByLabel("Bill name")).toBeFocused();
   expect(writes).toHaveLength(0);
 });
