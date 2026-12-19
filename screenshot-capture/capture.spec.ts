@@ -132,7 +132,7 @@ test.describe("after", () => {
       await expect(page.getByText("Allow AI to read your receipts?")).toBeVisible();
       await shot(page, "phone-scan-consent");
       await page.getByRole("button", { name: "Allow AI reading" }).click();
-      await expect(page.getByRole("button", { name: "Take a photo" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Upload a file" })).toBeVisible();
       await shot(page, "phone-scan-capture");
     });
 
