@@ -5379,10 +5379,10 @@ button.pulse-section-link {
 
 .pulse-install-tap {
   position: absolute;
-  right: -6px;
-  bottom: -8px;
-  width: 22px;
-  height: 22px;
+  right: -12px;
+  bottom: -14px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: rgba(13, 20, 14, 0.28);
   border: 2px solid #ffffff;
@@ -5418,4 +5418,27 @@ button.pulse-section-link {
   .pulse-install-slide {
     min-height: 120px;
   }
+}
+
+/* `.pulse-app button { color: inherit }` outranks `.pulse-btn-dark`; keep dark buttons readable. */
+.pulse-flow .pulse-btn-dark,
+.pulse-install .pulse-btn-dark,
+#install-whatsubb .pulse-btn-dark {
+  color: #ffffff;
+}
+
+.pulse-scan-panel a {
+  color: var(--ink-green);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.pulse-art-navbar strong {
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.pulse-art-hl.pulse-art-link {
+  padding: 2px 8px;
 }
