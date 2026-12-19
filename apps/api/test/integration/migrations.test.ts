@@ -94,6 +94,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881611000_deletion_audit_logs" },
       { name: "1795881612000_billing_anchor_day" },
       { name: "1795881613000_receipt_ocr" },
+      { name: "1795881614000_receipt_fk_set_null_column" },
     ]);
   });
 
