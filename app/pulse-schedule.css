@@ -467,7 +467,7 @@
   transition: background 120ms var(--ease);
 }
 
-.pulse-dock-add:hover:not([aria-disabled="true"]) {
+.pulse-dock-add:hover:not([aria-disabled="true"]):not([data-open="true"]) {
   background: var(--accent-hover);
 }
 
