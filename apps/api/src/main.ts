@@ -1,5 +1,8 @@
 import { Pool } from "pg";
 import { createApi } from "./api";
+import { discoveryOptionsFromEnv } from "./discovery/config";
+import { DiscoveryService } from "./discovery/discovery-service";
+import { ReceiptOcrService } from "./receipts/receipt-service";
 import { mailerFromEnv } from "./mail";
 import { receiptOptionsFromEnv } from "./receipts/config";
 import { processDueReminders } from "./reminders";
@@ -31,6 +34,7 @@ async function main() {
       sendEmail: mailer.sendEmail,
       google,
       receiptOcr,
+      discovery: discoveryOptionsFromEnv(),
     },
     process.env.SERVE_WEB === "1",
   );
@@ -61,9 +65,38 @@ async function main() {
     void runPass();
   }
 
+  // Receipt OCR and Gmail sync jobs run in the background. This pass resumes queued work and
+  // work whose lease expired, for example after a restart, so a scan or sync the server
+  // accepted always finishes even if the user left the page.
+  let discoveryTimer: NodeJS.Timeout | undefined;
+  if (process.env.DISCOVERY_WORKER_ENABLED !== "0") {
+    const discoveryPollMs = Number(process.env.DISCOVERY_POLL_MS ?? 30_000);
+    if (!Number.isFinite(discoveryPollMs) || discoveryPollMs < 1_000) {
+      throw new Error("Invalid DISCOVERY_POLL_MS");
+    }
+    const receipts = app.get(ReceiptOcrService);
+    const discovery = app.get(DiscoveryService);
+    let busy = false;
+    const discoveryPass = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        await receipts.processPendingExtractions();
+        await discovery.processPending();
+      } catch (error) {
+        console.error("discovery pass failed:", error instanceof Error ? error.name : "unknown");
+      } finally {
+        busy = false;
+      }
+    };
+    discoveryTimer = setInterval(() => void discoveryPass(), discoveryPollMs);
+    discoveryTimer.unref();
+  }
+
   for (const signal of ["SIGTERM", "SIGINT"])
     process.once(signal, async () => {
       if (reminderTimer) clearInterval(reminderTimer);
+      if (discoveryTimer) clearInterval(discoveryTimer);
       await app.close();
       await pool.end();
       mailer.close();

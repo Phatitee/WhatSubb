@@ -36,7 +36,9 @@ import {
   type BillingCycle,
   type CustomDueDate,
 } from "../../../lib/bills";
+import { isSubscriptionStatus, maskAccount, type SubscriptionStatus } from "../../../lib/discovery";
 import { recordDeletionAudit } from "./audit";
+import { hashAccountKey, linkCandidatesToNewSubscription } from "./discovery/discovery-core";
 import { Identity } from "./identity";
 import {
   DEFAULT_REMINDER_OFFSETS,
@@ -56,6 +58,7 @@ export const subscriptionColumns = `id, name, amount_in_minor_units::float8 AS "
   installments_total AS "installmentsTotal",
   installments_paid AS "installmentsPaid",
   variable_recent_amounts::float8[] AS "variableRecentAmounts",
+  status, billing_account AS "billingAccount",
   version`;
 
 const keys = [
@@ -75,7 +78,11 @@ const keys = [
   "installmentsPaid",
   "variableRecentAmounts",
   "customDates",
+  "status",
+  "billingAccount",
 ] as const;
+
+const createKeys = [...keys, "linkCandidateIds"] as const;
 
 const cycleSpecificKeys = [
   "cycleInterval",
@@ -104,6 +111,8 @@ export type SubscriptionRow = {
   installmentsPaid: number | null;
   variableRecentAmounts: number[] | null;
   customDates?: CustomDueDate[] | null;
+  status: SubscriptionStatus;
+  billingAccount: string | null;
   version: number;
 };
 
@@ -125,6 +134,9 @@ type ValidatedSubscription = {
   installmentsPaid: number | null;
   variableRecentAmounts: number[] | null;
   customDates: CustomDueDate[] | null;
+  status: SubscriptionStatus;
+  billingAccount: string | null;
+  accountKey: string | null;
 };
 
 function date(value: unknown) {
@@ -340,7 +352,28 @@ function validate(
     }
   }
 
+  const rawStatus = item.status ?? "active";
+  if (!isSubscriptionStatus(rawStatus)) throw new BadRequestException("Invalid status");
+
+  // A typed billing account is stored masked; only a one-way key is kept for matching.
+  let billingAccount: string | null = current?.billingAccount ?? null;
+  let accountKey: string | null = null;
+  if (item.billingAccount !== undefined && item.billingAccount !== current?.billingAccount) {
+    if (item.billingAccount === null || item.billingAccount === "") {
+      billingAccount = null;
+      accountKey = "";
+    } else if (typeof item.billingAccount !== "string" || item.billingAccount.trim().length > 120) {
+      throw new BadRequestException("Invalid billingAccount");
+    } else {
+      billingAccount = maskAccount(item.billingAccount);
+      accountKey = hashAccountKey(item.billingAccount);
+    }
+  }
+
   return {
+    status: rawStatus,
+    billingAccount,
+    accountKey,
     name: name.trim(),
     amountInMinorUnits,
     currency,
@@ -458,6 +491,18 @@ function matchVersion(header: string | undefined, version: number) {
     throw new HttpException("Reload the current version", 412);
 }
 
+function parseCandidateIds(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (
+    !Array.isArray(raw) ||
+    raw.length > 20 ||
+    !raw.every((id) => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+  ) {
+    throw new BadRequestException("Invalid linkCandidateIds");
+  }
+  return [...new Set(raw as string[])];
+}
+
 function representation(res: Response, row: SubscriptionRow) {
   res.setHeader("ETag", '"' + row.version + '"');
   return row;
@@ -503,7 +548,10 @@ export class TrackerController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const account = await this.identity.account(req);
-    const data = validate(fields(input, keys));
+    const body = fields(input, createKeys);
+    const linkCandidateIds = parseCandidateIds(body.linkCandidateIds);
+    delete body.linkCandidateIds;
+    const data = validate(body);
     const now = this.identity.now();
     const created = await transaction(this.options.pool, async (db) => {
       const result = await db.query<SubscriptionRow>(
@@ -512,8 +560,8 @@ export class TrackerController {
           category,logo,reminders_enabled,
           next_billing_date,next_billing_date_source,trial_end_date,
           cycle_interval,installments_total,installments_paid,variable_recent_amounts,
-          billing_anchor_day
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING ${subscriptionColumns}`,
+          billing_anchor_day,status,billing_account,account_key
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING ${subscriptionColumns}`,
         [
           account.id,
           data.name,
@@ -531,6 +579,9 @@ export class TrackerController {
           data.installmentsPaid,
           data.variableRecentAmounts,
           data.billingAnchorDay,
+          data.status,
+          data.billingAccount,
+          data.accountKey ?? "",
         ],
       );
       const row = result.rows[0];
@@ -539,8 +590,19 @@ export class TrackerController {
       }
       await replaceReminderOffsets(db, account.id, row.id, data.reminderOffsets);
       await syncSubscriptionReminders(db, account.id, row.id, now);
+      // Saving by hand can resolve matching Pending Review items in the same step.
+      const linkedCandidateIds = linkCandidateIds.length
+        ? await linkCandidatesToNewSubscription(db, account.id, row.id, linkCandidateIds, now)
+        : [];
+      const fresh = linkedCandidateIds.length
+        ? (await db.query<SubscriptionRow>(
+            `SELECT ${subscriptionColumns} FROM subscriptions WHERE account_id=$1 AND id=$2`,
+            [account.id, row.id],
+          )).rows[0]
+        : row;
       return {
-        ...row,
+        ...fresh,
+        ...(linkedCandidateIds.length ? { linkedCandidateIds } : {}),
         reminderOffsets: data.reminderOffsets,
         customDates: data.customDates,
       };
@@ -602,6 +664,7 @@ export class TrackerController {
                next_billing_date=$10,next_billing_date_source=$11,trial_end_date=$12,
                cycle_interval=$13,installments_total=$14,installments_paid=$15,
                variable_recent_amounts=$16,billing_anchor_day=$17,
+               status=$18,billing_account=$19,account_key=COALESCE($20, account_key),
                version=version+1,updated_at=now()
            WHERE account_id=$1 AND id=$2 RETURNING ${subscriptionColumns}`,
           [
@@ -622,6 +685,9 @@ export class TrackerController {
             data.installmentsPaid,
             data.variableRecentAmounts,
             data.billingAnchorDay,
+            data.status,
+            data.billingAccount,
+            data.accountKey,
           ],
         )
       ).rows[0];
