@@ -17,7 +17,10 @@
     "reminders:run": "tsx apps/api/src/reminder-worker.ts --once",
     "reminders:worker": "tsx apps/api/src/reminder-worker.ts",
     "eval:receipts": "tsx scripts/eval-receipts.ts",
-    "test:account": "vitest run --config vitest.account.config.mts"
+    "test:account": "vitest run --config vitest.account.config.mts",
+    "local": "node scripts/local.mjs start",
+    "local:db": "node scripts/local.mjs db",
+    "local:mail": "node scripts/local.mjs mail"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1192.0",
