@@ -5717,3 +5717,22 @@ button.pulse-section-link {
 .pulse-art-addressbar-compact .pulse-art-url {
   text-align: center;
 }
+
+/* Gmail sign-in outcome with an optional Try again. */
+.pulse-gmail-outcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.pulse-gmail-outcome p {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
+.pulse-gmail-testing {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+}

@@ -12,7 +12,44 @@ export class GmailAuthError extends Error {
   }
 }
 
+/**
+ * The server's Google setup is wrong, not the user's grant: an unknown or mismatched OAuth
+ * client, a redirect URI Google does not accept, or the Gmail API turned off in the Google Cloud
+ * project. Reconnecting would not help, so the mailbox keeps its status.
+ */
+export class GmailConfigError extends Error {
+  constructor(message = "Gmail sync is not set up correctly on this server") {
+    super(message);
+  }
+}
+
+/** The user signed in but left the Gmail read-only box unticked on Google's consent screen. */
+export class GmailScopeMissingError extends GmailAuthError {
+  constructor() {
+    super("Gmail read access was not granted");
+  }
+}
+
 export class GmailHistoryExpiredError extends Error {}
+
+/** Google's OAuth error codes that point at the server's client setup. */
+const CONFIG_OAUTH_ERRORS = new Set(["invalid_client", "unauthorized_client", "redirect_uri_mismatch"]);
+
+async function readJson(res: Response): Promise<Record<string, unknown>> {
+  try {
+    const body = (await res.json()) as unknown;
+    return body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** True when a Gmail API 403 says the API is off for the OAuth client's Google Cloud project. */
+export function isGmailApiDisabled(body: Record<string, unknown>): boolean {
+  const error = (body.error ?? {}) as { errors?: { reason?: string }[]; details?: { reason?: string }[]; status?: string };
+  const reasons = [...(error.errors ?? []), ...(error.details ?? [])].map((e) => e?.reason);
+  return reasons.includes("accessNotConfigured") || reasons.includes("SERVICE_DISABLED");
+}
 
 export interface GmailTokens {
   refreshToken: string;
@@ -133,7 +170,13 @@ export class GoogleGmailClient implements GmailClient {
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(body),
     });
-    if (res.status === 400 || res.status === 401) throw new GmailAuthError();
+    if (res.status === 400 || res.status === 401) {
+      // invalid_grant: the grant expired (Google ends test-app grants after seven days) or was
+      // removed. Client errors mean the server's credentials or redirect URI are wrong.
+      const code = String((await readJson(res)).error ?? "");
+      if (CONFIG_OAUTH_ERRORS.has(code)) throw new GmailConfigError();
+      throw new GmailAuthError();
+    }
     if (!res.ok) throw new Error(`Google token endpoint returned ${res.status}`);
     return (await res.json()) as { access_token?: string; refresh_token?: string; scope?: string };
   }
@@ -154,6 +197,7 @@ export class GoogleGmailClient implements GmailClient {
     const res = await this.fetchImpl(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, {
       headers: { authorization: `Bearer ${access}` },
     });
+    if (res.status === 403 && isGmailApiDisabled(await readJson(res))) throw new GmailConfigError();
     if (res.status === 401 || res.status === 403) throw new GmailAuthError();
     if (res.status === 404 && path.startsWith("history")) throw new GmailHistoryExpiredError();
     if (!res.ok) throw new Error(`Gmail API returned ${res.status}`);
@@ -170,10 +214,11 @@ export class GoogleGmailClient implements GmailClient {
     });
     if (!payload.refresh_token || !payload.access_token) throw new GmailAuthError("Google did not return offline access");
     const scopes = (payload.scope ?? "").split(/\s+/);
-    if (!scopes.includes(GMAIL_READONLY_SCOPE)) throw new GmailAuthError("Gmail read access was not granted");
+    if (!scopes.includes(GMAIL_READONLY_SCOPE)) throw new GmailScopeMissingError();
     const profileRes = await this.fetchImpl("https://gmail.googleapis.com/gmail/v1/users/me/profile", {
       headers: { authorization: `Bearer ${payload.access_token}` },
     });
+    if (profileRes.status === 403 && isGmailApiDisabled(await readJson(profileRes))) throw new GmailConfigError();
     if (!profileRes.ok) throw new GmailAuthError("Could not read the Gmail profile");
     const profile = (await profileRes.json()) as { emailAddress?: string };
     if (!profile.emailAddress) throw new GmailAuthError("Could not read the Gmail address");
@@ -246,6 +291,8 @@ export class FixtureGmailClient implements GmailClient {
   reads = 0;
   pageSize = 2;
   emailAddress = "owner@example.test";
+  /** Simulates the Gmail API being turned off for the Google Cloud project. */
+  apiDisabled = false;
 
   authorizationUrl(input: { state: string; redirectUri: string }): string {
     const url = new URL("https://accounts.example.test/fixture-oauth");
@@ -256,11 +303,13 @@ export class FixtureGmailClient implements GmailClient {
   }
 
   async exchangeCode(input: { code: string }): Promise<GmailTokens> {
-    if (input.code === "denied") throw new GmailAuthError("Gmail read access was not granted");
+    if (input.code === "denied") throw new GmailScopeMissingError();
+    if (input.code === "misconfigured") throw new GmailConfigError();
     return { refreshToken: `fixture-refresh-${input.code}`, scope: GMAIL_READONLY_SCOPE, emailAddress: this.emailAddress };
   }
 
   private assertToken(token: string) {
+    if (this.apiDisabled) throw new GmailConfigError();
     if (this.revokedTokens.has(token)) throw new GmailAuthError();
   }
 
