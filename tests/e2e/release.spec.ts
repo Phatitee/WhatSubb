@@ -82,11 +82,9 @@ test("keyboard users can open and cancel the manual form without losing their pl
   await expect(add).toBeEnabled();
   await add.focus();
   await page.keyboard.press("Enter");
-  if (isDockLayout(page)) {
-    // The dock's + opens its menu with focus on the manual option
-    await expect(page.getByRole("menuitem", { name: /Enter bill details/ })).toBeFocused();
-    await page.keyboard.press("Enter");
-  }
+  // Both the header button and the dock's + open the same chooser, focused on its first row
+  await expect(page.getByRole("button", { name: /^Add manually/ })).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(page.getByLabel("Bill name")).toBeFocused();
 
   const cancel = page.getByRole("button", { name: "Cancel" });

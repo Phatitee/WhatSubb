@@ -1,0 +1,538 @@
+"use client";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ArrowLeftIcon,
+  CaretRightIcon,
+  EnvelopeSimpleIcon,
+  PencilSimpleLineIcon,
+  ScanIcon,
+  XIcon,
+  type Icon,
+} from "@phosphor-icons/react";
+import { currentLocation, loginUrl } from "../lib/app-actions";
+import { BILLS_CHANGED_EVENT } from "../lib/review-api";
+import { getCachedAccountBills } from "../lib/session-cache";
+import type { AccountProfile } from "../lib/tracker-api";
+import {
+  AddFlowContext,
+  type AddFlowContextValue,
+  type AddFlowStep,
+  type ManualFormAdapter,
+} from "./add-flow-context";
+import { BillForm } from "./bill-form";
+import { GmailStep } from "./gmail-step";
+import { prefersReducedMotion } from "./loading-ui";
+import { lockPageScroll } from "./scroll-lock";
+import { hasActiveReceiptUpload, ScanReceiptStep, useActiveReceiptUploads } from "./receipt-scan";
+import { CandidateReview, useReview } from "./review-center";
+import { localToday, useBillMutations } from "./use-bill-mutations";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+type FlowState = {
+  open: boolean;
+  step: AddFlowStep;
+  mode: "add" | "edit";
+  candidateId?: string;
+};
+
+const CLOSED: FlowState = { open: false, step: "choose", mode: "add" };
+
+const CHOICES: { step: "manual" | "scan" | "gmail"; title: string; description: string; icon: Icon }[] = [
+  { step: "manual", title: "Add manually", description: "Enter your bill details.", icon: PencilSimpleLineIcon },
+  { step: "scan", title: "Scan receipt", description: "Take a photo or upload a receipt.", icon: ScanIcon },
+  { step: "gmail", title: "Find in Gmail", description: "Find recurring bills in your inbox.", icon: EnvelopeSimpleIcon },
+];
+
+function stepTitle(state: FlowState): string {
+  switch (state.step) {
+    case "choose":
+      return "Add a bill";
+    case "manual":
+      return state.mode === "edit" ? "Edit bill" : "Add manually";
+    case "scan":
+      return "Scan receipt";
+    case "gmail":
+      return "Find in Gmail";
+    case "review":
+      return "Review receipt";
+  }
+}
+
+const DISCARD_MESSAGE = "Discard this bill? Your changes won’t be saved.";
+
+/**
+ * One "Add a bill" overlay for the whole signed-in app. The header button and the dock's +
+ * open the same chooser; each choice continues inside the overlay while the page behind it
+ * stays where it was.
+ */
+export function AddFlowProvider({
+  account,
+  pathname,
+  children,
+}: {
+  account: AccountProfile | null;
+  pathname: string | null;
+  children: ReactNode;
+}) {
+  const [state, setState] = useState<FlowState>(CLOSED);
+  const [pageAdapters, setPageAdapters] = useState<ReadonlyArray<[symbol, ManualFormAdapter]>>([]);
+  const [dirty, setDirty] = useState(false);
+  const [toast, setToast] = useState("");
+  const openerRef = useRef<HTMLElement | null>(null);
+  const dialogElRef = useRef<HTMLDialogElement | null>(null);
+  const adapterByOwner = useRef(new Map<symbol, ManualFormAdapter>());
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const review = useReview();
+  const uploads = useActiveReceiptUploads();
+
+  // Pages without their own bill list (Account) save through this copy.
+  const [today] = useState(() => (typeof window !== "undefined" ? localToday() : ""));
+  const fallback = useBillMutations({
+    today,
+    shellOverlay: false,
+    onExpired: () => window.location.replace(loginUrl("expired", currentLocation())),
+  });
+  const {
+    formOpen: fallbackOpen,
+    editing: fallbackEditing,
+    starter: fallbackStarter,
+    bills: fallbackBills,
+    busy: fallbackBusy,
+    stale: fallbackStale,
+    error: fallbackError,
+    nameInput: fallbackNameInput,
+    setError: setFallbackError,
+    closeForm: closeFallbackForm,
+    openForm: openFallbackForm,
+    setBills: setFallbackBills,
+    notice: fallbackNotice,
+  } = fallback;
+  const fallbackSubmitRef = useRef(fallback.submitBill);
+  fallbackSubmitRef.current = fallback.submitBill;
+
+  const showManual = useCallback((opener: HTMLElement | null, mode: "add" | "edit") => {
+    if (!stateRef.current.open) openerRef.current = opener;
+    setDirty(false);
+    setState({ open: true, step: "manual", mode });
+  }, []);
+
+  const fallbackAdapter = useMemo<ManualFormAdapter>(
+    () => ({
+      open: fallbackOpen,
+      formKey: `fallback:${fallbackEditing?.id ?? "new"}:${fallbackStarter ?? ""}`,
+      editing: fallbackEditing,
+      starter: fallbackStarter,
+      bills: fallbackBills,
+      busy: fallbackBusy,
+      stale: fallbackStale,
+      error: fallbackError,
+      nameInput: fallbackNameInput,
+      onError: setFallbackError,
+      onCancel: closeFallbackForm,
+      onSubmit: (item, options) => fallbackSubmitRef.current(item, options),
+      onStartAdd: (opener) => {
+        const cached = account ? getCachedAccountBills(account.id) : null;
+        setFallbackBills(cached?.bills ?? []);
+        openFallbackForm(null, opener);
+        showManual(opener, "add");
+      },
+    }),
+    [
+      account,
+      fallbackOpen,
+      fallbackEditing,
+      fallbackStarter,
+      fallbackBills,
+      fallbackBusy,
+      fallbackStale,
+      fallbackError,
+      fallbackNameInput,
+      setFallbackError,
+      closeFallbackForm,
+      openFallbackForm,
+      setFallbackBills,
+      showManual,
+    ],
+  );
+
+  // A save through the shell's copy refreshes every view that shows bills.
+  useEffect(() => {
+    if (!fallbackNotice) return;
+    setToast(fallbackNotice);
+    window.dispatchEvent(new CustomEvent(BILLS_CHANGED_EVENT));
+  }, [fallbackNotice]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(""), 4000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const adapter: ManualFormAdapter =
+    pageAdapters.length > 0 ? pageAdapters[pageAdapters.length - 1][1] : fallbackAdapter;
+  const adapterRef = useRef(adapter);
+  adapterRef.current = adapter;
+
+  const registerManualForm = useCallback((owner: symbol, next: ManualFormAdapter | null) => {
+    const before = adapterByOwner.current.get(owner);
+    if (next) adapterByOwner.current.set(owner, next);
+    else adapterByOwner.current.delete(owner);
+    // A save closed the page's form. Close the dialog now, before the page moves focus to its
+    // confirmation, because nothing outside an open modal dialog can take focus.
+    if (before?.open && next && !next.open && stateRef.current.open && stateRef.current.step === "manual") {
+      const dialog = dialogElRef.current;
+      if (dialog?.open) dialog.close();
+    }
+    setPageAdapters((prev) => {
+      const index = prev.findIndex(([key]) => key === owner);
+      if (!next) return index === -1 ? prev : prev.filter(([key]) => key !== owner);
+      if (index === -1) return [...prev, [owner, next]];
+      if (prev[index][1] === next) return prev;
+      const copy = prev.slice();
+      copy[index] = [owner, next];
+      return copy;
+    });
+  }, []);
+
+  const restoreFocus = useCallback(() => {
+    const opener = openerRef.current;
+    openerRef.current = null;
+    window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      // A page that moved focus to its own confirmation keeps it.
+      if (active && active !== document.body && !active.closest("dialog")) return;
+      // The page stays where it was, even for a trigger in the sticky header.
+      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+    });
+  }, []);
+
+  /** Closes without asking. A page form that is still open is closed too. */
+  const close = useCallback(() => {
+    if (!stateRef.current.open) return;
+    if (adapterRef.current.open) adapterRef.current.onCancel();
+    setDirty(false);
+    setState(CLOSED);
+    restoreFocus();
+  }, [restoreFocus]);
+
+  /** X, Escape, the backdrop and the form's Cancel: asks first when a manual draft changed. */
+  const requestClose = useCallback(() => {
+    if (adapterRef.current.open && dirty && !window.confirm(DISCARD_MESSAGE)) return;
+    close();
+  }, [dirty, close]);
+
+  const openChooser = useCallback((opener?: HTMLElement | null) => {
+    if (!account) return;
+    if (!stateRef.current.open) openerRef.current = opener ?? null;
+    setState({ open: true, step: "choose", mode: "add" });
+  }, [account]);
+
+  const openStep = useCallback((step: "scan" | "gmail", opener?: HTMLElement | null) => {
+    if (!account) return;
+    if (!stateRef.current.open) openerRef.current = opener ?? null;
+    setState({ open: true, step, mode: "add" });
+  }, [account]);
+
+  // When the page closes its form itself (after a save, or a reload of stale bills), close too.
+  const previousAdapterOpen = useRef(adapter.open);
+  useEffect(() => {
+    const wasOpen = previousAdapterOpen.current;
+    previousAdapterOpen.current = adapter.open;
+    if (wasOpen && !adapter.open && stateRef.current.open && stateRef.current.step === "manual") {
+      setDirty(false);
+      setState(CLOSED);
+      restoreFocus();
+    }
+  }, [adapter.open, restoreFocus]);
+
+  // Leaving the page closes the overlay.
+  const previousPath = useRef(pathname);
+  useEffect(() => {
+    if (previousPath.current !== pathname) {
+      previousPath.current = pathname;
+      setDirty(false);
+      setState(CLOSED);
+      openerRef.current = null;
+    }
+  }, [pathname]);
+
+  // Signing out closes it as well.
+  useEffect(() => {
+    if (!account) setState(CLOSED);
+  }, [account]);
+
+  const value = useMemo<AddFlowContextValue>(
+    () => ({
+      available: Boolean(account),
+      isOpen: state.open,
+      step: state.open ? state.step : null,
+      openChooser,
+      openStep,
+      showManual,
+      close,
+      registerManualForm,
+      busy: state.open || uploads.length > 0,
+    }),
+    [account, state.open, state.step, openChooser, openStep, showManual, close, registerManualForm, uploads.length],
+  );
+
+  return (
+    <AddFlowContext.Provider value={value}>
+      {children}
+      {state.open && account && (
+        <AddBillOverlay
+          dialogElRef={dialogElRef}
+          state={state}
+          setState={setState}
+          adapter={adapter}
+          openerRef={openerRef}
+          onDirtyChange={setDirty}
+          onRequestClose={requestClose}
+          onFinish={(message) => {
+            if (message) setToast(message);
+            close();
+          }}
+          onOpenPendingReview={() => {
+            close();
+            window.setTimeout(() => review?.open({ tab: "pending" }), 0);
+          }}
+        />
+      )}
+      {toast && (
+        <div role="status" className="pulse-toast pulse-flow-toast">
+          <p>{toast}</p>
+        </div>
+      )}
+    </AddFlowContext.Provider>
+  );
+}
+
+function useScrollLock(active: boolean) {
+  useIsomorphicLayoutEffect(() => {
+    if (!active) return;
+    return lockPageScroll();
+  }, [active]);
+}
+
+/** Keeps full-screen steps inside the visible area when the on-screen keyboard opens. */
+function useVisualViewportVars(ref: React.RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
+    const el = ref.current;
+    if (!vv || !el) return;
+    const sync = () => {
+      el.style.setProperty("--pulse-vv-height", `${vv.height}px`);
+      el.style.setProperty("--pulse-vv-top", `${vv.offsetTop}px`);
+    };
+    sync();
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", sync);
+    return () => {
+      vv.removeEventListener("resize", sync);
+      vv.removeEventListener("scroll", sync);
+    };
+  }, [ref]);
+}
+
+function AddBillOverlay({
+  dialogElRef,
+  state,
+  setState,
+  adapter,
+  openerRef,
+  onDirtyChange,
+  onRequestClose,
+  onFinish,
+  onOpenPendingReview,
+}: {
+  dialogElRef: React.MutableRefObject<HTMLDialogElement | null>;
+  state: FlowState;
+  setState: (next: FlowState) => void;
+  adapter: ManualFormAdapter;
+  openerRef: React.RefObject<HTMLElement | null>;
+  onDirtyChange: (dirty: boolean) => void;
+  onRequestClose: () => void;
+  onFinish: (message?: string) => void;
+  onOpenPendingReview: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const titleId = useId();
+  const previousStep = useRef<AddFlowStep | null>(null);
+  useScrollLock(true);
+  useVisualViewportVars(dialogRef);
+
+  useIsomorphicLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+      if (prefersReducedMotion()) dialog.dataset.reducedMotion = "true";
+    }
+    return () => {
+      if (dialog?.open) dialog.close();
+    };
+  }, []);
+
+  // Move focus with each step so keyboard and screen reader users land in the new content.
+  useEffect(() => {
+    const step = state.step;
+    const before = previousStep.current;
+    previousStep.current = step;
+    if (step === "manual") return; // the page focuses the service name
+    if (step === "review") return; // the review card focuses its first field
+    if (step === "choose") {
+      const first = dialogRef.current?.querySelector<HTMLElement>(".pulse-flow-choice");
+      first?.focus();
+      return;
+    }
+    if (before !== null) titleRef.current?.focus();
+  }, [state.step]);
+
+  // The page's form mounts here a render after the page opened it, so focus the service name
+  // once it exists (Add manually, Edit, templates and returning to a draft).
+  useEffect(() => {
+    if (state.step === "manual" && adapter.open) adapter.nameInput.current?.focus();
+  }, [state.step, adapter.open, adapter.formKey, adapter.nameInput]);
+
+  const goBack = () => {
+    if (state.step === "review") setState({ ...state, step: "scan", candidateId: undefined });
+    else setState({ open: true, step: "choose", mode: "add" });
+  };
+
+  function choose(step: "manual" | "scan" | "gmail") {
+    if (step !== "manual") {
+      setState({ open: true, step, mode: "add" });
+      return;
+    }
+    // Back keeps the draft: return to it instead of starting a new one.
+    if (adapter.open && !adapter.editing) {
+      setState({ open: true, step: "manual", mode: "add" });
+      return;
+    }
+    adapter.onStartAdd(openerRef.current ?? document.body);
+  }
+
+  const showBack = state.step !== "choose" && state.mode !== "edit";
+
+  return (
+    <dialog
+      ref={(el) => {
+        dialogRef.current = el;
+        dialogElRef.current = el;
+      }}
+      className="pulse-flow"
+      data-step={state.step}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        onRequestClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onRequestClose();
+      }}
+    >
+      <div className="pulse-flow-sheet">
+        <div className="pulse-flow-bar">
+          {showBack ? (
+            <button type="button" className="pulse-btn-icon" aria-label="Back" onClick={goBack}>
+              <ArrowLeftIcon size={18} aria-hidden="true" />
+            </button>
+          ) : (
+            <span className="pulse-flow-bar-spacer" aria-hidden="true" />
+          )}
+          <h2 id={titleId} ref={titleRef} tabIndex={-1} className="pulse-flow-title">
+            {stepTitle(state)}
+          </h2>
+          <button type="button" className="pulse-btn-icon" aria-label="Close" onClick={onRequestClose}>
+            <XIcon size={18} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="pulse-flow-body">
+          {state.step === "choose" && (
+            <ul className="pulse-flow-choices" aria-label="Ways to add a bill">
+              {CHOICES.map((choice) => {
+                const ChoiceIcon = choice.icon;
+                const hasDraft = choice.step === "manual" && adapter.open && !adapter.editing;
+                return (
+                  <li key={choice.step}>
+                    <button type="button" className="pulse-flow-choice" onClick={() => choose(choice.step)}>
+                      <span className="pulse-flow-choice-icon" aria-hidden="true">
+                        <ChoiceIcon size={22} weight="bold" />
+                      </span>
+                      <span className="pulse-flow-choice-text">
+                        <span className="pulse-flow-choice-title">{choice.title}</span>
+                        <span className="pulse-flow-choice-desc">
+                          {hasDraft ? "Continue your draft." : choice.description}
+                        </span>
+                      </span>
+                      <CaretRightIcon size={18} weight="bold" className="pulse-flow-choice-chevron" aria-hidden="true" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {adapter.open && (
+            <div className="pulse-flow-manual" hidden={state.step !== "manual"}>
+              <BillForm
+                key={adapter.formKey}
+                starter={adapter.starter}
+                existingBills={adapter.bills}
+                editing={adapter.editing}
+                busy={adapter.busy}
+                stale={adapter.stale}
+                error={adapter.error}
+                nameInput={adapter.nameInput}
+                onError={adapter.onError}
+                onCancel={onRequestClose}
+                onSubmit={adapter.onSubmit}
+                onDirtyChange={onDirtyChange}
+                onLoadLatest={adapter.onLoadLatest}
+              />
+            </div>
+          )}
+
+          {state.step === "scan" && (
+            <ScanReceiptStep
+              onReview={(candidateId) => setState({ open: true, step: "review", mode: "add", candidateId })}
+              onManual={() => choose("manual")}
+            />
+          )}
+
+          {state.step === "gmail" && (
+            <GmailStep
+              onOpenReview={onOpenPendingReview}
+              onScan={() => setState({ open: true, step: "scan", mode: "add" })}
+              onManual={() => choose("manual")}
+            />
+          )}
+
+          {state.step === "review" && state.candidateId && (
+            <CandidateReview
+              candidateId={state.candidateId}
+              backLabel="Back to receipts"
+              showBack={false}
+              onBack={goBack}
+              onDone={(message) => onFinish(message)}
+            />
+          )}
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+export { hasActiveReceiptUpload };

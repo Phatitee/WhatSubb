@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { settled } from "./add-bill";
 
 const ACCOUNT = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -55,65 +56,83 @@ test.describe("Mobile dock with icon tabs and a center Add bill button", () => {
     await expect(dock.getByRole("link", { name: "Calendar" })).toHaveAttribute("aria-current", "page");
   });
 
-  test("+ opens the add menu, which Escape, an outside tap and a tab switch close", async ({ page }) => {
+  test("+ opens the Add a bill sheet, which Escape and Close dismiss and a tab switch never leaves behind", async ({ page }) => {
     await mockSignedIn(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/bills/");
     const dock = page.getByRole("navigation", { name: "Mobile navigation" });
     const add = dock.getByRole("button", { name: "Add bill" });
-    const menu = page.getByRole("menu", { name: "Add a bill" });
+    const sheet = page.getByRole("dialog", { name: "Add a bill" });
 
+    await expect(add).toHaveAttribute("aria-haspopup", "dialog");
     await add.click();
-    await expect(add).toHaveAttribute("aria-expanded", "true");
-    await expect(menu.getByRole("menuitem")).toHaveText([
-      /Enter bill details.*Type the name, amount and due date/,
-      /Scan a receipt.*Upload a receipt and check what AI reads/,
+    await expect(sheet).toBeVisible();
+    await settled(sheet);
+    await expect(sheet.getByRole("button")).toHaveText([
+      "",
+      /Add manually.*Enter your bill details\./,
+      /Scan receipt.*Take a photo or upload a receipt\./,
+      /Find in Gmail.*Find recurring bills in your inbox\./,
     ]);
-    // The menu opens above the + and stays inside the screen
-    const menuBox = (await menu.boundingBox())!;
-    const addBox = (await add.boundingBox())!;
-    expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(addBox.y);
-    expect(menuBox.x).toBeGreaterThanOrEqual(0);
-    expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(390);
+    await expect(sheet.getByRole("button", { name: "Back" })).toHaveCount(0);
+    // A compact sheet from the bottom edge, drawn over the dock
+    const box = (await sheet.boundingBox())!;
+    expect(Math.round(box.y + box.height)).toBe(844);
+    expect(box.height).toBeLessThan(844 * 0.75);
+    expect(box.x).toBe(0);
+    expect(Math.round(box.width)).toBe(await page.evaluate(() => document.documentElement.clientWidth));
 
-    // Keyboard: focus starts on the first option, arrows move, Escape closes and returns focus
-    await expect(menu.getByRole("menuitem", { name: /Enter bill details/ })).toBeFocused();
-    await page.keyboard.press("ArrowDown");
-    await expect(menu.getByRole("menuitem", { name: /Scan a receipt/ })).toBeFocused();
+    // Keyboard: focus starts on the first row, Escape closes and returns focus to +
+    await expect(sheet.getByRole("button", { name: /^Add manually/ })).toBeFocused();
     await page.keyboard.press("Escape");
-    await expect(menu).toHaveCount(0);
+    await expect(sheet).toHaveCount(0);
     await expect(add).toBeFocused();
-    await expect(add).toHaveAttribute("aria-expanded", "false");
 
-    // Tapping outside closes it
+    // Close works too
     await add.click();
-    await expect(menu).toBeVisible();
-    await page.getByRole("heading", { level: 1 }).click();
-    await expect(menu).toHaveCount(0);
+    await sheet.getByRole("button", { name: "Close" }).click();
+    await expect(sheet).toHaveCount(0);
 
-    // Tapping another tab closes it and switches page
-    await add.click();
-    await expect(menu).toBeVisible();
+    // Tabs stay where they were and still navigate after the sheet closes
     await dock.getByRole("link", { name: "Calendar" }).click();
     await expect(page).toHaveURL(/\/app\/calendar\/$/);
-    await expect(menu).toHaveCount(0);
+    await expect(sheet).toHaveCount(0);
   });
 
-  test("Enter bill details opens the bill form and Cancel returns focus to +", async ({ page }) => {
+  test("Add manually opens a full-screen step; Back keeps the draft and Cancel returns focus to +", async ({ page }) => {
     await mockSignedIn(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/bills/");
     const add = page.getByRole("navigation", { name: "Mobile navigation" }).getByRole("button", { name: "Add bill" });
     await add.click();
-    await page.getByRole("menuitem", { name: /Enter bill details/ }).click();
-    await expect(page.getByRole("menu", { name: "Add a bill" })).toHaveCount(0);
+    await page.getByRole("button", { name: /^Add manually/ }).click();
+    const step = page.getByRole("dialog", { name: "Add manually" });
+    await expect(step).toBeVisible();
+    await settled(step);
+    const box = (await step.boundingBox())!;
+    expect(Math.round(box.y)).toBe(0);
+    expect(Math.round(box.height)).toBe(844);
+    await expect(step.getByRole("button", { name: "Back" })).toBeVisible();
+    await expect(step.getByRole("button", { name: "Close" })).toBeVisible();
     await expect(page.getByLabel("Bill name")).toBeFocused();
+    await page.getByLabel("Bill name").fill("Draft bill");
+
+    await step.getByRole("button", { name: "Back" }).click();
+    await expect(page.getByRole("dialog", { name: "Add a bill" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Add manually/ })).toContainText("Continue your draft.");
+    await page.getByRole("button", { name: /^Add manually/ }).click();
+    await expect(page.getByLabel("Bill name")).toHaveValue("Draft bill");
+
+    // Save stays reachable in the sticky footer
+    await expect(page.getByRole("button", { name: "Save bill" })).toBeInViewport();
+
+    page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Cancel" }).click();
     await expect(page.getByLabel("Bill name")).toHaveCount(0);
     await expect(add).toBeFocused();
   });
 
-  test("desktop keeps the header Add bill button and hides the dock", async ({ page }) => {
+  test("desktop keeps the header Add bill button, hides the dock and opens a centered dialog", async ({ page }) => {
     await mockSignedIn(page);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/app/bills/");
@@ -122,7 +141,14 @@ test.describe("Mobile dock with icon tabs and a center Add bill button", () => {
     await expect(headerAdd).toBeVisible();
     await expect(headerAdd).toContainText("Add bill");
     await headerAdd.click();
-    await expect(page.getByRole("menu", { name: "Add a bill" })).toHaveCount(0);
+    const dialog = page.getByRole("dialog", { name: "Add a bill" });
+    await expect(dialog).toBeVisible();
+    await settled(dialog);
+    const box = (await dialog.boundingBox())!;
+    expect(Math.round(box.width)).toBe(480);
+    const viewportWidth = await page.evaluate(() => document.documentElement.clientWidth);
+    expect(Math.abs(box.x + box.width / 2 - viewportWidth / 2)).toBeLessThanOrEqual(1);
+    await dialog.getByRole("button", { name: /^Add manually/ }).click();
     await expect(page.getByLabel("Bill name")).toBeFocused();
   });
 });

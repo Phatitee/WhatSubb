@@ -610,11 +610,14 @@ export function CandidateReview({
   onBack,
   onDone,
   backLabel = "Back to list",
+  showBack = true,
 }: {
   candidateId: string;
   onBack: () => void;
   onDone: (message: string) => void;
   backLabel?: string;
+  /** False where the surrounding overlay already has its own Back button. */
+  showBack?: boolean;
 }) {
   const [candidate, setCandidate] = useState<ReviewCandidate | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -789,11 +792,13 @@ export function CandidateReview({
 
   return (
     <div className="pulse-candidate">
-      <div className="pulse-dialog-bar">
-        <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onBack}>
-          <ArrowLeftIcon size={15} aria-hidden="true" /> {backLabel}
-        </button>
-      </div>
+      {showBack && (
+        <div className="pulse-dialog-bar">
+          <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onBack}>
+            <ArrowLeftIcon size={15} aria-hidden="true" /> {backLabel}
+          </button>
+        </div>
+      )}
 
       <header className="pulse-detail-hero">
         <BillLogo name={candidate.serviceName ?? candidate.initials} size="lg" />
