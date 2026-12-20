@@ -22,7 +22,7 @@ export function isValidTokenKey(key: string): boolean {
  * development only. GMAIL_OAUTH_TESTING=1 tells testers that only invited Google accounts can
  * connect and that Google ends access after seven days.
  */
-export function gmailSetupFromEnv(env: NodeJS.ProcessEnv = process.env): GmailSetup {
+export function gmailSetupFromEnv(env: Record<string, string | undefined> = process.env): GmailSetup {
   const production = env.NODE_ENV === "production" || env.RENDER === "true";
   const key = env.EMAIL_TOKEN_ENCRYPTION_KEY?.trim();
   const testingMode = env.GMAIL_OAUTH_TESTING === "1" || env.GMAIL_OAUTH_TESTING === "true";
@@ -55,7 +55,7 @@ export function gmailSetupFromEnv(env: NodeJS.ProcessEnv = process.env): GmailSe
   };
 }
 
-export function discoveryOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): DiscoveryOptions {
+export function discoveryOptionsFromEnv(env: Record<string, string | undefined> = process.env): DiscoveryOptions {
   const setup = gmailSetupFromEnv(env);
   if (setup.missing.length || setup.invalid.length) {
     // Setting names only, so a misconfigured server says what to fix without printing a secret.
