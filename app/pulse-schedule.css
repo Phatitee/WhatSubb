@@ -1191,6 +1191,66 @@
   font-variant-numeric: tabular-nums;
 }
 
+.pulse-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Schedule header: heading, arrows, Today and Calendar stay on one row at a fixed height,
+   whatever the range label says, so the date strip below never moves. */
+.pulse-schedule-head {
+  flex-wrap: nowrap;
+  min-height: 40px;
+}
+
+.pulse-schedule-head-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pulse-schedule-head .pulse-section-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pulse-schedule-head > .pulse-week-controls,
+.pulse-schedule-head .pulse-week-controls {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+.pulse-schedule-calendar-link {
+  min-height: 40px;
+}
+
+.pulse-schedule-calendar-icon {
+  display: none;
+}
+
+/* Narrow phones: Calendar becomes an icon; its name stays in aria-label. */
+@media (max-width: 420px) {
+  .pulse-schedule-calendar-link {
+    justify-content: center;
+    min-width: 40px;
+    text-decoration: none;
+  }
+  .pulse-schedule-calendar-icon {
+    display: block;
+  }
+  .pulse-schedule-calendar-text,
+  .pulse-schedule-calendar-arrow {
+    display: none;
+  }
+}
+
 /* 7-Day Horizontal Week Chip Strip */
 .pulse-week-controls {
   display: flex;
@@ -1259,41 +1319,42 @@
   background: var(--warn);
 }
 
+/* The black card with a lime number marks the actual current date and nothing else. */
 .pulse-day-chip[data-today="true"] {
-  background: var(--accent-soft);
-  border-color: var(--ink-green);
-  box-shadow: inset 0 -3px 0 var(--ink-green);
+  background: var(--bg-dark);
+  border-color: var(--bg-dark);
 }
 
 .pulse-day-chip[data-today="true"] .pulse-day-dow {
-  color: var(--ink-green);
+  color: rgba(255, 255, 255, 0.78);
   font-weight: 700;
 }
 
-.pulse-day-chip[aria-pressed="true"] {
-  background: var(--bg-dark);
-  border-color: var(--bg-dark);
-  box-shadow: 0 0 0 2px var(--ink);
-}
-
-.pulse-day-chip[data-today="true"][aria-pressed="true"] {
-  box-shadow: 0 0 0 2px var(--ink), inset 0 -3px 0 var(--accent);
-}
-
-.pulse-day-chip[aria-pressed="true"] .pulse-day-dow {
-  color: rgba(255, 255, 255, 0.78);
-}
-
-.pulse-day-chip[aria-pressed="true"] .pulse-day-num {
+.pulse-day-chip[data-today="true"] .pulse-day-num {
   color: var(--accent);
 }
 
-.pulse-day-chip[aria-pressed="true"] .pulse-day-dot {
+.pulse-day-chip[data-today="true"] .pulse-day-dot {
   background: var(--accent);
 }
 
-.pulse-day-chip[aria-pressed="true"] .pulse-day-dot[data-tone="late"] {
+.pulse-day-chip[data-today="true"] .pulse-day-dot[data-tone="late"] {
   background: #f87171;
+}
+
+/* A day the user picked: an ink ring on its own card, never today's black card. */
+.pulse-day-chip[data-selected="true"] {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.pulse-day-chip[data-selected="true"]:not([data-today="true"]) .pulse-day-dow {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.pulse-day-chip[data-today="true"][data-selected="true"] {
+  box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--ink);
 }
 
 @media (max-width: 360px) {
@@ -4135,11 +4196,12 @@
   to { opacity: 1; transform: none; }
 }
 
-/* M06: Week strip directional shift (10px over 160ms) */
+/* M06: Week strip directional shift (10px over 160ms). The padding leaves room for the ring
+   around a selected today. */
 .pulse-week-window {
   overflow: hidden;
-  padding: 2px;
-  margin: -2px;
+  padding: 4px;
+  margin: -4px;
 }
 
 .pulse-week-strip[data-direction="next"] {
