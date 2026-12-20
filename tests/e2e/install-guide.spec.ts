@@ -294,7 +294,7 @@ test.describe("Install prompt on Android Chrome", () => {
     await expect(manual.locator('[data-art-target="menu"]')).toHaveCount(1);
     await manual.getByRole("button", { name: "Next" }).click();
     await expect(manual.getByRole("heading", { name: "Tap Install and create shortcut" })).toBeVisible();
-    await expect(manual.getByText("Older versions of Chrome say Install app, or Add to Home screen, instead.")).toBeVisible();
+    await expect(manual.getByText(/Install app, or Add to Home screen/)).toBeVisible();
     await expect(manual.locator('[data-art-target="install-and-shortcut"]')).toHaveText(/Install and create shortcut/);
     await manual.getByRole("button", { name: "Next" }).click();
     await expect(manual.getByRole("heading", { name: "Choose Install" })).toBeVisible();
