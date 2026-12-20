@@ -4,6 +4,8 @@ import type { NestExpressApplication } from "@nestjs/platform-express";
 import { Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import express, { type Request, type Response, type NextFunction } from "express";
+import { DiscoveryController } from "./discovery/discovery-controller";
+import { DiscoveryService } from "./discovery/discovery-service";
 import { Identity, IdentityController } from "./identity";
 import { LogoService, LogosController } from "./logos";
 import { PaymentsController } from "./payments";
@@ -25,11 +27,13 @@ export async function createApi(options: ApiOptions, serveWeb = false) {
       RemindersController,
       LogosController,
       ReceiptsController,
+      DiscoveryController,
     ],
     providers: [
       Identity,
       LogoService,
       ReceiptOcrService,
+      DiscoveryService,
       { provide: API_OPTIONS, useValue: options },
     ],
   })

@@ -17,10 +17,7 @@ import {
 import type { Request, Response } from "express";
 import { Identity } from "../identity";
 import { fields } from "../shared";
-import {
-  ReceiptOcrService,
-  type CandidateDecisionInput,
-} from "./receipt-service";
+import { ReceiptOcrService } from "./receipt-service";
 
 type RawBodyRequest = Request & { rawBody?: Buffer };
 
@@ -184,46 +181,7 @@ export class ReceiptsController {
     return this.receipts.listInboundDeliveries(account.id);
   }
 
-  // ---- C-30 & C-31: OCR Candidates & Review-Before-Save ----
-
-  @Get("candidates")
-  async listCandidates(
-    @Req() req: Request,
-    @Query("state") state?: string,
-  ) {
-    const account = await this.identity.account(req);
-    return this.receipts.listCandidates(account.id, state);
-  }
-
-  @Get("candidates/:id")
-  async getCandidate(
-    @Req() req: Request,
-    @Param("id", ParseUUIDPipe) id: string,
-  ) {
-    const account = await this.identity.account(req);
-    return this.receipts.getCandidate(account.id, id);
-  }
-
-  @Post("candidates/:id/decision")
-  async decideCandidate(
-    @Req() req: Request,
-    @Param("id", ParseUUIDPipe) id: string,
-    @Body() input: unknown,
-  ) {
-    const account = await this.identity.account(req);
-    const body = fields(input, [
-      "action",
-      "candidateVersion",
-      "targetSubscriptionId",
-      "targetSubscriptionVersion",
-      "fields",
-    ]);
-    return this.receipts.decideCandidate(
-      account.id,
-      id,
-      body as unknown as CandidateDecisionInput,
-    );
-  }
+  // ---- C-30 & C-31: scan results are reviewed in the shared queue under /review ----
 
   // ---- C-32: Live User Fix-Rate Metrics ----
 

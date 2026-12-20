@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openManualAddBill } from "./add-bill";
+import { openAddChooser, openManualAddBill } from "./add-bill";
 
 const ACCOUNT_A = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -371,7 +371,10 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     await page.getByRole("button", { name: "Spotify Premium" }).click();
     await expect(page.getByLabel("Bill name")).toHaveValue("Spotify Premium");
     await expect(page.getByLabel("Bill name")).toHaveClass(/pulse-field-autofilled/);
+    // A changed draft asks before it is discarded
+    page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByLabel("Bill name")).toHaveCount(0);
 
     // L05: Calendar keeps 7-column grid visible even while subscriptions are slow
     await page.evaluate(() => sessionStorage.clear());
@@ -420,6 +423,9 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
         body: JSON.stringify({ decisionsCount: 0, confirmedCount: 0, skippedCount: 0, totalFieldsReviewed: 0, editedFieldsCount: 0, fixRate: null, byField: {} }),
       });
     });
+    await page.route("**/api/v1/receipt-ocr/consent", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ocrConsentAccepted: true }) });
+    });
     await page.route("**/api/v1/documents*", async (route) => {
       if (failDocs) {
         await route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
@@ -443,7 +449,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
             ocrErrorCode: null,
             ocrErrorMessage: null,
             candidateId: "cand-1",
-            candidateState: "awaiting_review",
+            candidateState: "pending",
             createdAt: "2026-12-17T06:05:00.000Z",
           },
           {
@@ -466,59 +472,48 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
         ]),
       });
     });
-    await page.route("**/api/v1/candidates/cand-1", async (route) => {
+    await page.route("**/api/v1/review/candidates/cand-1", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
-          id: "cand-1",
-          documentId: "doc-ready",
-          documentFilename: "melody.pdf",
-          documentMimeType: "application/pdf",
-          documentSource: "email",
-          state: "awaiting_review",
-          documentType: "receipt",
-          extracted: {
-            name: "MelodyPlus",
-            amountInMinorUnits: 13900,
-            currency: "THB",
-            cycle: "monthly",
-            cycleInterval: null,
-            dueDate: null,
-            paidDate: "2026-12-05",
-            trialEndDate: null,
-            referenceNumber: null,
-            documentType: "receipt",
-          },
-          fieldsMeta: {
-            name: { confidence: 0.6, evidence: "MelodyPlus", page: 1, uncertain: true, uncertaintyReason: "low_confidence" },
-            amountInMinorUnits: { confidence: 0.98, evidence: "139", page: 1, uncertain: false, uncertaintyReason: null },
-          },
-          modelId: "fake",
-          promptVersion: "v1",
-          confirmedSubscriptionId: null,
-          version: 1,
-          createdAt: "2026-12-17T06:05:00.000Z",
-          suggestedMatches: [],
+          id: "cand-1", kind: "new", state: "pending", serviceName: "MelodyPlus", initials: "ME", billingAccount: null,
+          sources: { ocr: 1, gmail: 0 }, evidenceCount: 1, periodCount: 1, amountInMinorUnits: 13900,
+          previousAmountInMinorUnits: null, currency: "THB", cycle: "monthly", cycleInterval: null, cycleSource: "extracted",
+          latestPaidOn: "2026-12-05", renewalDate: "2027-01-05", renewalDateSource: "estimated", trialEndDate: null,
+          missingFields: [], bulkBlockers: [], match: null, decision: null, dismissReason: null, targetSubscriptionId: null, decidedAt: null,
+          version: 1, createdAt: "2026-12-17T06:05:00.000Z", updatedAt: "2026-12-17T06:05:00.000Z",
+          evidence: [{
+            id: "src-1", sourceKind: "ocr", label: "melody.pdf", documentId: "doc-ready", emailMessageId: null,
+            occurredOn: "2026-12-05", amountInMinorUnits: 13900, currency: "THB", invoiceRef: null, status: "active",
+            countedAsPaymentOf: null,
+            fieldsMeta: {
+              name: { confidence: 0.6, evidence: "MelodyPlus", uncertain: true, uncertaintyReason: "low_confidence" },
+              amountInMinorUnits: { confidence: 0.98, evidence: "139", uncertain: false, uncertaintyReason: null },
+            },
+          }],
         }),
       });
     });
 
     await page.goto("/app/account/");
-    // L06: Account profile & reminders are immediately usable even when receipt inbox fails
+    // L06: Account profile & reminders are immediately usable even when the receipt list fails
     await expect(page.getByLabel("Account timezone")).toBeEnabled();
-    await expect(page.getByText("Couldn’t load your received documents.")).toBeVisible();
+    await openAddChooser(page);
+    await page.getByRole("button", { name: /^Scan receipt/ }).click();
+    const scan = page.getByRole("dialog", { name: "Scan receipt" });
+    await expect(scan.getByText("Couldn’t load your earlier receipts.")).toBeVisible();
 
-    // Retry inbox -> loads ready & failed rows (L08: Retry + Enter manually on failed row)
+    // Retry the list -> loads ready & failed rows (L08: Retry + Enter manually on failed row)
     failDocs = false;
-    await page.getByRole("button", { name: "Retry" }).click();
-    await expect(page.getByRole("button", { name: "Retry blurry.jpg" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Enter manually" })).toBeVisible();
+    await scan.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(scan.getByRole("button", { name: "Retry blurry.jpg" })).toBeVisible();
+    await expect(scan.getByRole("button", { name: "Enter manually" })).toBeVisible();
 
     // M12: Opening Review & save automatically focuses the first uncertain field
-    await page.getByRole("button", { name: "Review & save" }).click();
-    const dialog = page.getByRole("dialog", { name: "Review extracted bill" });
-    await expect(dialog.getByLabel("Bill or service name")).toBeFocused();
+    await scan.getByRole("button", { name: "Review & save" }).click();
+    const dialog = page.getByRole("dialog", { name: "Review receipt" });
+    await expect(dialog.getByLabel("Service")).toBeFocused();
   });
 
   test("[M03, Reduced Motion] auth step transition focuses input, accepts pasted code, and reduced motion disables shimmer", async ({
@@ -736,7 +731,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
             ocrErrorCode: null,
             ocrErrorMessage: null,
             candidateId: "cand-1",
-            candidateState: "awaiting_review",
+            candidateState: "pending",
             createdAt: "2026-12-17T06:05:00.000Z",
           },
         ]),
@@ -925,10 +920,13 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     await page.keyboard.press("Tab");
     await expect(desktopAccountBtn).toBeFocused();
 
+    // Add bill on Account opens the same overlay in place instead of leaving the page
     await desktopAddBtn.click();
-    await expect(page).toHaveURL(/\/app\/bills\/$/);
+    await page.getByRole("button", { name: /^Add manually/ }).click();
+    await expect(page).toHaveURL(/\/app\/account\/$/);
     await expect(page.getByLabel("Bill name")).toBeVisible();
     await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByLabel("Bill name")).toHaveCount(0);
     await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Schedule" }).click();
     await expect(page.getByRole("region", { name: "Monthly average" })).toContainText("฿1,738.00");
 

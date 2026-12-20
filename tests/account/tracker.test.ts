@@ -99,6 +99,7 @@ it("signs up, verifies, synchronizes two sessions, protects stale edits, and sig
     ).toBeVisible();
 
     await a.getByRole("button", { name: "Add bill" }).click();
+    await a.getByRole("button", { name: /^Add manually/ }).click();
     await a.getByLabel("Bill name").fill("Shared");
     await a.getByLabel("Amount per bill").fill("129");
     await a.getByRole("button", { name: "Save bill" }).click();
@@ -119,11 +120,13 @@ it("signs up, verifies, synchronizes two sessions, protects stale edits, and sig
     await browserExpect(a.getByLabel("Bill name")).toHaveCount(0);
 
     await b.getByRole("button", { name: "Save bill" }).click();
-    await browserExpect(b.getByRole("main").getByRole("alert")).toContainText(
+    await browserExpect(b.locator("dialog.pulse-flow").getByRole("alert")).toContainText(
       "This bill changed on another device",
     );
     await browserExpect(b.getByLabel("Amount per bill")).toHaveValue("199");
-    await b.getByRole("button", { name: "Load latest bills" }).click();
+    // The page behind is inert while the dialog is open, so the dialog offers the reload itself
+    await b.locator("dialog.pulse-flow").getByRole("button", { name: "Load latest bills" }).click();
+    await browserExpect(b.locator("dialog.pulse-flow")).toHaveCount(0);
     await browserExpect(b.locator(".billList article")).toContainText("159.00");
 
     await b.getByRole("button", { name: "Edit Shared" }).click();
@@ -188,6 +191,7 @@ it("shows loading and retry separately from an empty account and redirects to /l
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Add bill" }).click();
+    await page.getByRole("button", { name: /^Add manually/ }).click();
     await page.getByLabel("Bill name").fill("Private bill");
     await page.getByLabel("Amount per bill").fill("75");
     await page.getByRole("button", { name: "Save bill" }).click();
@@ -200,7 +204,10 @@ it("shows loading and retry separately from an empty account and redirects to /l
       ["expiry@example.test"],
     );
     await page.getByRole("button", { name: "Save bill" }).click();
-    await browserExpect(page).toHaveURL(origin + "/login/?reason=expired");
+    // The bills page is kept so sign-in can return there
+    await browserExpect(page).toHaveURL(
+      origin + "/login/?reason=expired&next=%2Fapp%2Fbills%2F",
+    );
     await browserExpect(page.getByRole("status")).toContainText("Your session expired");
     await browserExpect(
       page.getByText("Private bill", { exact: true }),
@@ -270,6 +277,7 @@ it("saves and synchronizes new billing cycles and trial dates across account ses
     await signUpAndVerify(a, "Cycle", "cycles-sync@example.test", "correct-horse");
 
     await a.getByRole("button", { name: "Add bill" }).click();
+    await a.getByRole("button", { name: /^Add manually/ }).click();
     await a.getByLabel("Bill name").fill("ค่าเทอมบัญชี");
     await a.getByLabel("Billing cycle").selectOption("custom_dates");
     await a.getByLabel("Amount (entry 1)").fill("12000");
@@ -280,6 +288,7 @@ it("saves and synchronizes new billing cycles and trial dates across account ses
     ).toContainText("฿2,000.00");
 
     await a.getByRole("button", { name: "Add bill" }).click();
+    await a.getByRole("button", { name: /^Add manually/ }).click();
     await a.getByLabel("Bill name").fill("ทดลองสตรีมมิ่ง");
     await a.getByLabel("Amount per bill").fill("349");
     await a.getByLabel("Trial end date").fill("2099-12-18");

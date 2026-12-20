@@ -6,6 +6,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
   type Ref,
@@ -18,7 +19,13 @@ import {
   saveRouteScroll,
 } from "../lib/session-cache";
 import type { AccountProfile } from "../lib/tracker-api";
+import { parseAppAction, takePendingNext, withoutActionParam } from "../lib/app-actions";
+import { AddFlowProvider } from "./add-bill-flow";
+import { useAddFlow } from "./add-flow-context";
 import { AppHeader, type AppNavTab } from "./app-header";
+import { InstallGuideProvider } from "./install-guide";
+import { hasActiveReceiptUpload } from "./receipt-scan";
+import { ReviewProvider, useReview } from "./review-center";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -27,7 +34,7 @@ export type AppHeaderSlot = {
   account: AccountProfile | null;
   onLogout?: () => void;
   busy?: boolean;
-  /** Opens the add-bill form; the trigger gets focus back when the form closes. */
+  /** Fallback when no Add a bill overlay is mounted; the header and dock open the overlay. */
   onAdd?: (trigger: HTMLButtonElement) => void;
   addButton?: Ref<HTMLButtonElement>;
   addDisabled?: boolean;
@@ -93,6 +100,13 @@ export function AppShell({ children }: { children: ReactNode }) {
     router.push("/app/bills/?add=1");
   }, [router]);
 
+  // After a Google sign-in, which always returns to /app/, continue to the remembered page.
+  useEffect(() => {
+    if (window.location.pathname !== "/app/" || window.location.search || window.location.hash) return;
+    const next = takePendingNext();
+    if (next && next !== "/app/") router.replace(next);
+  }, [router]);
+
   const setSlot = useCallback((next: AppHeaderSlot) => {
     setSlotState((prev) => ({
       ...next,
@@ -147,17 +161,91 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <AppShellContext.Provider value={ctxValue}>
-      <AppHeader
-        account={slot.account}
-        onLogout={slot.onLogout ?? (() => {})}
-        busy={slot.busy}
-        activeNav={activeNav}
-        onAdd={slot.onAdd ?? handleFallbackAdd}
-        addButton={slot.addButton}
-        addDisabled={slot.addDisabled}
-        authError={slot.authError}
-      />
-      {children}
+      <ReviewProvider enabled={Boolean(slot.account)}>
+        <AddFlowProvider account={slot.account} pathname={pathname}>
+          <ShellChrome pathname={pathname} account={slot.account}>
+            <AppHeader
+              account={slot.account}
+              onLogout={slot.onLogout ?? (() => {})}
+              busy={slot.busy}
+              activeNav={activeNav}
+              onAdd={slot.onAdd ?? handleFallbackAdd}
+              addButton={slot.addButton}
+              addDisabled={slot.addDisabled}
+              authError={slot.authError}
+            />
+            {children}
+          </ShellChrome>
+        </AddFlowProvider>
+      </ReviewProvider>
     </AppShellContext.Provider>
+  );
+}
+
+/** Auth callbacks and other one-time links that a guide must not interrupt. */
+function hasPendingCallback(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  return params.has("action") || params.has("gmail") || params.has("error") || params.has("add");
+}
+
+function isTyping(): boolean {
+  const active = document.activeElement as HTMLElement | null;
+  if (!active || active === document.body) return false;
+  if (active.isContentEditable) return true;
+  if (active.tagName === "TEXTAREA" || active.tagName === "SELECT") return true;
+  if (active.tagName === "INPUT") {
+    const type = (active as HTMLInputElement).type;
+    return !["checkbox", "radio", "button", "submit", "reset", "file"].includes(type);
+  }
+  return false;
+}
+
+/**
+ * Runs a Home Screen quick action once the signed-in shell is ready, then removes it from the
+ * address, and hosts the install guide so it never opens over another flow.
+ */
+function ShellChrome({
+  pathname,
+  account,
+  children,
+}: {
+  pathname: string | null;
+  account: AccountProfile | null;
+  children: ReactNode;
+}) {
+  const addFlow = useAddFlow();
+  const review = useReview();
+  const addFlowRef = useRef(addFlow);
+  addFlowRef.current = addFlow;
+  const actionHandled = useRef(false);
+
+  useEffect(() => {
+    if (!account || !addFlow?.available || !review || actionHandled.current) return;
+    const { pathname: path, search, hash } = window.location;
+    const action = parseAppAction(search);
+    const cleaned = withoutActionParam(path, search, hash);
+    if (cleaned !== null) {
+      // Remove the parameter first, so refresh, Back or closing never runs it again.
+      window.history.replaceState(window.history.state, "", cleaned);
+    }
+    actionHandled.current = true;
+    if (!action) return;
+    if (action === "add") addFlow.openChooser(null);
+    else if (action === "scan") addFlow.openStep("scan", null);
+    else if (action === "review") review.open({ tab: "pending" });
+  }, [account, addFlow, review]);
+
+  const isBusy = useCallback(() => {
+    if (addFlowRef.current?.busy) return true;
+    if (hasActiveReceiptUpload()) return true;
+    if (document.querySelector("dialog[open]")) return true;
+    if (hasPendingCallback()) return true;
+    return isTyping();
+  }, []);
+
+  return (
+    <InstallGuideProvider enabled={Boolean(account)} pathname={pathname} isBusy={isBusy}>
+      {children}
+    </InstallGuideProvider>
   );
 }

@@ -31,6 +31,8 @@ export interface PaymentRecord {
   amountInMinorUnits: number;
   currency: "THB" | "USD";
   createdAt: string;
+  /** Receipts and emails that prove this payment; one payment however many sources. */
+  evidence?: { ocr: number; gmail: number };
 }
 
 type PrefetchedMeResult =
@@ -158,6 +160,8 @@ export type ApiSubscriptionRow = {
   installmentsPaid?: number | null;
   variableRecentAmounts?: number[] | null;
   customDates?: CustomDueDate[] | null;
+  status?: "active" | "paused" | "cancelled" | "expired";
+  billingAccount?: string | null;
   version?: number;
 };
 
@@ -195,6 +199,8 @@ export function accountBill(row: ApiSubscriptionRow): TrackerBill {
       ? { variableRecentAmounts: row.variableRecentAmounts }
       : {}),
     ...(row.customDates?.length ? { customDates: row.customDates } : {}),
+    ...(row.status ? { status: row.status } : {}),
+    ...(row.billingAccount ? { billingAccount: row.billingAccount } : {}),
     ...(row.nextBillingDateSource !== undefined
       ? { nextBillingDateSource: row.nextBillingDateSource }
       : {}),

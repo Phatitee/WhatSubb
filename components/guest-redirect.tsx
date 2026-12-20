@@ -1,6 +1,7 @@
 "use client";
 import { useEffect } from "react";
 import { api } from "../lib/tracker-api";
+import { safeAppPath } from "../lib/app-actions";
 
 export function GuestRedirect() {
   useEffect(() => {
@@ -10,7 +11,8 @@ export function GuestRedirect() {
         const res = await api("/me");
         const me = (await res.json()) as { id?: string; email?: string };
         if (active && me.id && me.email) {
-          window.location.replace("/app/");
+          const next = safeAppPath(new URLSearchParams(window.location.search).get("next"));
+          window.location.replace(next ?? "/app/");
         }
       } catch {
         // Stay on guest page when unauthenticated or offline.

@@ -211,18 +211,26 @@ export class PaymentsController {
   async list(
     @Req() req: Request,
     @Param("id", ParseUUIDPipe) id: string,
-  ): Promise<PaymentRow[]> {
+  ): Promise<(PaymentRow & { evidence?: { ocr: number; gmail: number } })[]> {
     const account = await this.identity.account(req);
     // Verify ownership (404 if not owned by this account)
     await loadOwnedSubscription(this.options.pool, account.id, id);
-    const { rows } = await this.options.pool.query<PaymentDbRow>(
-      `SELECT ${paymentSelect}
+    const { rows } = await this.options.pool.query<PaymentDbRow & { ocrCount: number; gmailCount: number }>(
+      `SELECT ${paymentSelect},
+              (SELECT count(*)::int FROM detection_sources d
+                WHERE d.account_id = payments.account_id AND d.payment_id = payments.id AND d.source_kind = 'ocr') AS "ocrCount",
+              (SELECT count(*)::int FROM detection_sources d
+                WHERE d.account_id = payments.account_id AND d.payment_id = payments.id AND d.source_kind = 'gmail') AS "gmailCount"
        FROM payments
        WHERE account_id = $1 AND subscription_id = $2
        ORDER BY created_at DESC, id DESC`,
       [account.id, id],
     );
-    return rows.map(toPublicPayment);
+    // One record per actual payment; evidence lists every receipt and email that proves it.
+    return rows.map((row) => ({
+      ...toPublicPayment(row),
+      ...(row.ocrCount || row.gmailCount ? { evidence: { ocr: row.ocrCount, gmail: row.gmailCount } } : {}),
+    }));
   }
 
   @Post()

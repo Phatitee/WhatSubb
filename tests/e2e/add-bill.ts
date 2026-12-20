@@ -1,17 +1,29 @@
-import type { Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /** Below 960px the app shows the bottom dock, whose center + button holds Add bill. */
 export function isDockLayout(page: Page): boolean {
   return (page.viewportSize()?.width ?? 1280) < 960;
 }
 
-/**
- * Opens the manual add-bill form. On desktop the header Add bill button opens it directly;
- * in the mobile dock the + button opens a menu first, where "Enter bill details" opens the form.
- */
-export async function openManualAddBill(page: Page): Promise<void> {
+/** The shared Add a bill overlay. */
+export function addBillDialog(page: Page) {
+  return page.getByRole("dialog", { name: /Add a bill|Add manually|Edit bill|Scan receipt|Find in Gmail|Review receipt/ });
+}
+
+/** Waits for the overlay's entrance animation, so its box is final before measuring. */
+export async function settled(locator: Locator): Promise<void> {
+  await locator.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined))));
+}
+
+/** Opens the Add a bill chooser from the header button (desktop) or the dock's + (mobile). */
+export async function openAddChooser(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Add bill" }).click();
-  if (isDockLayout(page)) {
-    await page.getByRole("menuitem", { name: /Enter bill details/ }).click();
-  }
+  await expect(page.getByRole("dialog", { name: "Add a bill" })).toBeVisible();
+}
+
+/** Opens the manual bill form: Add bill, then "Add manually" in the chooser. */
+export async function openManualAddBill(page: Page): Promise<void> {
+  await openAddChooser(page);
+  await page.getByRole("button", { name: /^Add manually/ }).click();
+  await expect(page.getByRole("dialog", { name: "Add manually" })).toBeVisible();
 }

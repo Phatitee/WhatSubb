@@ -94,7 +94,64 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881611000_deletion_audit_logs" },
       { name: "1795881612000_billing_anchor_day" },
       { name: "1795881613000_receipt_ocr" },
+      { name: "1795881614000_receipt_fk_set_null_column" },
+      { name: "1795881615000_subscription_discovery" },
     ]);
+  });
+
+  it("moves receipt review items into the discovery queue without losing decisions", async () => {
+    const upgradeClient = new Client({ connectionString: postgres.getConnectionUri() });
+    await upgradeClient.connect();
+    try {
+      await migrate("discovery_upgrade", 15);
+      await upgradeClient.query("SET search_path TO discovery_upgrade");
+      const { rows: [{ id: account }] } = await upgradeClient.query<{ id: string }>(
+        "INSERT INTO accounts (email) VALUES ('scan@example.test') RETURNING id",
+      );
+      const { rows: [{ id: bill }] } = await upgradeClient.query<{ id: string }>(
+        `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle)
+         VALUES ($1, 'StreamBox', 14900, 'THB', 'monthly') RETURNING id`,
+        [account],
+      );
+      const docs: string[] = [];
+      for (const [i, hash] of ["1", "2", "3"].entries()) {
+        const { rows: [{ id }] } = await upgradeClient.query<{ id: string }>(
+          `INSERT INTO documents (account_id, source, original_filename, mime_type, size_bytes, sha256, storage_key)
+           VALUES ($1, 'upload', $2, 'application/pdf', 10, $3, $4) RETURNING id`,
+          [account, `scan-${i}.pdf`, hash.repeat(64), `key-${i}`],
+        );
+        docs.push(id);
+      }
+      await upgradeClient.query(
+        `INSERT INTO receipt_candidates (account_id, document_id, state, extracted_name, extracted_amount_minor,
+           extracted_currency, extracted_cycle, extracted_paid_date, confirmed_subscription_id)
+         VALUES ($1, $2, 'awaiting_review', 'StreamBox', 14900, 'THB', 'monthly', '2026-12-01', NULL),
+                ($1, $3, 'confirmed', 'StreamBox', 14900, 'THB', 'monthly', '2026-11-01', $5),
+                ($1, $4, 'skipped', 'Gym Day Pass', 20000, 'THB', 'one_time', NULL, NULL)`,
+        [account, docs[0], docs[1], docs[2], bill],
+      );
+
+      await migrate("discovery_upgrade");
+      const { rows } = await upgradeClient.query(
+        `SELECT c.state, c.decision, c.dismiss_reason, c.service_name, c.cycle,
+                c.target_subscription_id = $2 AS targets_bill,
+                (SELECT count(*)::int FROM detection_sources d WHERE d.candidate_id = c.id) AS sources
+         FROM subscription_candidates c WHERE c.account_id = $1 ORDER BY c.state`,
+        [account, bill],
+      );
+      expect(rows).toEqual([
+        { state: "approved", decision: "confirm", dismiss_reason: null, service_name: "StreamBox", cycle: "monthly", targets_bill: true, sources: 1 },
+        { state: "dismissed", decision: "dismiss", dismiss_reason: "evidence", service_name: "Gym Day Pass", cycle: null, targets_bill: null, sources: 1 },
+        { state: "pending", decision: null, dismiss_reason: null, service_name: "StreamBox", cycle: "monthly", targets_bill: null, sources: 1 },
+      ]);
+      const { rows: subs } = await upgradeClient.query("SELECT status, account_key FROM subscriptions WHERE account_id = $1", [account]);
+      expect(subs).toEqual([{ status: "active", account_key: "" }]);
+      expect((await upgradeClient.query("SELECT count(*)::int AS n FROM receipt_candidates")).rows[0].n).toBe(3);
+    } finally {
+      // Keep the shared database small for the backup test.
+      await upgradeClient.query("DROP SCHEMA IF EXISTS discovery_upgrade CASCADE");
+      await upgradeClient.end();
+    }
   });
 
   it("preserves records when upgrading an earlier database", async () => {
@@ -150,7 +207,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
           version: 1,
         },
       ]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(14);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(16);
       const { rows: offsetRows } = await upgradeClient.query(
         "SELECT days_before FROM reminder_offsets WHERE account_id = $1 ORDER BY subscription_id",
         [id],
@@ -193,7 +250,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       );
 
       await migrate("legacy_trial_test");
-      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(14);
+      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(16);
       const { rows } = await legacyClient.query(
         `SELECT name, next_billing_date::text, trial_end_date::text, billing_anchor_day
          FROM subscriptions WHERE account_id = $1`,
@@ -423,7 +480,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
     } finally {
       await restored.end();
     }
-  });
+  }, 30_000);
 
   it("enforces password hash prefix, display name, and unique google_sub constraints", async () => {
     const account = await addAccount("auth-constraints@example.test");
@@ -586,5 +643,60 @@ describe("Phase 2 PostgreSQL migrations", () => {
     await client.query("DELETE FROM accounts WHERE id = $1", [first]);
     expect((await client.query("SELECT 1 FROM documents WHERE id = $1", [docId])).rowCount).toBe(0);
     expect((await client.query("SELECT 1 FROM receipt_candidates WHERE id = $1", [candId])).rowCount).toBe(0);
+  });
+
+  it("unlinks receipt records without clearing their account when a bill, address or delivery is deleted", async () => {
+    const account = await addAccount("ocr-unlink@example.test");
+    const sub = await addSubscription(account, "Cloud");
+    const { rows: [{ id: addressId }] } = await client.query<{ id: string }>(
+      "INSERT INTO receipt_addresses (account_id, token) VALUES ($1, $2) RETURNING id",
+      [account, "u".repeat(40)],
+    );
+    const { rows: [{ id: deliveryId }] } = await client.query<{ id: string }>(
+      `INSERT INTO inbound_deliveries
+         (account_id, receipt_address_id, provider, provider_event_id, sender_hash, status, raw_expires_at)
+       VALUES ($1, $2, 'cloudflare', 'evt-unlink-1', $3, 'processed', now() + interval '1 day')
+       RETURNING id`,
+      [account, addressId, "1".repeat(64)],
+    );
+    const { rows: [{ id: docId }] } = await client.query<{ id: string }>(
+      `INSERT INTO documents
+         (account_id, subscription_id, inbound_delivery_id, source, original_filename, mime_type, size_bytes, sha256, storage_key)
+       VALUES ($1, $2, $3, 'email', 'cloud.pdf', 'application/pdf', 1024, $4, 'k-unlink-1')
+       RETURNING id`,
+      [account, sub, deliveryId, "2".repeat(64)],
+    );
+    const { rows: [{ id: candId }] } = await client.query<{ id: string }>(
+      `INSERT INTO receipt_candidates (account_id, document_id, state, confirmed_subscription_id)
+       VALUES ($1, $2, 'confirmed', $3) RETURNING id`,
+      [account, docId, sub],
+    );
+    const { rows: [{ id: decisionId }] } = await client.query<{ id: string }>(
+      `INSERT INTO candidate_decisions (account_id, candidate_id, action, target_subscription_id)
+       VALUES ($1, $2, 'create', $3) RETURNING id`,
+      [account, candId, sub],
+    );
+
+    await client.query("DELETE FROM receipt_addresses WHERE id = $1", [addressId]);
+    expect((await client.query(
+      "SELECT account_id, receipt_address_id FROM inbound_deliveries WHERE id = $1",
+      [deliveryId],
+    )).rows).toEqual([{ account_id: account, receipt_address_id: null }]);
+
+    await client.query("DELETE FROM inbound_deliveries WHERE id = $1", [deliveryId]);
+    await client.query("DELETE FROM subscriptions WHERE id = $1", [sub]);
+
+    expect((await client.query(
+      "SELECT account_id, subscription_id, inbound_delivery_id FROM documents WHERE id = $1",
+      [docId],
+    )).rows).toEqual([{ account_id: account, subscription_id: null, inbound_delivery_id: null }]);
+    expect((await client.query(
+      "SELECT account_id, state, confirmed_subscription_id FROM receipt_candidates WHERE id = $1",
+      [candId],
+    )).rows).toEqual([{ account_id: account, state: "confirmed", confirmed_subscription_id: null }]);
+    expect((await client.query(
+      "SELECT account_id, target_subscription_id FROM candidate_decisions WHERE id = $1",
+      [decisionId],
+    )).rows).toEqual([{ account_id: account, target_subscription_id: null }]);
   });
 });

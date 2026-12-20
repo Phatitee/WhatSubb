@@ -23,9 +23,11 @@ import {
   type CustomDueDate,
 } from "../lib/bills";
 import { billCategoryLabel } from "../lib/dashboard";
+import { reviewApi, type PossibleDuplicate, type ReviewCandidate } from "../lib/review-api";
 import type { TrackerBill } from "../lib/tracker-api";
-import { ReceiptEntry } from "./receipt-entry";
-import { BillLogo } from "./bill-dashboard";
+import { normalizeMerchantKey } from "../lib/discovery";
+import { useReview } from "./review-center";
+import { BillLogo, billMoney } from "./bill-dashboard";
 import { ActionLabel, prefersReducedMotion } from "./loading-ui";
 
 const CYCLE_OPTIONS: { value: BillingCycle; label: string }[] = [
@@ -142,6 +144,9 @@ export function BillForm({
   onError,
   onCancel,
   onSubmit,
+  existingBills = [],
+  onDirtyChange,
+  onLoadLatest,
 }: {
   starter?: Starter;
   editing: TrackerBill | null;
@@ -151,8 +156,21 @@ export function BillForm({
   nameInput: RefObject<HTMLInputElement | null>;
   onError: (message: string) => void;
   onCancel: () => void;
-  onSubmit: (item: Bill) => Promise<void>;
+  onSubmit: (item: Bill, options?: { linkCandidateIds?: string[] }) => Promise<void>;
+  /** Bills already loaded, so a duplicate check only goes to the server when one could exist. */
+  existingBills?: readonly Pick<Bill, "name" | "currency">[];
+  /** Reports the first change, so closing a changed draft can ask first. */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** Offered beside the error when the bill changed elsewhere, so the latest bills are one tap away. */
+  onLoadLatest?: () => void;
 }) {
+  const dirtyRef = useRef(false);
+  const markDirty = () => {
+    if (dirtyRef.current) return;
+    dirtyRef.current = true;
+    onDirtyChange?.(true);
+  };
+  const review = useReview();
   const template = !editing && starter ? QUICK_TEMPLATES.find(t => t.name === starter) : undefined;
   const [name, setName] = useState(editing?.name ?? template?.name ?? "");
   const [category, setCategory] = useState<BillCategory>(
@@ -227,6 +245,7 @@ export function BillForm({
         : logoMode;
 
   function applyTemplate(tpl: (typeof QUICK_TEMPLATES)[number]) {
+    markDirty();
     setName(tpl.name);
     setAmount(tpl.amount);
     setCurrency(tpl.currency);
@@ -304,6 +323,14 @@ export function BillForm({
     const minor = parseAmountToMinorUnits(row.amount);
     return minor ? sum + minor : sum;
   }, 0);
+
+  const [status, setStatus] = useState<NonNullable<Bill["status"]>>(editing?.status ?? "active");
+  const [duplicateCheck, setDuplicateCheck] = useState<{
+    subscriptions: PossibleDuplicate[];
+    candidates: ReviewCandidate[];
+    key: string;
+  } | null>(null);
+  const [linkIds, setLinkIds] = useState<string[]>([]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -460,16 +487,47 @@ export function BillForm({
       return;
     }
 
-    await onSubmit(item);
+    if (editing) {
+      await onSubmit({ ...item, status });
+      return;
+    }
+
+    // Before saving a new bill, look for one already tracked and for matching items in
+    // Pending Review, so both can be resolved in one step.
+    const checkKey = `${trimmedName.toLowerCase()}|${currency}`;
+    const nameKey = normalizeMerchantKey(trimmedName);
+    const mayDuplicate =
+      (review?.summary?.pendingCount ?? 0) > 0 ||
+      existingBills.some((b) => b.currency === currency && normalizeMerchantKey(b.name) === nameKey);
+    if (mayDuplicate && duplicateCheck?.key !== checkKey) {
+      try {
+        const found = await reviewApi.duplicates({ name: trimmedName, currency });
+        if (found.subscriptions.length || found.candidates.length) {
+          setDuplicateCheck({ ...found, key: checkKey });
+          setLinkIds(found.candidates.map((c) => c.id));
+          return;
+        }
+      } catch {
+        // The check is advisory. The server still validates the bill itself.
+      }
+    }
+    await onSubmit(item, { linkCandidateIds: duplicateCheck?.key === checkKey ? linkIds : [] });
   }
 
   return (
-    <form className="pulse-form-card" onSubmit={handleSubmit}>
+    <form
+      className="pulse-form-card"
+      onSubmit={handleSubmit}
+      onInput={markDirty}
+      onChange={markDirty}
+    >
       <div className="pulse-form-head">
         <h2>{editing ? "Edit recurring bill" : "Add recurring bill"}</h2>
-        {editing
-          ? <p>Update billing amount, schedule, or reminder timing.</p>
-          : <ReceiptEntry onManual={() => nameInput.current?.focus()} />}
+        <p>
+          {editing
+            ? "Update billing amount, schedule, or reminder timing."
+            : "Pick a template or enter your billing details."}
+        </p>
       </div>
 
       {!editing && (
@@ -859,10 +917,66 @@ export function BillForm({
         </details>
       </div>
 
+      {editing && (
+        <label className="pulse-field" style={{ marginTop: 14 }}>
+          <span>Tracking status</span>
+          <select className="pulse-select" name="status" value={status} onChange={(event) => setStatus(event.target.value as NonNullable<Bill["status"]>)}>
+            <option value="active">Active</option>
+            <option value="paused">Paused</option>
+            <option value="cancelled">Cancelled</option>
+            <option value="expired">Expired</option>
+          </select>
+          <small className="pulse-field-hint">
+            Only active bills count toward totals and reminders. Changing this only changes what WhatSubb tracks; your agreement with the provider stays as it is.
+          </small>
+        </label>
+      )}
+
+      {duplicateCheck && (
+        <div role="alert" className="pulse-banner pulse-banner-notice pulse-dup-check" style={{ marginTop: 14 }}>
+          {duplicateCheck.subscriptions.length > 0 && (
+            <p>
+              You already track {duplicateCheck.subscriptions.map((d) => `${d.name} (${billMoney(d.amountInMinorUnits, d.currency)})`).join(", ")}.
+              Save again only if this is a separate contract.
+            </p>
+          )}
+          {duplicateCheck.candidates.length > 0 && (
+            <fieldset className="pulse-fieldset">
+              <legend>Also resolve from Pending Review</legend>
+              {duplicateCheck.candidates.map((c) => (
+                <label key={c.id} className="pulse-check-label">
+                  <input
+                    type="checkbox"
+                    checked={linkIds.includes(c.id)}
+                    onChange={(e) => setLinkIds((prev) => (e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id)))}
+                  />
+                  <span>
+                    Link {c.serviceName ?? "this item"}
+                    {c.amountInMinorUnits !== null && c.currency ? ` · ${billMoney(c.amountInMinorUnits, c.currency)}` : ""}
+                    {c.billingAccount ? ` · ${c.billingAccount}` : ""} and its {c.evidenceCount} piece{c.evidenceCount === 1 ? "" : "s"} of evidence to this bill
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+          <p className="pulse-field-hint">Select Save bill again to continue.</p>
+        </div>
+      )}
+
       {error && (
         <p role="alert" className="pulse-banner pulse-banner-alert" style={{ marginTop: 14, marginBottom: 0 }}>
           {error}
         </p>
+      )}
+      {stale && onLoadLatest && (
+        <button
+          type="button"
+          className="pulse-btn pulse-btn-surface"
+          style={{ marginTop: 10 }}
+          onClick={onLoadLatest}
+        >
+          Load latest bills
+        </button>
       )}
 
       <div className="pulse-form-actions">
