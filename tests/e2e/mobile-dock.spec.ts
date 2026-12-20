@@ -56,47 +56,135 @@ test.describe("Mobile dock with icon tabs and a center Add bill button", () => {
     await expect(dock.getByRole("link", { name: "Calendar" })).toHaveAttribute("aria-current", "page");
   });
 
-  test("+ opens the Add a bill sheet, which Escape and Close dismiss and a tab switch never leaves behind", async ({ page }) => {
+  test("+ opens a compact menu just above it, which Escape, the + and an outside tap dismiss", async ({ page }) => {
     await mockSignedIn(page);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/bills/");
     const dock = page.getByRole("navigation", { name: "Mobile navigation" });
     const add = dock.getByRole("button", { name: "Add bill" });
-    const sheet = page.getByRole("dialog", { name: "Add a bill" });
+    const menu = page.getByRole("dialog", { name: "Add a bill" });
+    const dockBefore = (await dock.boundingBox())!;
+    const plus = (await add.boundingBox())!;
+    const scrollBefore = await page.evaluate(() => window.scrollY);
 
     await expect(add).toHaveAttribute("aria-haspopup", "dialog");
     await add.click();
-    await expect(sheet).toBeVisible();
-    await settled(sheet);
-    await expect(sheet.getByRole("button")).toHaveText([
-      "",
+    await expect(menu).toBeVisible();
+
+    // The original 160 ms entrance on the card: fade in, scale up from 0.97, rise 6 px.
+    const motion = await menu.evaluate((dialog) => {
+      const card = dialog.querySelector(".pulse-flow-sheet")!;
+      const style = getComputedStyle(card);
+      return {
+        dialogAnimation: getComputedStyle(dialog).animationName,
+        name: style.animationName,
+        duration: style.animationDuration,
+        // Grows from the bottom edge, toward the +
+        originAtBottom: Math.abs(parseFloat(style.transformOrigin.split(" ")[1]) - (card as HTMLElement).offsetHeight) <= 1,
+      };
+    });
+    expect(motion).toEqual({ dialogAnimation: "none", name: "pulse-dock-chooser-in", duration: "0.16s", originAtBottom: true });
+    const keyframes = await menu.evaluate((dialog) => {
+      const [animation] = dialog.querySelector(".pulse-flow-sheet")!.getAnimations();
+      return (animation.effect as KeyframeEffect).getKeyframes().map((k) => ({ opacity: k.opacity, transform: k.transform }));
+    });
+    expect(keyframes[0]).toEqual({ opacity: "0", transform: "translateY(6px) scale(0.97)" });
+    expect(keyframes[keyframes.length - 1]).toEqual({ opacity: "1", transform: "none" });
+    await settled(menu);
+
+    // Every option, in order, with nothing added or removed
+    await expect(menu.locator(".pulse-flow-choice")).toHaveText([
       /Add manually.*Enter your bill details\./,
       /Scan receipt.*Take a photo or upload a receipt\./,
       /Find in Gmail.*Find recurring bills in your inbox\./,
     ]);
-    await expect(sheet.getByRole("button", { name: "Back" })).toHaveCount(0);
-    // A compact sheet from the bottom edge, drawn over the dock
-    const box = (await sheet.boundingBox())!;
-    expect(Math.round(box.y + box.height)).toBe(844);
-    expect(box.height).toBeLessThan(844 * 0.75);
-    expect(box.x).toBe(0);
-    expect(Math.round(box.width)).toBe(await page.evaluate(() => document.documentElement.clientWidth));
+    await expect(menu.getByRole("button", { name: "Back" })).toHaveCount(0);
+
+    // Compact, horizontally centered on the +, ending just above it; the dock and page hold still
+    const box = (await menu.boundingBox())!;
+    expect(Math.round(box.width)).toBe(300);
+    expect(Math.abs(box.x + box.width / 2 - (plus.x + plus.width / 2))).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.y + box.height - (plus.y - 16))).toBeLessThanOrEqual(1);
+    expect(box.height).toBeLessThan(844 * 0.5);
+    expect(await dock.boundingBox()).toEqual(dockBefore);
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
+    // The menu's close control sits exactly over the + in its open state
+    const close = menu.getByRole("button", { name: "Close" });
+    const closeBox = (await close.boundingBox())!;
+    expect(Math.abs(closeBox.x - plus.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(closeBox.y - plus.y)).toBeLessThanOrEqual(1);
 
     // Keyboard: focus starts on the first row, Escape closes and returns focus to +
-    await expect(sheet.getByRole("button", { name: /^Add manually/ })).toBeFocused();
+    await expect(menu.getByRole("button", { name: /^Add manually/ })).toBeFocused();
     await page.keyboard.press("Escape");
-    await expect(sheet).toHaveCount(0);
+    await expect(menu).toHaveCount(0);
     await expect(add).toBeFocused();
 
-    // Close works too
+    // Tapping the + again closes it
     await add.click();
-    await sheet.getByRole("button", { name: "Close" }).click();
-    await expect(sheet).toHaveCount(0);
+    await expect(menu).toBeVisible();
+    await page.mouse.click(plus.x + plus.width / 2, plus.y + plus.height / 2);
+    await expect(menu).toHaveCount(0);
+    await expect(add).toBeFocused();
 
-    // Tabs stay where they were and still navigate after the sheet closes
+    // A tap outside closes it too
+    await add.click();
+    await expect(menu).toBeVisible();
+    await page.mouse.click(20, 120);
+    await expect(menu).toHaveCount(0);
+
+    // Tabs stay where they were and still navigate after the menu closes
     await dock.getByRole("link", { name: "Calendar" }).click();
     await expect(page).toHaveURL(/\/app\/calendar\/$/);
-    await expect(sheet).toHaveCount(0);
+    await expect(menu).toHaveCount(0);
+  });
+
+  test("each menu option opens its own flow once and the menu closes", async ({ page }) => {
+    await mockSignedIn(page);
+    await page.route("**/api/v1/email-accounts", (route) => route.fulfill({ json: { gmailAvailable: true, accounts: [] } }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/app/bills/");
+    const add = page.getByRole("navigation", { name: "Mobile navigation" }).getByRole("button", { name: "Add bill" });
+    const flows: [RegExp, string][] = [
+      [/^Add manually/, "Add manually"],
+      [/^Scan receipt/, "Scan receipt"],
+      [/^Find in Gmail/, "Find in Gmail"],
+    ];
+    for (const [option, title] of flows) {
+      await add.click();
+      await page.getByRole("button", { name: option }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(1);
+      const step = page.getByRole("dialog", { name: title });
+      await expect(step).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "Add a bill" })).toHaveCount(0);
+      // The chosen step fills the screen; the floating menu is gone
+      await settled(step);
+      expect(await step.getAttribute("data-anchor")).toBeNull();
+      expect(Math.round((await step.boundingBox())!.height)).toBe(844);
+      // Focus moved into the new step
+      expect(await step.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+      if (title === "Add manually") await expect(page.getByLabel("Bill name")).toBeFocused();
+      await step.getByRole("button", { name: "Close" }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(add).toBeFocused();
+    }
+  });
+
+  test("reduced motion shows the menu without animation", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mockSignedIn(page);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto("/app/bills/");
+    const add = page.getByRole("navigation", { name: "Mobile navigation" }).getByRole("button", { name: "Add bill" });
+    await add.click();
+    const menu = page.getByRole("dialog", { name: "Add a bill" });
+    await expect(menu).toBeVisible();
+    expect(await menu.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+    // At 320 px the menu keeps 10 px from each edge
+    const box = (await menu.boundingBox())!;
+    expect(Math.round(box.x)).toBe(10);
+    expect(Math.round(box.width)).toBe(300);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   });
 
   test("Add manually opens a full-screen step; Back keeps the draft and Cancel returns focus to +", async ({ page }) => {
