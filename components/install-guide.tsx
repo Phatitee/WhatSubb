@@ -653,7 +653,6 @@ function GuideArt({ kind, info }: { kind: GuideIllustration; info: BrowserInfo }
             </div>
             <Filler width="50%" />
           </div>
-          <p className="pulse-art-caption">Older versions: Install app, or Add to Home screen</p>
         </div>
       );
     }
