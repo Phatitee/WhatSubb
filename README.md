@@ -59,8 +59,11 @@ All routes below are under `/api/v1`. Requests that change data must send an `Or
 |---|---|
 | `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET` | Google OAuth client with the Gmail read-only scope. Falls back to `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Add `<WEB_ORIGIN>/api/v1/email-accounts/gmail/callback` as a redirect URI. |
 | `EMAIL_TOKEN_ENCRYPTION_KEY` | 32 random bytes in base64 (`openssl rand -base64 32`). Refresh tokens are stored encrypted with AES-256-GCM. Gmail stays off until this and the OAuth client are set. Rotating it requires reconnecting mailboxes. |
+| `GMAIL_OAUTH_TESTING=1` | The Google OAuth app is in Testing. Account explains that only invited Google accounts can connect and that Google asks testers to reconnect every seven days. |
 | `GMAIL_PROVIDER=fixture` | Synthetic mailbox for local development. Ignored when `NODE_ENV=production` or on Render. |
 | `DISCOVERY_WORKER_ENABLED` and `DISCOVERY_POLL_MS` | The API resumes receipt scans and Gmail syncs left unfinished by a restart every 30 seconds by default. Set `DISCOVERY_WORKER_ENABLED=0` to turn this off. |
+
+To let invited testers use Gmail sync from a separate Google Cloud project in Testing, follow [Gmail sync for invited testers](docs/gmail-testing-setup.md). When a setting is missing or invalid, Gmail stays off, the rest of the app keeps working, and the API logs the setting names (never values) at start-up.
 
 Gmail sync reads 90 days of mail first and can be extended to 12 months. Only successful payments become Pending Review cards. Nothing becomes an active subscription until the user confirms it, and email bodies, receipt images and tokens are never logged.
 

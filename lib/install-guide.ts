@@ -207,13 +207,25 @@ export function guideKind(info: BrowserInfo): GuideKind {
   return "desktop";
 }
 
-export type GuideIllustration = "home" | "share" | "share-sheet" | "add" | "menu" | "menu-install" | "confirm" | "open-safari";
+export type GuideIllustration =
+  | "home"
+  | "share"
+  | "page-menu"
+  | "menu-share"
+  | "share-sheet"
+  | "add"
+  | "menu"
+  | "menu-install"
+  | "confirm"
+  | "open-safari";
 
 export type GuideSlide = {
   id: string;
   heading: string;
   body: string[];
   illustration: GuideIllustration;
+  /** Describes the illustration for screen readers: the same action the text asks for. */
+  art: string;
   primary: string;
 };
 
@@ -222,6 +234,7 @@ const INTRO: GuideSlide = {
   heading: "Keep WhatSubb on your Home Screen",
   body: ["Open your bills in one tap, like any other app on your phone."],
   illustration: "home",
+  art: "Example: the WhatSubb icon on a phone’s Home Screen",
   primary: "Show me how",
 };
 
@@ -229,36 +242,50 @@ const INTRO: GuideSlide = {
 export function guideSlides(info: BrowserInfo): GuideSlide[] {
   const kind = guideKind(info);
   if (kind === "ios-safari") {
+    // Apple's steps: Page Menu (More on some versions) then Share, or Share straight from the
+    // toolbar when the tab bar sits at the top or bottom; scroll to Add to Home Screen (Edit
+    // Actions adds it when missing); leave Open as Web App on; tap Add.
     return [
       INTRO,
       {
-        id: "share",
-        heading: "Open Share",
+        id: "page-menu",
+        heading: "Open Safari’s menu",
         body: [
-          "Tap the Share button in Safari’s toolbar. It is a square with an arrow pointing up.",
-          "Don’t see it? Tap the Page Menu button (three dots or the tab menu) first, then Share.",
+          "Tap the Page Menu button (…) beside the address bar. Some versions call it More.",
+          "Share button already in your toolbar at the top or bottom? Tap it and skip the next step.",
         ],
-        illustration: "share",
+        illustration: "page-menu",
+        art: "Example: the Page Menu button (…) highlighted beside Safari’s address bar, or the Share button in the toolbar",
+        primary: "Next",
+      },
+      {
+        id: "share",
+        heading: "Tap Share",
+        body: ["In the menu that opens, tap Share. Its icon is a square with an arrow pointing up."],
+        illustration: "menu-share",
+        art: "Example: Share highlighted in Safari’s Page Menu",
         primary: "Next",
       },
       {
         id: "add-to-home",
-        heading: "Choose Add to Home Screen",
+        heading: "Scroll to Add to Home Screen",
         body: [
           "In the Share sheet, scroll down and tap Add to Home Screen.",
-          "Not in the list? Scroll to the bottom, tap Edit Actions, and add it.",
+          "Not in the list? Scroll to the bottom, tap Edit Actions, and add Add to Home Screen.",
         ],
         illustration: "share-sheet",
+        art: "Example: Add to Home Screen highlighted lower down in the Share sheet, with Edit Actions at the bottom",
         primary: "Next",
       },
       {
         id: "confirm",
-        heading: "Tap Add",
+        heading: "Turn on Open as Web App, then tap Add",
         body: [
-          "If you see Open as Web App, leave it on, then tap Add in the top corner.",
-          "WhatSubb then appears on your Home Screen. Tap the new icon to open your bills.",
+          "If you see Open as Web App, turn it on so WhatSubb opens in its own window.",
+          "Tap Add in the top corner. Then tap the new WhatSubb icon on your Home Screen.",
         ],
         illustration: "add",
+        art: "Example: Open as Web App switched on and the Add button highlighted",
         primary: "Got it",
       },
     ];
@@ -275,6 +302,7 @@ export function guideSlides(info: BrowserInfo): GuideSlide[] {
             "Use its menu to choose Open in Safari, or copy the address and paste it into Safari.",
           ],
           illustration: "open-safari",
+          art: "Example: Open in Safari highlighted in the browser menu",
           primary: "Next",
         },
         {
@@ -282,6 +310,7 @@ export function guideSlides(info: BrowserInfo): GuideSlide[] {
           heading: "Choose Add to Home Screen",
           body: ["In Safari, tap Share, then Add to Home Screen."],
           illustration: "share-sheet",
+          art: "Example: Add to Home Screen highlighted in the Share sheet",
           primary: "Next",
         },
         {
@@ -292,6 +321,7 @@ export function guideSlides(info: BrowserInfo): GuideSlide[] {
             "Tap the new WhatSubb icon to open your bills.",
           ],
           illustration: "add",
+          art: "Example: Open as Web App switched on and the Add button highlighted",
           primary: "Got it",
         },
       ];
@@ -307,6 +337,7 @@ export function guideSlides(info: BrowserInfo): GuideSlide[] {
           "If your browser has no Add to Home Screen option, open this page in Safari instead.",
         ],
         illustration: "share",
+        art: `Example: the Share button highlighted in ${name}’s address bar`,
         primary: "Next",
       },
       {
@@ -314,6 +345,7 @@ export function guideSlides(info: BrowserInfo): GuideSlide[] {
         heading: "Choose Add to Home Screen",
         body: ["Scroll the Share sheet and tap Add to Home Screen. You may need to tap More first."],
         illustration: "share-sheet",
+        art: "Example: Add to Home Screen highlighted in the Share sheet",
         primary: "Next",
       },
       {
@@ -324,17 +356,55 @@ export function guideSlides(info: BrowserInfo): GuideSlide[] {
           "Tap the new WhatSubb icon to open your bills.",
         ],
         illustration: "add",
+        art: "Example: Open as Web App switched on and the Add button highlighted",
         primary: "Got it",
       },
     ];
   }
   if (kind === "android") {
+    if (info.browser === "chrome") {
+      // Chrome's steps: ⋮ then Install and create shortcut (Install app, or Add to Home screen,
+      // on older versions), then Install. Create shortcut only adds a link that opens in Chrome.
+      return [
+        INTRO,
+        {
+          id: "menu",
+          heading: "Open Chrome’s menu",
+          body: ["Tap the menu button (⋮) at the right of the address bar."],
+          illustration: "menu",
+          art: "Example: Chrome’s menu button (⋮) highlighted next to the address bar",
+          primary: "Next",
+        },
+        {
+          id: "menu-install",
+          heading: "Tap Install and create shortcut",
+          body: [
+            "Scroll the menu and tap Install and create shortcut.",
+            "Older versions of Chrome say Install app, or Add to Home screen, instead.",
+          ],
+          illustration: "menu-install",
+          art: "Example: Install and create shortcut highlighted in Chrome’s menu",
+          primary: "Next",
+        },
+        {
+          id: "confirm",
+          heading: "Choose Install",
+          body: [
+            "Tap Install. WhatSubb then opens in its own window from your Home Screen and apps list.",
+            "Create shortcut only adds a link that opens the page in Chrome, so pick Install when you see both.",
+          ],
+          illustration: "confirm",
+          art: "Example: Install highlighted in Chrome’s box, above Create shortcut",
+          primary: "Got it",
+        },
+      ];
+    }
     const menu =
       info.browser === "samsung"
         ? "Tap the menu button (three lines) at the bottom of Samsung Internet."
         : info.browser === "firefox"
           ? "Tap Firefox’s menu button (three dots)."
-          : "Tap Chrome’s menu button (three dots) next to the address bar.";
+          : "Tap the browser’s menu button.";
     return [
       INTRO,
       {
@@ -342,6 +412,7 @@ export function guideSlides(info: BrowserInfo): GuideSlide[] {
         heading: "Open the browser menu",
         body: [menu],
         illustration: "menu",
+        art: "Example: the browser menu button highlighted",
         primary: "Next",
       },
       {
@@ -354,6 +425,9 @@ export function guideSlides(info: BrowserInfo): GuideSlide[] {
           "Pick Install when both are offered. Add to Home screen alone can make a bookmark shortcut that opens in the browser.",
         ],
         illustration: "menu-install",
+        art: info.browser === "samsung"
+          ? "Example: Add page to highlighted in the browser menu"
+          : "Example: Install app highlighted in the browser menu",
         primary: "Next",
       },
       {
@@ -364,6 +438,7 @@ export function guideSlides(info: BrowserInfo): GuideSlide[] {
           "Open WhatSubb from the new icon on your Home Screen or in your apps list.",
         ],
         illustration: "confirm",
+        art: "Example: the Install button highlighted in the install box",
         primary: "Got it",
       },
     ];
@@ -374,6 +449,7 @@ export function guideSlides(info: BrowserInfo): GuideSlide[] {
       heading: "Install WhatSubb on this computer",
       body: ["Open your bills in their own window, straight from your dock or Start menu."],
       illustration: "home",
+      art: "Example: the WhatSubb icon among other apps",
       primary: "Show me how",
     },
     {
@@ -386,6 +462,9 @@ export function guideSlides(info: BrowserInfo): GuideSlide[] {
         "Firefox on a computer has no install option. A bookmark works there instead.",
       ],
       illustration: "menu-install",
+      art: info.browser === "safari"
+        ? "Example: Add to Dock highlighted in Safari’s File menu"
+        : "Example: Install WhatSubb highlighted in the browser menu",
       primary: "Got it",
     },
   ];
