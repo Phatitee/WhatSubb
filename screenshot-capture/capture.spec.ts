@@ -131,7 +131,10 @@ test.describe("Gmail in Account", () => {
         },
       }),
     );
+    // A hash-only change would not reload the page, so leave Account first.
+    await page.goto("/app/bills/");
     await page.goto("/app/account/#email-sync");
+    await expect(section).toContainText("Reconnect");
     await expect(section).toBeVisible();
     await section.scrollIntoViewIfNeeded();
     await page.waitForTimeout(300);
