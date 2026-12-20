@@ -5658,3 +5658,62 @@ button.pulse-section-link {
 .pulse-art-hl.pulse-art-link {
   padding: 2px 8px;
 }
+
+/* Menu entries the step does not use, drawn as plain bars so only the target reads as text. */
+.pulse-art-row-filler {
+  padding-block: 6px;
+}
+
+.pulse-art-filler {
+  display: block;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--bg-subtle);
+}
+
+.pulse-art-switch[data-on="true"] {
+  flex-shrink: 0;
+}
+
+/* Numbers the two taps on the final iPhone step: switch on, then Add. */
+.pulse-art-step {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--bg-dark);
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 800;
+}
+
+.pulse-art-row.pulse-art-hl {
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.pulse-art-row.pulse-art-hl .pulse-art-switch {
+  margin-left: auto;
+}
+
+/* Chrome's box offers Install and Create shortcut as two choices. */
+.pulse-art-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pulse-art-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--bg-surface);
+}
+
+.pulse-art-addressbar-compact .pulse-art-url {
+  text-align: center;
+}

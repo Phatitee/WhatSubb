@@ -134,17 +134,46 @@ describe("install guide: walkthrough for each browser", () => {
     expect(detectBrowser(DESKTOP_CHROME)).toEqual({ os: "other", browser: "chrome", mobile: false });
   });
 
-  it("iPhone Safari gets the four steps from the spec", () => {
+  it("iPhone Safari: Page Menu, Share, scroll to Add to Home Screen, Open as Web App, Add", () => {
     const slides = guideSlides(detectBrowser(IPHONE_SAFARI));
-    expect(slides.map((s) => [s.heading, s.primary])).toEqual([
-      ["Keep WhatSubb on your Home Screen", "Show me how"],
-      ["Open Share", "Next"],
-      ["Choose Add to Home Screen", "Next"],
-      ["Tap Add", "Got it"],
+    expect(slides.map((s) => [s.heading, s.illustration, s.primary])).toEqual([
+      ["Keep WhatSubb on your Home Screen", "home", "Show me how"],
+      ["Open Safari’s menu", "page-menu", "Next"],
+      ["Tap Share", "menu-share", "Next"],
+      ["Scroll to Add to Home Screen", "share-sheet", "Next"],
+      ["Turn on Open as Web App, then tap Add", "add", "Got it"],
     ]);
-    expect(slides[1].body.join(" ")).toMatch(/Page Menu/);
-    expect(slides[2].body.join(" ")).toMatch(/Edit Actions/);
-    expect(slides[3].body.join(" ")).toMatch(/Open as Web App/);
+    const menu = slides[1].body.join(" ");
+    // Compact layout first, the older More label, and Share already in a top or bottom toolbar
+    expect(menu).toMatch(/Page Menu button \(…\)/);
+    expect(menu).toMatch(/Some versions call it More/);
+    expect(menu).toMatch(/Share button already in your toolbar at the top or bottom\? Tap it and skip the next step/);
+    expect(slides[3].body.join(" ")).toMatch(/scroll down and tap Add to Home Screen/);
+    expect(slides[3].body.join(" ")).toMatch(/tap Edit Actions, and add Add to Home Screen/);
+    expect(slides[4].body.join(" ")).toMatch(/If you see Open as Web App, turn it on/);
+    expect(slides[4].body.join(" ")).toMatch(/Tap Add/);
+    // No step says Share always sits in one place
+    expect(slides.flatMap((s) => s.body).join(" ")).not.toMatch(/Safari’s toolbar\. It is|bottom of Safari/);
+  });
+
+  it("each illustration describes the same action as its step", () => {
+    const expected: Record<string, RegExp> = {
+      "page-menu": /Page Menu button \(…\) highlighted/,
+      "menu-share": /Share highlighted/,
+      "share-sheet": /Add to Home Screen highlighted .*Edit Actions/,
+      add: /Open as Web App switched on and the Add button highlighted/,
+    };
+    for (const slide of guideSlides(detectBrowser(IPHONE_SAFARI)).slice(1)) {
+      expect(slide.art).toMatch(expected[slide.illustration]);
+    }
+    const chrome: Record<string, RegExp> = {
+      menu: /menu button \(⋮\) highlighted/,
+      "menu-install": /Install and create shortcut highlighted/,
+      confirm: /Install highlighted .*above Create shortcut/,
+    };
+    for (const slide of guideSlides(detectBrowser(PIXEL_CHROME)).slice(1)) {
+      expect(slide.art).toMatch(chrome[slide.illustration]);
+    }
   });
 
   it("in-app browsers on iOS explain how to open the page in Safari", () => {
@@ -152,9 +181,24 @@ describe("install guide: walkthrough for each browser", () => {
     expect(slides[1].heading).toBe("Open this page in Safari");
   });
 
-  it("Android explains the difference between an installed app and a bookmark shortcut", () => {
+  it("Android Chrome: ⋮, Install and create shortcut, then Install, with the older labels", () => {
     const slides = guideSlides(detectBrowser(PIXEL_CHROME));
-    expect(slides.map((s) => s.heading)).toContain("Choose Install app");
-    expect(slides.flatMap((s) => s.body).join(" ")).toMatch(/bookmark shortcut/);
+    expect(slides.map((s) => [s.heading, s.illustration])).toEqual([
+      ["Keep WhatSubb on your Home Screen", "home"],
+      ["Open Chrome’s menu", "menu"],
+      ["Tap Install and create shortcut", "menu-install"],
+      ["Choose Install", "confirm"],
+    ]);
+    expect(slides[1].body.join(" ")).toMatch(/menu button \(⋮\)/);
+    expect(slides[2].body.join(" ")).toMatch(/Older versions of Chrome say Install app, or Add to Home screen, instead/);
+    // Installing the web app is not the same as a shortcut
+    expect(slides[3].body.join(" ")).toMatch(/Tap Install\. WhatSubb then opens in its own window/);
+    expect(slides[3].body.join(" ")).toMatch(/Create shortcut only adds a link that opens the page in Chrome/);
+  });
+
+  it("other Android browsers keep their own fallback steps", () => {
+    const samsung = guideSlides(detectBrowser(SAMSUNG));
+    expect(samsung[2].body.join(" ")).toMatch(/Add page to, then Home screen/);
+    expect(samsung.flatMap((s) => s.body).join(" ")).toMatch(/bookmark shortcut/);
   });
 });
