@@ -206,6 +206,7 @@ describe("Subscription discovery and confirmation", () => {
     gmail.failAfterReads = null;
     gmail.reads = 0;
     gmail.revokedTokens.clear();
+    gmail.apiDisabled = false;
   });
 
   it("saves a valid manual entry as ACTIVE without adding to Pending Review", async () => {
@@ -626,6 +627,114 @@ describe("Subscription discovery and confirmation", () => {
     );
     expect(foreign.results[0]).toMatchObject({ outcome: "skipped", reason: "not_found" });
     expect((await summary(cookie)).pendingCount).toBe(2);
+  });
+
+  it("explains each Google sign-in outcome, creates no mailbox on failure and keeps the rest usable", async () => {
+    const cookie = await signup("outcomes@example.test");
+    const start = async () => {
+      const res = await json<{ authorizationUrl: string }>(await call("/email-accounts/gmail/connect", "POST", { rangeDays: 90 }, { cookie }));
+      return new URL(res.authorizationUrl).searchParams.get("state")!;
+    };
+    const back = async (query: string) => {
+      const res = await call(`/email-accounts/gmail/callback?${query}`, "GET", undefined, { cookie });
+      expect(res.status).toBe(302);
+      return res.headers.get("location");
+    };
+    // Google's generic denial: Cancel, or an account not on the tester list
+    expect(await back(`state=${encodeURIComponent(await start())}&error=access_denied`)).toBe("/app/account/?gmail=denied#email-sync");
+    expect(await back(`state=${encodeURIComponent(await start())}`)).toBe("/app/account/?gmail=cancelled#email-sync");
+    // Read access left unticked on Google's screen
+    expect(await back(`state=${encodeURIComponent(await start())}&code=denied`)).toBe("/app/account/?gmail=scope_missing#email-sync");
+    // A wrong client, redirect URI or disabled Gmail API on the server's side
+    expect(await back(`state=${encodeURIComponent(await start())}&code=misconfigured`)).toBe("/app/account/?gmail=setup#email-sync");
+    // A sign-in link used twice, or older than ten minutes
+    const used = await start();
+    expect(await back(`state=${encodeURIComponent(used)}&code=once`)).toBe("/app/account/?gmail=connected#email-sync");
+    expect(await back(`state=${encodeURIComponent(used)}&code=twice`)).toBe("/app/account/?gmail=expired#email-sync");
+    const late = await start();
+    currentNow = new Date(currentNow.getTime() + 11 * 60 * 1000);
+    expect(await back(`state=${encodeURIComponent(late)}&code=late`)).toBe("/app/account/?gmail=expired#email-sync");
+    await drain();
+
+    const accounts = await json<{ gmailAvailable: boolean; gmailTesting: boolean; accounts: { status: string }[] }>(
+      await call("/email-accounts", "GET", undefined, { cookie }),
+    );
+    expect(accounts.gmailAvailable).toBe(true);
+    expect(accounts.gmailTesting).toBe(false);
+    expect(accounts.accounts.map((a) => a.status)).toEqual(["connected"]);
+    // Bills still work whatever happened with Gmail
+    expect((await call("/subscriptions", "GET", undefined, { cookie })).status).toBe(200);
+  });
+
+  it("searches 12 months on first connect, repeats Sync now without duplicates, and reconnects the same mailbox", async () => {
+    const cookie = await signup("tester@example.test");
+    gmail.messages = [
+      receiptEmail({ id: "y1", merchant: "AnnualVPN", account: "tester@example.test", paidOn: "2026-03-01", amount: "1990.00", cycle: "Annual" }),
+      receiptEmail({ id: "m1", merchant: "StreamBox", account: "tester@example.test", paidOn: "2026-11-01", amount: "149.00" }),
+      receiptEmail({ id: "m2", merchant: "StreamBox", account: "tester@example.test", paidOn: "2026-12-01", amount: "149.00" }),
+    ];
+    const mailbox = await connectGmail(cookie, 365, "tester-first");
+    const firstCards = await pending(cookie);
+    expect(firstCards.map((c) => c.serviceName).sort()).toEqual(["AnnualVPN", "StreamBox"]);
+    expect(firstCards.every((c) => c.state === "pending")).toBe(true);
+    // Nothing is tracked until it is confirmed
+    expect(await activeSubscriptions(cookie)).toHaveLength(0);
+    const evidenceCount = async () =>
+      Number((await pool.query(
+        "SELECT count(*)::int AS n FROM detection_sources WHERE email_account_id = $1", [mailbox],
+      )).rows[0].n);
+    const evidenceBefore = await evidenceCount();
+
+    // Sync now twice with no new mail: same cards, no new evidence
+    for (let i = 0; i < 2; i++) {
+      const job = await json<{ mode: string }>(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+      expect(job.mode).toBe("incremental");
+      await drain();
+    }
+    expect((await pending(cookie)).map((c) => [c.serviceName, c.evidenceCount])).toEqual(firstCards.map((c) => [c.serviceName, c.evidenceCount]));
+    expect(await evidenceCount()).toBe(evidenceBefore);
+
+    // One new receipt on the next sync adds to the existing card instead of a new one
+    gmail.messages.push(receiptEmail({ id: "m3", merchant: "StreamBox", account: "tester@example.test", paidOn: "2026-12-18", amount: "149.00" }));
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    expect((await pending(cookie)).map((c) => c.serviceName).sort()).toEqual(["AnnualVPN", "StreamBox"]);
+
+    // Disconnect, then reconnect the same Google account: the same mailbox comes back, connected
+    expect((await call(`/email-accounts/${mailbox}`, "DELETE", undefined, { cookie })).status).toBe(204);
+    const again = await connectGmail(cookie, 90, "tester-second");
+    expect(again).toBe(mailbox);
+    const accounts = await json<{ accounts: { id: string; status: string }[] }>(await call("/email-accounts", "GET", undefined, { cookie }));
+    expect(accounts.accounts).toEqual([expect.objectContaining({ id: mailbox, status: "connected" })]);
+    // The full search after reconnecting finds nothing new and duplicates nothing
+    expect((await pending(cookie)).map((c) => c.serviceName).sort()).toEqual(["AnnualVPN", "StreamBox"]);
+    expect(await activeSubscriptions(cookie)).toHaveLength(0);
+  });
+
+  it("offers Reconnect when a stored grant can't be opened, and keeps the mailbox when Google setup is at fault", async () => {
+    const cookie = await signup("setup@example.test");
+    const mailbox = await connectGmail(cookie, 90, "setup-first");
+
+    // The Gmail API was turned off in the Google Cloud project: the grant is kept
+    gmail.apiDisabled = true;
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    let view = await json<{ accounts: { status: string; latestJob: { errorCode: string; errorMessage: string } }[] }>(
+      await call("/email-accounts", "GET", undefined, { cookie }),
+    );
+    expect(view.accounts[0].status).toBe("connected");
+    expect(view.accounts[0].latestJob).toMatchObject({ errorCode: "gmail_setup" });
+    expect(view.accounts[0].latestJob.errorMessage).toMatch(/set up correctly/);
+    gmail.apiDisabled = false;
+
+    // A grant sealed with another EMAIL_TOKEN_ENCRYPTION_KEY can't be read: ask to reconnect
+    await pool.query("UPDATE email_accounts SET token_ciphertext = 'v1.AAAA.AAAA.AAAA' WHERE id = $1", [mailbox]);
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
+    await drain();
+    view = await json(await call("/email-accounts", "GET", undefined, { cookie }));
+    expect(view.accounts[0].status).toBe("revoked");
+    expect(view.accounts[0].latestJob).toMatchObject({ errorCode: "token_unreadable" });
+    expect(await connectGmail(cookie, 90, "setup-second")).toBe(mailbox);
   });
 
   it("requires sign-in for the review queue", async () => {

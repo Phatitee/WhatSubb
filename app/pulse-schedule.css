@@ -1191,6 +1191,66 @@
   font-variant-numeric: tabular-nums;
 }
 
+.pulse-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Schedule header: heading, arrows, Today and Calendar stay on one row at a fixed height,
+   whatever the range label says, so the date strip below never moves. */
+.pulse-schedule-head {
+  flex-wrap: nowrap;
+  min-height: 40px;
+}
+
+.pulse-schedule-head-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pulse-schedule-head .pulse-section-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pulse-schedule-head > .pulse-week-controls,
+.pulse-schedule-head .pulse-week-controls {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+.pulse-schedule-calendar-link {
+  min-height: 40px;
+}
+
+.pulse-schedule-calendar-icon {
+  display: none;
+}
+
+/* Narrow phones: Calendar becomes an icon; its name stays in aria-label. */
+@media (max-width: 420px) {
+  .pulse-schedule-calendar-link {
+    justify-content: center;
+    min-width: 40px;
+    text-decoration: none;
+  }
+  .pulse-schedule-calendar-icon {
+    display: block;
+  }
+  .pulse-schedule-calendar-text,
+  .pulse-schedule-calendar-arrow {
+    display: none;
+  }
+}
+
 /* 7-Day Horizontal Week Chip Strip */
 .pulse-week-controls {
   display: flex;
@@ -1259,41 +1319,42 @@
   background: var(--warn);
 }
 
+/* The black card with a lime number marks the actual current date and nothing else. */
 .pulse-day-chip[data-today="true"] {
-  background: var(--accent-soft);
-  border-color: var(--ink-green);
-  box-shadow: inset 0 -3px 0 var(--ink-green);
+  background: var(--bg-dark);
+  border-color: var(--bg-dark);
 }
 
 .pulse-day-chip[data-today="true"] .pulse-day-dow {
-  color: var(--ink-green);
+  color: rgba(255, 255, 255, 0.78);
   font-weight: 700;
 }
 
-.pulse-day-chip[aria-pressed="true"] {
-  background: var(--bg-dark);
-  border-color: var(--bg-dark);
-  box-shadow: 0 0 0 2px var(--ink);
-}
-
-.pulse-day-chip[data-today="true"][aria-pressed="true"] {
-  box-shadow: 0 0 0 2px var(--ink), inset 0 -3px 0 var(--accent);
-}
-
-.pulse-day-chip[aria-pressed="true"] .pulse-day-dow {
-  color: rgba(255, 255, 255, 0.78);
-}
-
-.pulse-day-chip[aria-pressed="true"] .pulse-day-num {
+.pulse-day-chip[data-today="true"] .pulse-day-num {
   color: var(--accent);
 }
 
-.pulse-day-chip[aria-pressed="true"] .pulse-day-dot {
+.pulse-day-chip[data-today="true"] .pulse-day-dot {
   background: var(--accent);
 }
 
-.pulse-day-chip[aria-pressed="true"] .pulse-day-dot[data-tone="late"] {
+.pulse-day-chip[data-today="true"] .pulse-day-dot[data-tone="late"] {
   background: #f87171;
+}
+
+/* A day the user picked: an ink ring on its own card, never today's black card. */
+.pulse-day-chip[data-selected="true"] {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.pulse-day-chip[data-selected="true"]:not([data-today="true"]) .pulse-day-dow {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.pulse-day-chip[data-today="true"][data-selected="true"] {
+  box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--ink);
 }
 
 @media (max-width: 360px) {
@@ -4135,11 +4196,12 @@
   to { opacity: 1; transform: none; }
 }
 
-/* M06: Week strip directional shift (10px over 160ms) */
+/* M06: Week strip directional shift (10px over 160ms). The padding leaves room for the ring
+   around a selected today. */
 .pulse-week-window {
   overflow: hidden;
-  padding: 2px;
-  margin: -2px;
+  padding: 4px;
+  margin: -4px;
 }
 
 .pulse-week-strip[data-direction="next"] {
@@ -4955,6 +5017,159 @@ button.pulse-section-link {
   }
 }
 
+/* The phone chooser opened from the dock: a compact menu that floats just above the centered +,
+   restored from the original dock menu (pulse-dock-menu). The dialog itself holds still at its
+   anchor, centered on the + (or clamped inside the screen); only the menu card animates, so the
+   dock, the page and the horizontal centering never move. */
+.pulse-flow-dock-close {
+  display: none;
+}
+
+.pulse-flow[data-step="choose"][data-anchor="dock"] {
+  position: fixed;
+  inset: auto;
+  top: var(--pulse-anchor-top);
+  left: var(--pulse-anchor-x);
+  width: var(--pulse-anchor-width, min(300px, calc(100vw - 20px)));
+  max-width: none;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  transform: translate(-50%, -100%);
+  animation: none;
+}
+
+.pulse-flow[data-step="choose"][data-anchor="dock"]::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-sheet {
+  position: relative;
+  max-height: calc(var(--pulse-anchor-top) - env(safe-area-inset-top) - 12px);
+  padding: 0;
+  overflow: visible;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: 0 18px 40px rgba(13, 20, 14, 0.18), 0 2px 8px rgba(13, 20, 14, 0.08);
+  transform-origin: 50% 100%;
+  animation: pulse-dock-chooser-in 160ms var(--ease) both;
+}
+
+/* The tail points at the + below. */
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-sheet::after {
+  content: "";
+  position: absolute;
+  left: calc(50% + var(--pulse-anchor-dx, 0px));
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+/* The menu has no title bar: the + below closes it, as do Escape and a tap outside. */
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-bar {
+  display: none;
+}
+
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-body {
+  padding: 6px;
+  gap: 0;
+  border-radius: inherit;
+}
+
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-choices {
+  gap: 2px;
+}
+
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-choice {
+  min-height: 58px;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 15px;
+  background: transparent;
+}
+
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-choice:hover,
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-choice:focus-visible {
+  background: var(--bg-subtle);
+}
+
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-choice-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+}
+
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-choice-title {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-choice-desc {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-choice-chevron {
+  display: none;
+}
+
+/* Sits exactly over the dock's +, drawn in its open state. */
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-dock-close {
+  position: absolute;
+  top: calc(100% + 16px);
+  left: calc(50% + var(--pulse-anchor-dx, 0px));
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--bg-dark);
+  color: var(--accent);
+  border: 5px solid var(--bg-surface);
+  box-shadow: 0 8px 18px rgba(13, 20, 14, 0.2), 0 0 0 1px var(--border-essential);
+  cursor: pointer;
+}
+
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-dock-close svg {
+  transform: rotate(45deg);
+}
+
+.pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-dock-close:focus-visible {
+  outline: 3px solid var(--ink-green);
+  outline-offset: 2px;
+}
+
+/* Same motion as pulse-dock-menu-in (160 ms, fade 0 to 1, scale 0.97 to 1, up 6 px). The
+   horizontal centering lives on the dialog, so the card needs no X offset here. */
+@keyframes pulse-dock-chooser-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-flow[data-step="choose"][data-anchor="dock"] .pulse-flow-sheet {
+    animation: none;
+  }
+}
+
 /* Scan and Gmail steps */
 .pulse-scan-step {
   display: flex;
@@ -5442,4 +5657,82 @@ button.pulse-section-link {
 
 .pulse-art-hl.pulse-art-link {
   padding: 2px 8px;
+}
+
+/* Menu entries the step does not use, drawn as plain bars so only the target reads as text. */
+.pulse-art-row-filler {
+  padding-block: 6px;
+}
+
+.pulse-art-filler {
+  display: block;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--bg-subtle);
+}
+
+.pulse-art-switch[data-on="true"] {
+  flex-shrink: 0;
+}
+
+/* Numbers the two taps on the final iPhone step: switch on, then Add. */
+.pulse-art-step {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--bg-dark);
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 800;
+}
+
+.pulse-art-row.pulse-art-hl {
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.pulse-art-row.pulse-art-hl .pulse-art-switch {
+  margin-left: auto;
+}
+
+/* Chrome's box offers Install and Create shortcut as two choices. */
+.pulse-art-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pulse-art-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--bg-surface);
+}
+
+.pulse-art-addressbar-compact .pulse-art-url {
+  text-align: center;
+}
+
+/* Gmail sign-in outcome with an optional Try again. */
+.pulse-gmail-outcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.pulse-gmail-outcome p {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
+.pulse-gmail-testing {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
 }

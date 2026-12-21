@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowsClockwiseIcon, EnvelopeSimpleIcon } from "@phosphor-icons/react";
 import { announceReviewChange, reviewApi, type EmailAccount, type EmailSyncJob } from "../lib/review-api";
+import { GMAIL_TESTING_NOTE, gmailAccessEndedText } from "../lib/gmail-connect";
 import { ActionLabel } from "./loading-ui";
 
 type Range = 90 | 365;
@@ -44,6 +45,7 @@ export function GmailStep({
   onManual: () => void;
 }) {
   const [available, setAvailable] = useState<boolean | null>(null);
+  const [testing, setTesting] = useState(false);
   const [accounts, setAccounts] = useState<EmailAccount[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
   const [range, setRange] = useState<Range>(90);
@@ -66,6 +68,7 @@ export function GmailStep({
       const result = await reviewApi.emailAccounts();
       if (!mountedRef.current) return null;
       setAvailable(result.gmailAvailable);
+      setTesting(result.gmailTesting === true);
       setAccounts(result.accounts);
       setLoadError("");
       setSelectedId((current) => {
@@ -199,8 +202,12 @@ export function GmailStep({
           <p className="pulse-scan-panel-title">
             {accounts.some((a) => a.status === "revoked") ? "Reconnect Gmail to search again" : "Connect Gmail"}
           </p>
+          {accounts.some((a) => a.status === "revoked") && (
+            <p className="pulse-section-sub">{gmailAccessEndedText(testing)}</p>
+          )}
           {rangeSelect}
           <p className="pulse-section-sub">Google opens next. The first search starts after you allow access.</p>
+          {testing && <p className="pulse-section-sub pulse-gmail-testing">{GMAIL_TESTING_NOTE}</p>}
           <div className="pulse-scan-actions">
             <button type="button" className="pulse-btn pulse-btn-dark" disabled={busy === "connect"} onClick={() => void connect()}>
               <ActionLabel idle="Connect Gmail" busy="Opening Google…" isBusy={busy === "connect"} />

@@ -26,7 +26,7 @@ test.describe("Home Screen guide on iPhone Safari", () => {
     hasTouch: true,
   });
 
-  test("opens once after the app is ready and walks through four steps with stable controls", async ({ page }) => {
+  test("opens once after the app is ready and walks through five steps with stable controls", async ({ page }) => {
     await mockApp(page);
     await page.goto("/app/");
     const start = Date.now();
@@ -39,7 +39,7 @@ test.describe("Home Screen guide on iPhone Safari", () => {
     const panel = dialog.locator(".pulse-install-panel");
     const panelBox = (await panel.boundingBox())!;
     expect(Math.round(panelBox.width)).toBe(Math.round(390 * 0.92));
-    await expect(dialog.getByText("Step 1 of 4")).toBeVisible();
+    await expect(dialog.getByText("Step 1 of 5")).toBeVisible();
     await expect(dialog.getByRole("img", { name: /WhatSubb icon/ }).locator("img[src='/apple-touch-icon.png']")).toHaveCount(1);
     await expect(dialog.getByRole("button", { name: "Maybe later" })).toBeVisible();
 
@@ -49,9 +49,11 @@ test.describe("Home Screen guide on iPhone Safari", () => {
     const optOutBox = (await optOut.boundingBox())!;
 
     await dialog.getByRole("button", { name: "Show me how" }).click();
-    await expect(page.getByRole("heading", { name: "Open Share" })).toBeVisible();
-    await expect(dialog.getByText("Step 2 of 4")).toBeVisible();
-    await expect(dialog.getByText(/Page Menu/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Open Safari’s menu" })).toBeVisible();
+    await expect(dialog.getByText("Step 2 of 5")).toBeVisible();
+    await expect(dialog.getByText(/Page Menu button/)).toBeVisible();
+    // The picture shows the same target the text names
+    await expect(dialog.getByRole("img", { name: /Page Menu button/ }).locator('[data-art-target="page-menu"]')).toHaveCount(1);
     for (const [box, locator] of [[closeBox, close], [optOutBox, optOut]] as const) {
       const now = (await locator.boundingBox())!;
       expect(Math.abs(now.y - box.y)).toBeLessThanOrEqual(1);
@@ -60,20 +62,27 @@ test.describe("Home Screen guide on iPhone Safari", () => {
 
     // Keyboard and swipe
     await page.keyboard.press("ArrowRight");
-    await expect(page.getByRole("heading", { name: "Choose Add to Home Screen" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Tap Share" })).toBeVisible();
+    await expect(dialog.locator('[data-art-target="share"]')).toHaveCount(1);
     await page.keyboard.press("ArrowLeft");
-    await expect(page.getByRole("heading", { name: "Open Share" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Open Safari’s menu" })).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("heading", { name: "Tap Share" })).toBeVisible();
     const art = (await dialog.locator(".pulse-install-art").boundingBox())!;
     await page.mouse.move(art.x + art.width - 20, art.y + art.height / 2);
     await page.mouse.down();
     await page.mouse.move(art.x + 20, art.y + art.height / 2, { steps: 5 });
     await page.mouse.up();
-    await expect(page.getByRole("heading", { name: "Choose Add to Home Screen" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Scroll to Add to Home Screen" })).toBeVisible();
     await expect(dialog.getByText(/tap Edit Actions/)).toBeVisible();
+    await expect(dialog.locator('[data-art-target="add-to-home"]')).toHaveCount(1);
 
     await dialog.getByRole("button", { name: "Next" }).click();
-    await expect(page.getByRole("heading", { name: "Tap Add" })).toBeVisible();
-    await expect(dialog.getByText(/If you see Open as Web App/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Turn on Open as Web App, then tap Add" })).toBeVisible();
+    await expect(dialog.getByText(/If you see Open as Web App, turn it on/)).toBeVisible();
+    await expect(dialog.locator('[data-art-target="web-app"]')).toHaveCount(1);
+    await expect(dialog.locator('[data-art-target="add"]')).toHaveCount(1);
+    await expect(dialog.getByText("Step 5 of 5")).toBeVisible();
     await dialog.getByRole("button", { name: "Got it" }).click();
     await expect(dialog).toHaveCount(0);
 
@@ -281,8 +290,17 @@ test.describe("Install prompt on Android Chrome", () => {
     await page.locator("#install-whatsubb").getByRole("button", { name: "Show me how" }).click();
     const manual = guide(page);
     await manual.getByRole("button", { name: "Show me how" }).click();
+    await expect(manual.getByRole("heading", { name: "Open Chrome’s menu" })).toBeVisible();
+    await expect(manual.locator('[data-art-target="menu"]')).toHaveCount(1);
     await manual.getByRole("button", { name: "Next" }).click();
-    await expect(manual.getByText(/bookmark shortcut/)).toBeVisible();
+    await expect(manual.getByRole("heading", { name: "Tap Install and create shortcut" })).toBeVisible();
+    await expect(manual.getByText(/Install app, or Add to Home screen/)).toBeVisible();
+    await expect(manual.locator('[data-art-target="install-and-shortcut"]')).toHaveText(/Install and create shortcut/);
+    await manual.getByRole("button", { name: "Next" }).click();
+    await expect(manual.getByRole("heading", { name: "Choose Install" })).toBeVisible();
+    await expect(manual.getByText(/Create shortcut only adds a link/)).toBeVisible();
+    await expect(manual.locator('[data-art-target="install"]')).toHaveText(/Install/);
+    await expect(manual.getByText("Step 4 of 4")).toBeVisible();
   });
 
   test("an installation event updates an open guide immediately", async ({ page }) => {

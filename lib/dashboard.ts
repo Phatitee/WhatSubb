@@ -353,3 +353,50 @@ export function forecastPeakSummary(
     headline: `${peakMonth} is your heaviest month at ${formatAmount(peakAmount, currency)}.`,
   };
 }
+
+/** Days shown in Schedule's date strip. */
+export const SCHEDULE_STRIP_DAYS = 7;
+/** Today's slot in the strip, counted from zero: three days before it and three after. */
+export const SCHEDULE_TODAY_SLOT = 3;
+
+/**
+ * First date of Schedule's strip. At offset 0 the strip runs from three days before today to
+ * three days after, so today is the fourth date whatever the weekday. Each offset step moves the
+ * whole strip by seven days.
+ */
+export function scheduleStripStart(today: string, offset: number): string {
+  return shiftCalendarDays(today, offset * SCHEDULE_STRIP_DAYS - SCHEDULE_TODAY_SLOT);
+}
+
+/** The seven consecutive dates of Schedule's strip, left to right. */
+export function scheduleStripDays(today: string, offset: number): string[] {
+  const start = scheduleStripStart(today, offset);
+  return Array.from({ length: SCHEDULE_STRIP_DAYS }, (_, idx) => shiftCalendarDays(start, idx));
+}
+
+const monthShort = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "short" });
+const longDayMonthYear = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "UTC",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+
+/**
+ * Labels for a strip from `start` to `end` (both included). `short` fits the header on one row:
+ * "24–30 Dec" in one month, "31 Dec–6 Jan" across months. `full` names both dates with their
+ * years for assistive technology: "31 December 2026 to 6 January 2027".
+ */
+export function scheduleRangeLabel(start: string, end: string): { short: string; full: string } {
+  const startDay = Number(start.slice(8, 10));
+  const endDay = Number(end.slice(8, 10));
+  const startMonth = monthShort.format(utcDate(start));
+  const endMonth = monthShort.format(utcDate(end));
+  const short = start.slice(0, 7) === end.slice(0, 7)
+    ? `${startDay}–${endDay} ${endMonth}`
+    : `${startDay} ${startMonth}–${endDay} ${endMonth}`;
+  return {
+    short,
+    full: `${longDayMonthYear.format(utcDate(start))} to ${longDayMonthYear.format(utcDate(end))}`,
+  };
+}

@@ -13,17 +13,19 @@ import {
   type ReactNode,
 } from "react";
 import {
-  BookOpenIcon,
+  CaretDownIcon,
   CaretLeftIcon,
   CaretRightIcon,
   CheckCircleIcon,
   CompassIcon,
   CopyIcon,
+  DeviceMobileIcon,
   DotsThreeIcon,
   DotsThreeVerticalIcon,
   ExportIcon,
+  LinkIcon,
+  ListIcon,
   PlusSquareIcon,
-  SquaresFourIcon,
   XIcon,
 } from "@phosphor-icons/react";
 import {
@@ -407,7 +409,7 @@ export function InstallGuideDialog({
             className="pulse-install-slide"
             data-direction={direction > 0 ? "next" : "back"}
           >
-            <div className="pulse-install-art" role="img" aria-label={artLabel(slide.illustration)}>
+            <div className="pulse-install-art" role="img" aria-label={slide.art} data-illustration={slide.illustration}>
               <GuideArt kind={slide.illustration} info={info} />
             </div>
             <h2 id={headingId} ref={headingRef} tabIndex={-1} className="pulse-install-heading">
@@ -486,27 +488,6 @@ export function InstallGuideDialog({
   );
 }
 
-function artLabel(kind: GuideIllustration): string {
-  switch (kind) {
-    case "home":
-      return "Example: the WhatSubb icon on a phone’s Home Screen";
-    case "share":
-      return "Example: the Share button highlighted in the browser toolbar";
-    case "share-sheet":
-      return "Example: Add to Home Screen highlighted in the Share sheet";
-    case "add":
-      return "Example: the Add button highlighted on the Add to Home Screen screen";
-    case "menu":
-      return "Example: the browser menu button highlighted";
-    case "menu-install":
-      return "Example: Install app highlighted in the browser menu";
-    case "confirm":
-      return "Example: the Install button highlighted in the install box";
-    case "open-safari":
-      return "Example: Open in Safari highlighted in the browser menu";
-  }
-}
-
 function AppIcon({ size = 44 }: { size?: number }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element
@@ -535,27 +516,67 @@ function HomeScreenArt() {
   );
 }
 
+/** Stand-in lines for menu entries that the step does not use. */
+function Filler({ width = "62%" }: { width?: string }) {
+  return (
+    <div className="pulse-art-row pulse-art-row-muted pulse-art-row-filler" aria-hidden="true">
+      <span className="pulse-art-filler" style={{ width }} />
+    </div>
+  );
+}
+
 function GuideArt({ kind, info }: { kind: GuideIllustration; info: BrowserInfo }) {
   if (kind === "home") return <HomeScreenArt />;
-  if (kind === "share") {
+  if (kind === "page-menu") {
+    // Safari's compact layout: the Page Menu sits beside the address bar. Where the tab bar is
+    // at the top or bottom, Share is already in the toolbar.
     return (
       <div className="pulse-art-phone pulse-art-phone-bottom">
         <div className="pulse-art-page" />
-        <div className="pulse-art-toolbar">
-          <CaretLeftIcon size={18} aria-hidden="true" />
-          <CaretRightIcon size={18} aria-hidden="true" />
-          <span className="pulse-art-hl">
+        <div className="pulse-art-addressbar pulse-art-addressbar-compact">
+          <span className="pulse-art-url">whatsubb</span>
+          <span className="pulse-art-hl" data-art-target="page-menu">
+            <DotsThreeIcon size={20} weight="bold" aria-hidden="true" />
+            <Tap />
+          </span>
+        </div>
+        <p className="pulse-art-caption">
+          Or tap <ExportIcon size={14} weight="bold" aria-hidden="true" /> in your toolbar
+        </p>
+      </div>
+    );
+  }
+  if (kind === "menu-share") {
+    return (
+      <div className="pulse-art-phone pulse-art-phone-bottom">
+        <div className="pulse-art-menu">
+          <Filler width="55%" />
+          <div className="pulse-art-row pulse-art-hl" data-art-target="share">
+            <ExportIcon size={16} weight="bold" aria-hidden="true" /> Share
+            <Tap />
+          </div>
+          <Filler width="70%" />
+          <Filler width="48%" />
+        </div>
+        <div className="pulse-art-addressbar pulse-art-addressbar-compact">
+          <span className="pulse-art-url">whatsubb</span>
+          <DotsThreeIcon size={20} weight="bold" aria-hidden="true" />
+        </div>
+      </div>
+    );
+  }
+  if (kind === "share") {
+    // Chrome, Edge and Firefox on iPhone keep Share in the address bar.
+    return (
+      <div className="pulse-art-phone">
+        <div className="pulse-art-addressbar">
+          <span className="pulse-art-url">whatsubb</span>
+          <span className="pulse-art-hl" data-art-target="share">
             <ExportIcon size={20} weight="bold" aria-hidden="true" />
             <Tap />
           </span>
-          <BookOpenIcon size={18} aria-hidden="true" />
-          <SquaresFourIcon size={18} aria-hidden="true" />
         </div>
-        {info.browser === "safari" && (
-          <p className="pulse-art-caption">
-            Or <DotsThreeIcon size={14} weight="bold" aria-hidden="true" /> › Share
-          </p>
-        )}
+        <div className="pulse-art-page" />
       </div>
     );
   }
@@ -566,15 +587,16 @@ function GuideArt({ kind, info }: { kind: GuideIllustration; info: BrowserInfo }
           <div className="pulse-art-row">
             <CopyIcon size={16} aria-hidden="true" /> Copy
           </div>
-          <div className="pulse-art-row">
-            <BookOpenIcon size={16} aria-hidden="true" /> Add to Reading List
-          </div>
-          <div className="pulse-art-row pulse-art-hl">
+          <Filler width="60%" />
+          <div className="pulse-art-row pulse-art-hl" data-art-target="add-to-home">
             <PlusSquareIcon size={16} weight="bold" aria-hidden="true" /> Add to Home Screen
             <Tap />
           </div>
           <div className="pulse-art-row pulse-art-row-muted">Edit Actions…</div>
         </div>
+        <p className="pulse-art-caption">
+          <CaretDownIcon size={14} weight="bold" aria-hidden="true" /> Scroll down
+        </p>
       </div>
     );
   }
@@ -584,7 +606,8 @@ function GuideArt({ kind, info }: { kind: GuideIllustration; info: BrowserInfo }
         <div className="pulse-art-navbar">
           <span>Cancel</span>
           <strong>Add to Home Screen</strong>
-          <span className="pulse-art-hl pulse-art-link">
+          <span className="pulse-art-hl pulse-art-link" data-art-target="add">
+            <span className="pulse-art-step" aria-hidden="true">2</span>
             Add
             <Tap />
           </span>
@@ -592,8 +615,9 @@ function GuideArt({ kind, info }: { kind: GuideIllustration; info: BrowserInfo }
         <div className="pulse-art-row">
           <AppIcon size={32} /> WhatSubb
         </div>
-        <div className="pulse-art-row">
-          Open as Web App <span className="pulse-art-switch" aria-hidden="true" />
+        <div className="pulse-art-row pulse-art-hl" data-art-target="web-app">
+          <span className="pulse-art-step" aria-hidden="true">1</span>
+          Open as Web App <span className="pulse-art-switch" data-on="true" aria-hidden="true" />
         </div>
       </div>
     );
@@ -603,8 +627,12 @@ function GuideArt({ kind, info }: { kind: GuideIllustration; info: BrowserInfo }
       <div className="pulse-art-phone">
         <div className="pulse-art-addressbar">
           <span className="pulse-art-url">whatsubb</span>
-          <span className="pulse-art-hl">
-            <DotsThreeVerticalIcon size={20} weight="bold" aria-hidden="true" />
+          <span className="pulse-art-hl" data-art-target="menu">
+            {info.browser === "samsung" ? (
+              <ListIcon size={20} weight="bold" aria-hidden="true" />
+            ) : (
+              <DotsThreeVerticalIcon size={20} weight="bold" aria-hidden="true" />
+            )}
             <Tap />
           </span>
         </div>
@@ -613,35 +641,72 @@ function GuideArt({ kind, info }: { kind: GuideIllustration; info: BrowserInfo }
     );
   }
   if (kind === "menu-install") {
+    if (info.os === "android" && info.browser === "chrome") {
+      return (
+        <div className="pulse-art-phone">
+          <div className="pulse-art-menu">
+            <Filler width="45%" />
+            <Filler width="58%" />
+            <div className="pulse-art-row pulse-art-hl" data-art-target="install-and-shortcut">
+              <DeviceMobileIcon size={16} weight="bold" aria-hidden="true" /> Install and create shortcut
+              <Tap />
+            </div>
+            <Filler width="50%" />
+          </div>
+        </div>
+      );
+    }
+    const label =
+      info.browser === "samsung"
+        ? "Add page to"
+        : info.os === "other"
+          ? info.browser === "safari"
+            ? "Add to Dock…"
+            : "Install WhatSubb…"
+          : "Install app";
     return (
       <div className="pulse-art-phone">
         <div className="pulse-art-menu">
-          <div className="pulse-art-row">New tab</div>
-          <div className="pulse-art-row">Bookmarks</div>
-          <div className="pulse-art-row pulse-art-hl">
-            {info.browser === "samsung" ? "Add page to" : info.os === "other" ? "Install WhatSubb…" : "Install app"}
+          <Filler width="45%" />
+          <Filler width="58%" />
+          <div className="pulse-art-row pulse-art-hl" data-art-target="install">
+            {label}
             <Tap />
           </div>
-          <div className="pulse-art-row pulse-art-row-muted">Add to Home screen</div>
+          {info.os === "android" && info.browser !== "samsung" && (
+            <div className="pulse-art-row pulse-art-row-muted">Add to Home screen</div>
+          )}
         </div>
       </div>
     );
   }
   if (kind === "confirm") {
+    const chrome = info.os === "android" && info.browser === "chrome";
     return (
       <div className="pulse-art-phone">
         <div className="pulse-art-box">
-          <strong>Install app?</strong>
           <div className="pulse-art-row">
             <AppIcon size={28} /> WhatSubb
           </div>
-          <div className="pulse-art-buttons">
-            <span>Cancel</span>
-            <span className="pulse-art-hl pulse-art-link">
-              Install
-              <Tap />
-            </span>
-          </div>
+          {chrome ? (
+            <div className="pulse-art-choices">
+              <span className="pulse-art-hl pulse-art-choice" data-art-target="install">
+                <DeviceMobileIcon size={16} weight="bold" aria-hidden="true" /> Install
+                <Tap />
+              </span>
+              <span className="pulse-art-choice pulse-art-row-muted">
+                <LinkIcon size={16} aria-hidden="true" /> Create shortcut
+              </span>
+            </div>
+          ) : (
+            <div className="pulse-art-buttons">
+              <span>Cancel</span>
+              <span className="pulse-art-hl pulse-art-link" data-art-target="install">
+                Install
+                <Tap />
+              </span>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -650,7 +715,7 @@ function GuideArt({ kind, info }: { kind: GuideIllustration; info: BrowserInfo }
     <div className="pulse-art-phone">
       <div className="pulse-art-menu">
         <div className="pulse-art-row">Copy link</div>
-        <div className="pulse-art-row pulse-art-hl">
+        <div className="pulse-art-row pulse-art-hl" data-art-target="open-safari">
           <CompassIcon size={16} aria-hidden="true" /> Open in Safari
           <Tap />
         </div>

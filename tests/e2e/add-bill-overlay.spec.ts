@@ -47,9 +47,11 @@ test.describe("Add a bill overlay", () => {
       // Classic scrollbars keep their gutter, so measure against the area left of it
       const viewportWidth = await page.evaluate(() => document.documentElement.clientWidth);
       if (width < 960) {
-        // Bottom sheet over the dock
-        expect(Math.round(box.y + box.height)).toBe(800);
-        expect(Math.round(box.width)).toBe(viewportWidth);
+        // A compact menu floating just above the dock's +, centered on it
+        const plus = (await trigger.boundingBox())!;
+        expect(Math.round(box.width)).toBe(Math.min(300, viewportWidth - 20));
+        expect(Math.abs(box.x + box.width / 2 - (plus.x + plus.width / 2))).toBeLessThanOrEqual(1);
+        expect(Math.abs(box.y + box.height - (plus.y - 16))).toBeLessThanOrEqual(1);
       } else {
         // Centered dialog about 480px wide
         expect(Math.round(box.width)).toBe(480);

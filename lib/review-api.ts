@@ -216,7 +216,7 @@ export const reviewApi = {
   ignoreRules: () => expectShape(request<IgnoreRule[]>("/ignore-rules"), Array.isArray),
   revokeRule: (id: string) => request<void>(`/ignore-rules/${encodeURIComponent(id)}/revoke`, "POST", {}),
   emailAccounts: () =>
-    expectShape(request<{ gmailAvailable: boolean; accounts: EmailAccount[] }>("/email-accounts"), (v) => Boolean(v) && Array.isArray(v.accounts)),
+    expectShape(request<{ gmailAvailable: boolean; gmailTesting?: boolean; accounts: EmailAccount[] }>("/email-accounts"), (v) => Boolean(v) && Array.isArray(v.accounts)),
   connectGmail: (rangeDays: 90 | 365) => request<{ authorizationUrl: string }>("/email-accounts/gmail/connect", "POST", { rangeDays }),
   sync: (id: string, rangeDays?: 90 | 365) =>
     request<EmailSyncJob>(`/email-accounts/${encodeURIComponent(id)}/sync`, "POST", rangeDays ? { rangeDays } : {}),

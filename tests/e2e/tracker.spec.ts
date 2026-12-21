@@ -633,7 +633,7 @@ test("UX-03 week paging moves the selected day across New Year and back", async 
   const next = agenda.getByLabel("Next week");
   await next.click();
   await expect(agenda).toContainText("Nothing due on 25 December 2026");
-  await expect(agenda).toContainText("21 Dec – 27 Dec");
+  await expect(agenda).toContainText("21–27 Dec");
   await next.click();
   await expect(agenda).toContainText("Showing 1 January 2027");
   await agenda.getByLabel("Previous week").dblclick();

@@ -12,7 +12,9 @@ export function addBillDialog(page: Page) {
 
 /** Waits for the overlay's entrance animation, so its box is final before measuring. */
 export async function settled(locator: Locator): Promise<void> {
-  await locator.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined))));
+  await locator.evaluate((el) =>
+    Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined))),
+  );
 }
 
 /** Opens the Add a bill chooser from the header button (desktop) or the dock's + (mobile). */

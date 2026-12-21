@@ -37,6 +37,7 @@ import {
 } from "./discovery-core";
 import {
   GmailAuthError,
+  GmailConfigError,
   GmailHistoryExpiredError,
   TokenCipher,
   type GmailClient,
@@ -49,6 +50,11 @@ export interface DiscoveryOptions {
   gmailClient?: GmailClient | null;
   /** Base64 32-byte key used to encrypt Gmail refresh tokens. */
   tokenEncryptionKey?: string;
+  /**
+   * The Google OAuth app is in Testing: only Google accounts listed as test users can connect,
+   * and Google ends each grant after seven days. The app explains both to testers.
+   */
+  testingMode?: boolean;
   logger?: (record: Record<string, unknown>) => void;
 }
 
@@ -241,6 +247,10 @@ export class DiscoveryService {
 
   gmailAvailable(): boolean {
     return Boolean(this.gmail && this.cipher);
+  }
+
+  gmailTesting(): boolean {
+    return this.gmailAvailable() && this.options.discovery?.testingMode === true;
   }
 
   redirectUri(): string {
@@ -478,6 +488,9 @@ export class DiscoveryService {
     try {
       token = cipher.open(account.token_ciphertext);
     } catch {
+      // The stored grant can't be opened, for example after EMAIL_TOKEN_ENCRYPTION_KEY changed.
+      // Show Reconnect instead of a connected mailbox whose every sync fails.
+      await this.markAccessEnded(job.account_id, job.email_account_id);
       await fail("token_unreadable", "Reconnect Gmail to keep syncing.");
       return;
     }
@@ -582,13 +595,17 @@ export class DiscoveryService {
       this.logger({ event: "gmail_sync_succeeded", jobId, accountHash: hashIdentifier(job.account_id), scanned, created, matched });
     } catch (error) {
       if (error instanceof GmailAuthError) {
+        await this.markAccessEnded(job.account_id, job.email_account_id);
+        await fail("access_revoked", "Gmail access has ended. Reconnect Gmail, then retry.");
+        return;
+      }
+      if (error instanceof GmailConfigError) {
+        // The server's Google setup is at fault; the user's grant may still be fine, so keep it.
         await this.pool.query(
-          `UPDATE email_accounts SET status = 'revoked', token_ciphertext = NULL, history_checkpoint = NULL,
-                  status_reason = 'Gmail access was revoked or expired.'
-           WHERE account_id = $1 AND id = $2`,
-          [job.account_id, job.email_account_id],
+          "UPDATE email_sync_jobs SET messages_scanned = $2, candidates_created = $3, payments_matched = $4 WHERE id = $1",
+          [jobId, scanned, created, matched],
         );
-        await fail("access_revoked", "Gmail access was revoked or expired. Reconnect Gmail, then retry.");
+        await fail("gmail_setup", "Gmail sync isn’t set up correctly on this server. Your connection is kept; try again later.");
         return;
       }
       await this.pool.query(
@@ -597,6 +614,20 @@ export class DiscoveryService {
       );
       await fail("sync_interrupted", "The sync stopped before it finished. Retry to continue from where it stopped.");
     }
+  }
+
+  /**
+   * The mailbox's grant no longer works. Google gives one generic answer whether access expired
+   * (seven days for an app in Testing), was removed in the Google Account, or the password
+   * changed, so the reason names none of them.
+   */
+  private async markAccessEnded(accountId: string, emailAccountId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE email_accounts SET status = 'revoked', token_ciphertext = NULL, history_checkpoint = NULL,
+              status_reason = 'Gmail access has ended.'
+       WHERE account_id = $1 AND id = $2`,
+      [accountId, emailAccountId],
+    );
   }
 
   /** Picks up queued work and work whose lease expired, for example after a restart. */

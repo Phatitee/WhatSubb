@@ -14,6 +14,7 @@ import {
   CaretRightIcon,
   EnvelopeSimpleIcon,
   PencilSimpleLineIcon,
+  PlusIcon,
   ScanIcon,
   XIcon,
   type Icon,
@@ -345,6 +346,66 @@ function useVisualViewportVars(ref: React.RefObject<HTMLElement | null>) {
   }, [ref]);
 }
 
+/** The dock's + button, when the phone layout shows it. */
+function visibleDockAddButton(): HTMLElement | null {
+  if (!window.matchMedia(DOCK_LAYOUT_QUERY).matches) return null;
+  const button = document.querySelector<HTMLElement>(".pulse-dock-add");
+  if (!button) return null;
+  const rect = button.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0 ? button : null;
+}
+
+const DOCK_LAYOUT_QUERY = "(max-width: 959px)";
+/** Space between the menu's tail and the top of the + button, as in the original dock menu. */
+const DOCK_MENU_GAP = 16;
+const DOCK_MENU_MAX_WIDTH = 300;
+const DOCK_MENU_EDGE = 10;
+
+/**
+ * On phones the chooser is a compact menu that floats just above the dock's +, the way the
+ * original dock menu did. Only its position is computed here; CSS draws it and plays the 160 ms
+ * entrance. Other steps, and the chooser on wider screens, keep their own layout.
+ */
+function useDockAnchor(ref: React.RefObject<HTMLDialogElement | null>, active: boolean) {
+  useIsomorphicLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (!active) {
+      delete dialog.dataset.anchor;
+      return;
+    }
+    const place = () => {
+      const button = visibleDockAddButton();
+      if (!button) {
+        delete dialog.dataset.anchor;
+        return;
+      }
+      const rect = button.getBoundingClientRect();
+      const viewportWidth = document.documentElement.clientWidth;
+      const width = Math.min(DOCK_MENU_MAX_WIDTH, viewportWidth - DOCK_MENU_EDGE * 2);
+      const center = rect.left + rect.width / 2;
+      const x = Math.min(Math.max(center, DOCK_MENU_EDGE + width / 2), viewportWidth - DOCK_MENU_EDGE - width / 2);
+      dialog.style.setProperty("--pulse-anchor-x", `${x}px`);
+      dialog.style.setProperty("--pulse-anchor-dx", `${center - x}px`);
+      dialog.style.setProperty("--pulse-anchor-top", `${rect.top - DOCK_MENU_GAP}px`);
+      dialog.style.setProperty("--pulse-anchor-width", `${width}px`);
+      dialog.dataset.anchor = "dock";
+    };
+    place();
+    const media = window.matchMedia(DOCK_LAYOUT_QUERY);
+    const viewport = window.visualViewport;
+    window.addEventListener("resize", place);
+    viewport?.addEventListener("resize", place);
+    media.addEventListener?.("change", place);
+    return () => {
+      window.removeEventListener("resize", place);
+      viewport?.removeEventListener("resize", place);
+      media.removeEventListener?.("change", place);
+      delete dialog.dataset.anchor;
+    };
+  }, [ref, active]);
+}
+
 function AddBillOverlay({
   dialogElRef,
   state,
@@ -372,6 +433,7 @@ function AddBillOverlay({
   const previousStep = useRef<AddFlowStep | null>(null);
   useScrollLock(true);
   useVisualViewportVars(dialogRef);
+  useDockAnchor(dialogRef, state.step === "choose");
 
   useIsomorphicLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -531,6 +593,13 @@ function AddBillOverlay({
           )}
         </div>
       </div>
+      {state.step === "choose" && (
+        // Drawn over the dock's + while the phone menu is open, in its open state, so tapping
+        // the same spot closes the menu. Hidden wherever the chooser is not anchored to the dock.
+        <button type="button" className="pulse-flow-dock-close" aria-label="Close" onClick={onRequestClose}>
+          <PlusIcon size={26} weight="bold" aria-hidden="true" />
+        </button>
+      )}
     </dialog>
   );
 }

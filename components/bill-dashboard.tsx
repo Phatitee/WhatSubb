@@ -5,6 +5,7 @@ import {
   ArrowCounterClockwiseIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
+  CalendarBlankIcon,
   CaretLeftIcon,
   CaretRightIcon,
   CheckIcon,
@@ -35,8 +36,8 @@ import {
   humanReceiptLead,
   monthStart,
   rangeEntries,
-  weekDays,
-  weekStart,
+  scheduleRangeLabel,
+  scheduleStripDays,
   type BillOccurrence,
 } from "../lib/dashboard";
 import {
@@ -1049,18 +1050,23 @@ function ScheduleColumn({
   lastSavedBillId?: string | null;
   onReceipt: OpenReceipt;
 }) {
-  const [weekMonday, setWeekMonday] = useState(() => weekStart(today));
+  // Offset 0 shows three days before today, today, and three days after; each arrow moves the
+  // strip by seven days. The dates follow `today`, which the page refreshes after midnight and
+  // when the app comes back, so today stays in slot four.
+  const [stripOffset, setStripOffset] = useState(0);
   const [weekDirection, setWeekDirection] = useState<"next" | "previous" | undefined>();
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const weekStripRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const prevRowTops = useRef<Map<string, number>>(new Map());
-  const days = useMemo(() => weekDays(weekMonday), [weekMonday]);
-  const weekEndExclusive = shiftCalendarDays(weekMonday, 7);
+  const days = useMemo(() => scheduleStripDays(today, stripOffset), [today, stripOffset]);
+  const stripStart = days[0];
+  const weekEndExclusive = shiftCalendarDays(stripStart, 7);
+  const rangeLabel = scheduleRangeLabel(stripStart, days[6]);
 
   const weekEntries = useMemo(
-    () => rangeEntries(bills, weekMonday, weekEndExclusive),
-    [bills, weekMonday, weekEndExclusive],
+    () => rangeEntries(bills, stripStart, weekEndExclusive),
+    [bills, stripStart, weekEndExclusive],
   );
 
   const dotsByDay = useMemo(() => {
@@ -1090,7 +1096,7 @@ function ScheduleColumn({
     const el = weekStripRef.current;
     if (!el || !weekDirection || prefersReducedMotion()) return;
     el.getAnimations().forEach((anim) => anim.cancel());
-  }, [weekMonday, weekDirection]);
+  }, [stripStart, weekDirection]);
 
   // M11: smoothly reposition affected rows over 180ms when order changes
   useLayoutEffect(() => {
@@ -1125,22 +1131,15 @@ function ScheduleColumn({
     setSelectedDay((prev) => (prev === iso ? null : iso));
   }
 
-  function pageWeek(days: number) {
-    setWeekDirection(days > 0 ? "next" : "previous");
-    setWeekMonday((monday) => shiftCalendarDays(monday, days));
-    setSelectedDay((day) => day && shiftCalendarDays(day, days));
+  function pageWeek(step: 1 | -1) {
+    setWeekDirection(step > 0 ? "next" : "previous");
+    setStripOffset((offset) => offset + step);
+    setSelectedDay((day) => day && shiftCalendarDays(day, step * 7));
   }
 
   function jumpToday() {
-    const currentMonday = weekStart(today);
-    setWeekDirection(
-      currentMonday === weekMonday
-        ? undefined
-        : currentMonday > weekMonday
-          ? "next"
-          : "previous",
-    );
-    setWeekMonday(currentMonday);
+    setWeekDirection(stripOffset === 0 ? undefined : stripOffset < 0 ? "next" : "previous");
+    setStripOffset(0);
     setSelectedDay(today);
   }
 
@@ -1149,12 +1148,13 @@ function ScheduleColumn({
       className="pulse-home-schedule"
       aria-label="Upcoming schedule"
     >
-      <div className="pulse-section-head" style={{ marginBottom: 0 }}>
-        <div>
-          <h2 className="pulse-section-title">
-            {weekMonday === weekStart(today)
-              ? "This week"
-              : `${billShortDate(weekMonday)} – ${billShortDate(days[6])}, ${days[6].slice(0, 4)}`}
+      <div className="pulse-section-head pulse-schedule-head" style={{ marginBottom: 0 }}>
+        <div className="pulse-schedule-head-title">
+          <h2 className="pulse-section-title" aria-live="polite">
+            <span aria-hidden="true">{stripOffset === 0 ? "This week" : rangeLabel.short}</span>
+            <span className="pulse-sr-only">
+              {stripOffset === 0 ? `This week, ${rangeLabel.full}` : rangeLabel.full}
+            </span>
           </h2>
         </div>
         <div className="pulse-week-controls">
@@ -1163,7 +1163,7 @@ function ScheduleColumn({
               type="button"
               className="pulse-btn-icon"
               aria-label="Previous week"
-              onClick={() => pageWeek(-7)}
+              onClick={() => pageWeek(-1)}
             >
               <CaretLeftIcon size={15} aria-hidden="true" />
             </button>
@@ -1178,18 +1178,19 @@ function ScheduleColumn({
               type="button"
               className="pulse-btn-icon"
               aria-label="Next week"
-              onClick={() => pageWeek(7)}
+              onClick={() => pageWeek(1)}
             >
               <CaretRightIcon size={15} aria-hidden="true" />
             </button>
           </div>
           <Link
             href={`/app/calendar/?month=${monthStart(activeDay)}`}
-            className="pulse-section-link"
+            className="pulse-section-link pulse-schedule-calendar-link"
             aria-label="Open full calendar"
           >
-            Calendar
-            <ArrowRightIcon size={14} weight="bold" aria-hidden="true" />
+            <CalendarBlankIcon size={18} weight="bold" className="pulse-schedule-calendar-icon" aria-hidden="true" />
+            <span className="pulse-schedule-calendar-text">Calendar</span>
+            <ArrowRightIcon size={14} weight="bold" className="pulse-schedule-calendar-arrow" aria-hidden="true" />
           </Link>
         </div>
       </div>
@@ -1197,7 +1198,7 @@ function ScheduleColumn({
       <div className="pulse-week-window">
         <div
           ref={weekStripRef}
-          key={weekMonday}
+          key={stripStart}
           className="pulse-week-strip"
           data-direction={weekDirection}
           role="group"
@@ -1205,7 +1206,10 @@ function ScheduleColumn({
         >
           {days.map((iso) => {
             const isToday = iso === today;
+            // aria-pressed keeps its meaning (today counts as chosen until the user picks a day);
+            // only an explicit pick shows the selection ring. The black card is today's alone.
             const isSelected = selectedDay ? iso === selectedDay : isToday;
+            const isPicked = selectedDay === iso;
             const dayItems = dotsByDay.get(iso) ?? [];
             return (
               <button
@@ -1215,6 +1219,7 @@ function ScheduleColumn({
                 aria-pressed={isSelected}
                 aria-current={isToday ? "date" : undefined}
                 data-today={isToday || undefined}
+                data-selected={isPicked || undefined}
                 aria-label={`${billDate(iso)}${dayItems.length ? `, ${dayItems.length} ${dayItems.length === 1 ? "bill" : "bills"}` : ""}`}
                 onClick={() => selectDay(iso)}
               >
