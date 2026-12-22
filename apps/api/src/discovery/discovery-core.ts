@@ -10,6 +10,7 @@ import {
 } from "@nestjs/common";
 import type { Pool, PoolClient } from "pg";
 import { isUuid } from "../../../../lib/vehicles";
+import { vehicleUnavailable } from "../vehicles";
 import { advanceDueDate, monthlyAverageMinorUnits, type BillingCycle } from "../../../../lib/cycles";
 import {
   candidateGroupKey,
@@ -1215,7 +1216,7 @@ export async function linkCandidate(
   if (typeof vehicleId === "string" && vehicleId !== sub.rows[0].vehicle_id) {
     // The user chose a vehicle for the bill while linking; set it in the same step. A bill has
     // one place, so it leaves Home or the space it was in.
-    if (!(await isLinkableVehicle(db, accountId, vehicleId))) throw new BadRequestException("Invalid vehicle");
+    if (!(await isLinkableVehicle(db, accountId, vehicleId))) throw vehicleUnavailable();
     await db.query(
       `UPDATE subscriptions SET vehicle_id = $3, space_id = NULL, built_in_space = NULL,
               version = version + 1, updated_at = $4

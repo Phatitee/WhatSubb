@@ -46,7 +46,7 @@ import {
 import { api, type ApiSubscriptionRow } from "../lib/tracker-api";
 import { BillLogo, billDate, billMoney } from "./bill-dashboard";
 import { ActionLabel } from "./loading-ui";
-import { useVehicles } from "./use-vehicles";
+import { reloadVehicles, useVehicles } from "./use-vehicles";
 import { VEHICLE_RENEWAL_LABELS, VEHICLE_RENEWAL_TYPES, type VehicleRenewalType } from "../lib/vehicles";
 
 type VehicleChoice = { relatedTo: "none" | "vehicle"; vehicleId: string; renewalType: VehicleRenewalType | "" };
@@ -818,6 +818,13 @@ export function CandidateReview({
     }
   }
 
+  /** The server refused the chosen vehicle: unchoose it and fetch the current list. */
+  function dropVehicle(message: string) {
+    setVehicleChoice((choice) => ({ ...choice, vehicleId: "" }));
+    setVehicleError(message);
+    reloadVehicles();
+  }
+
   async function submitConfirm(allowDuplicate = false) {
     if (!candidate || !form) return;
     setMessage("");
@@ -848,7 +855,7 @@ export function CandidateReview({
         setDuplicates(error.matches);
         setMode("duplicate");
       } else if (error instanceof ReviewApiError && error.status === 422) {
-        if (error.fieldErrors.vehicleId) setVehicleError(error.fieldErrors.vehicleId);
+        if (error.fieldErrors.vehicleId) dropVehicle(error.fieldErrors.vehicleId);
         setErrors(error.fieldErrors);
         setMode("edit");
         setMessage("Some details need attention.");
@@ -892,8 +899,12 @@ export function CandidateReview({
       );
       const target = bills?.find((b) => b.id === targetId)?.name ?? candidate.match?.name ?? duplicates.find((d) => d.subscriptionId === targetId)?.name ?? "the subscription";
       finish(result, `Linked the evidence to ${target}. No new subscription was created.`);
-    } catch {
-      setMessage("Couldn’t link this item. Try again.");
+    } catch (error) {
+      if (error instanceof ReviewApiError && error.code === "vehicle_unavailable") {
+        dropVehicle("That vehicle is no longer available. Choose another vehicle.");
+      } else {
+        setMessage("Couldn’t link this item. Try again.");
+      }
     } finally {
       setBusy(false);
     }

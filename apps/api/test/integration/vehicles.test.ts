@@ -198,6 +198,21 @@ describe("Vehicles and vehicle-linked bills (C-10–C-15, C-25)", () => {
     expect((await json<Bill>(await call(`/subscriptions/${tax.id}`, "GET", undefined, { cookie }))).vehicleId).toBe(civic.id);
   });
 
+  it("M2: a vehicle archived meanwhile is refused by name, so the app can reload its list", async () => {
+    const cookie = await signup("gone-vehicle@example.test");
+    const civic = await addVehicle(cookie);
+    const own = await addBill(cookie, taxBill(null));
+    await json<Vehicle>(await call(`/vehicles/${civic.id}/archive`, "POST", { activeBills: "keep", billIds: [] }, { cookie, "if-match": '"1"' }));
+
+    const created = await call("/subscriptions", "POST", taxBill(civic.id), { cookie });
+    const moved = await call(`/subscriptions/${own.id}`, "PATCH", { vehicleId: civic.id, vehicleRenewalType: "annual_tax" }, { cookie, "if-match": '"1"' });
+    for (const res of [created, moved]) {
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ error: "vehicle_unavailable" });
+    }
+    expect(await bills(cookie)).toHaveLength(1);
+  });
+
   it("AC10: another account cannot read, change, archive or link to my vehicle", async () => {
     const owner = await signup("owner@example.test");
     const civic = await addVehicle(owner);
