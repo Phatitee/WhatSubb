@@ -62,7 +62,22 @@ export type MockAppOptions = {
   /** Polls that report "reading" before the result arrives. */
   readingPolls?: number;
   gmail?: { available: boolean; connected: boolean };
+  vehicles?: Record<string, unknown>[];
+  /** Fail the next N bill saves with 503, to check that a retry keeps the form. */
+  failBillSaves?: number;
 };
+
+export function vehicle(index: number, name: string, extra: Record<string, unknown> = {}) {
+  return {
+    id: `30000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    name,
+    registration: null,
+    makeModel: null,
+    archivedAt: null,
+    version: 1,
+    ...extra,
+  };
+}
 
 /**
  * Fulfils every /api/v1 call the signed-in app makes with synthetic data. Records each write so a
@@ -79,6 +94,8 @@ export async function mockApp(page: Page, options: MockAppOptions = {}) {
     writes: [] as string[],
     syncs: [] as unknown[],
     connects: 0,
+    vehicles: (options.vehicles ?? []) as Record<string, unknown>[],
+    failBillSaves: options.failBillSaves ?? 0,
   };
   page.on("request", (request) => {
     if (request.method() !== "GET" && request.url().includes("/api/v1/")) {
@@ -102,7 +119,32 @@ export async function mockApp(page: Page, options: MockAppOptions = {}) {
     }
     if (!state.signedIn) return json(route, { error: "unauthorized" }, 401);
     if (path === "/subscriptions" && method === "GET") return json(route, state.bills);
+    if (path === "/vehicles" && method === "GET") return json(route, state.vehicles);
+    if (path === "/vehicles" && method === "POST") {
+      const body = request.postDataJSON() as Record<string, unknown>;
+      const created = vehicle(state.vehicles.length + 1, String(body.name), {
+        registration: body.registration ?? null,
+        makeModel: body.makeModel ?? null,
+      });
+      state.vehicles.push(created);
+      return json(route, created, 201);
+    }
+    if (/^\/vehicles\/[^/]+\/archive$/.test(path)) {
+      const id = path.split("/")[2];
+      const target = state.vehicles.find((v) => v.id === id);
+      if (!target) return json(route, {}, 404);
+      const body = request.postDataJSON() as { activeBills: string; billIds: string[] };
+      if (body.activeBills === "cancel") {
+        for (const b of state.bills) if (b.vehicleId === id) Object.assign(b, { status: "cancelled", version: b.version + 1 });
+      }
+      Object.assign(target, { archivedAt: "2027-01-10T03:00:00.000Z", version: Number(target.version) + 1 });
+      return json(route, target);
+    }
     if (path === "/subscriptions" && method === "POST") {
+      if (state.failBillSaves > 0) {
+        state.failBillSaves -= 1;
+        return json(route, { error: "unavailable" }, 503);
+      }
       const body = request.postDataJSON() as Record<string, unknown>;
       const created = { ...bill(state.bills.length + 100, String(body.name), Number(body.amountInMinorUnits), String(body.nextBillingDate ?? "")), ...body, version: 1 };
       state.bills.push(created as Bill);
