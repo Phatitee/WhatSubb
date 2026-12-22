@@ -22,6 +22,7 @@ import {
   type CustomDueDate,
   type Fraction,
 } from "./cycles";
+import { isVehicleRenewalType, type VehicleRenewalType } from "./vehicles";
 
 export {
   BILLING_CYCLES,
@@ -147,6 +148,9 @@ export type Bill = {
   /** Absent for local bills. Only ACTIVE bills count toward totals, forecasts and reminders. */
   status?: "active" | "paused" | "cancelled" | "expired";
   billingAccount?: string | null;
+  /** C-10: the vehicle this bill belongs to, if any. Absent for ordinary bills. */
+  vehicleId?: string;
+  vehicleRenewalType?: VehicleRenewalType;
 };
 
 /** Only ACTIVE subscriptions count toward recurring totals, Upcoming Bills and forecasts. */
@@ -239,6 +243,16 @@ export function isValidStoredBill(
   }
 
   if (bill.category !== undefined && !isBillCategory(bill.category)) {
+    return false;
+  }
+
+  if (bill.vehicleId !== undefined && (typeof bill.vehicleId !== "string" || !bill.vehicleId)) {
+    return false;
+  }
+  if (
+    bill.vehicleRenewalType !== undefined &&
+    (!isVehicleRenewalType(bill.vehicleRenewalType) || bill.vehicleId === undefined)
+  ) {
     return false;
   }
 

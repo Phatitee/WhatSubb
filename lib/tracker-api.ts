@@ -4,6 +4,7 @@ import {
   type BillCategory,
   type CustomDueDate,
 } from "./bills";
+import type { VehicleRenewalType } from "./vehicles";
 
 export class ApiError extends Error {
   constructor(
@@ -162,6 +163,8 @@ export type ApiSubscriptionRow = {
   customDates?: CustomDueDate[] | null;
   status?: "active" | "paused" | "cancelled" | "expired";
   billingAccount?: string | null;
+  vehicleId?: string | null;
+  vehicleRenewalType?: VehicleRenewalType | null;
   version?: number;
 };
 
@@ -201,6 +204,10 @@ export function accountBill(row: ApiSubscriptionRow): TrackerBill {
     ...(row.customDates?.length ? { customDates: row.customDates } : {}),
     ...(row.status ? { status: row.status } : {}),
     ...(row.billingAccount ? { billingAccount: row.billingAccount } : {}),
+    ...(row.vehicleId ? { vehicleId: row.vehicleId } : {}),
+    ...(row.vehicleId && row.vehicleRenewalType
+      ? { vehicleRenewalType: row.vehicleRenewalType }
+      : {}),
     ...(row.nextBillingDateSource !== undefined
       ? { nextBillingDateSource: row.nextBillingDateSource }
       : {}),
