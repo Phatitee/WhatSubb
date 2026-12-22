@@ -1213,10 +1213,12 @@ export async function linkCandidate(
   // Another owner's subscription looks exactly like a missing one.
   if (!sub.rowCount) throw new NotFoundException();
   if (typeof vehicleId === "string" && vehicleId !== sub.rows[0].vehicle_id) {
-    // The user chose a vehicle for the bill while linking; set it in the same step.
+    // The user chose a vehicle for the bill while linking; set it in the same step. A bill has
+    // one place, so it leaves Home or the space it was in.
     if (!(await isLinkableVehicle(db, accountId, vehicleId))) throw new BadRequestException("Invalid vehicle");
     await db.query(
-      `UPDATE subscriptions SET vehicle_id = $3, version = version + 1, updated_at = $4
+      `UPDATE subscriptions SET vehicle_id = $3, space_id = NULL, built_in_space = NULL,
+              version = version + 1, updated_at = $4
        WHERE account_id = $1 AND id = $2`,
       [accountId, subscriptionId, vehicleId, now],
     );

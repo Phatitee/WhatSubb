@@ -165,6 +165,7 @@ export type ApiSubscriptionRow = {
   billingAccount?: string | null;
   vehicleId?: string | null;
   vehicleRenewalType?: VehicleRenewalType | null;
+  space?: string | null;
   version?: number;
 };
 
@@ -208,6 +209,7 @@ export function accountBill(row: ApiSubscriptionRow): TrackerBill {
     ...(row.vehicleId && row.vehicleRenewalType
       ? { vehicleRenewalType: row.vehicleRenewalType }
       : {}),
+    ...(row.space ? { space: row.space } : {}),
     ...(row.nextBillingDateSource !== undefined
       ? { nextBillingDateSource: row.nextBillingDateSource }
       : {}),

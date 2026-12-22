@@ -788,8 +788,9 @@ export class Identity {
         "DELETE FROM subscriptions WHERE account_id = $1",
         [accountId],
       );
-      // Vehicles go after their bills, which point at them.
+      // Vehicles and spaces go after their bills, which point at them.
       await db.query("DELETE FROM vehicles WHERE account_id = $1", [accountId]);
+      await db.query("DELETE FROM bill_spaces WHERE account_id = $1", [accountId]);
       await db.query(
         "DELETE FROM legacy_import_batches WHERE account_id = $1",
         [accountId],

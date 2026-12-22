@@ -63,9 +63,16 @@ export type MockAppOptions = {
   readingPolls?: number;
   gmail?: { available: boolean; connected: boolean };
   vehicles?: Record<string, unknown>[];
+  spaces?: Record<string, unknown>[];
+  /** Hold the vehicle list back until this resolves, to check late answers. */
+  vehiclesReady?: Promise<void>;
   /** Fail the next N bill saves with 503, to check that a retry keeps the form. */
   failBillSaves?: number;
 };
+
+export function space(index: number, name: string) {
+  return { id: `60000000-0000-4000-8000-${String(index).padStart(12, "0")}`, name, version: 1 };
+}
 
 export function vehicle(index: number, name: string, extra: Record<string, unknown> = {}) {
   return {
@@ -95,6 +102,7 @@ export async function mockApp(page: Page, options: MockAppOptions = {}) {
     syncs: [] as unknown[],
     connects: 0,
     vehicles: (options.vehicles ?? []) as Record<string, unknown>[],
+    spaces: (options.spaces ?? []) as Record<string, unknown>[],
     failBillSaves: options.failBillSaves ?? 0,
   };
   page.on("request", (request) => {
@@ -119,7 +127,39 @@ export async function mockApp(page: Page, options: MockAppOptions = {}) {
     }
     if (!state.signedIn) return json(route, { error: "unauthorized" }, 401);
     if (path === "/subscriptions" && method === "GET") return json(route, state.bills);
-    if (path === "/vehicles" && method === "GET") return json(route, state.vehicles);
+    if (/^\/subscriptions\/[^/]+$/.test(path) && method === "PATCH") {
+      if (state.failBillSaves > 0) {
+        state.failBillSaves -= 1;
+        return json(route, { error: "unavailable" }, 503);
+      }
+      const target = state.bills.find((b) => b.id === path.split("/")[2]);
+      if (!target) return json(route, {}, 404);
+      Object.assign(target, request.postDataJSON(), { version: target.version + 1 });
+      return json(route, target);
+    }
+    if (path === "/spaces" && method === "GET") return json(route, state.spaces);
+    if (path === "/spaces" && method === "POST") {
+      const created = space(state.spaces.length + 101, String((request.postDataJSON() as { name: string }).name));
+      state.spaces.push(created);
+      return json(route, created, 201);
+    }
+    if (/^\/spaces\/[^/]+$/.test(path) && method === "PATCH") {
+      const target = state.spaces.find((s) => s.id === path.split("/")[2]);
+      if (!target) return json(route, {}, 404);
+      Object.assign(target, request.postDataJSON(), { version: Number(target.version) + 1 });
+      return json(route, target);
+    }
+    if (/^\/spaces\/[^/]+\/archive$/.test(path)) {
+      const id = path.split("/")[2];
+      state.spaces = state.spaces.filter((s) => s.id !== id);
+      const released = state.bills.filter((b) => b.space === id);
+      for (const b of released) Object.assign(b, { space: null, version: b.version + 1 });
+      return json(route, { id, releasedBills: released.length });
+    }
+    if (path === "/vehicles" && method === "GET") {
+      await options.vehiclesReady;
+      return json(route, state.vehicles);
+    }
     if (path === "/vehicles" && method === "POST") {
       const body = request.postDataJSON() as Record<string, unknown>;
       const created = vehicle(state.vehicles.length + 1, String(body.name), {

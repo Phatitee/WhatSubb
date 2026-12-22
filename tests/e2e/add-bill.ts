@@ -29,3 +29,10 @@ export async function openManualAddBill(page: Page): Promise<void> {
   await page.getByRole("button", { name: /^Add manually/ }).click();
   await expect(page.getByRole("dialog", { name: "Add manually" })).toBeVisible();
 }
+
+/** Picks a bill type (General bill, Vehicle, Home or a space) in the form's one dropdown. */
+export async function chooseBillType(form: Locator, label: string): Promise<void> {
+  await form.getByRole("button", { name: /^Bill type:/ }).click();
+  await form.getByRole("option", { name: label, exact: true }).click();
+  await expect(form.getByRole("button", { name: `Bill type: ${label}`, exact: true })).toBeVisible();
+}
