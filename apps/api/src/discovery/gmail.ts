@@ -1,7 +1,6 @@
 // Gmail access for subscription discovery. Only the read-only Gmail scope is requested.
 // Tokens are encrypted before storage, and message bodies are parsed in memory and never
 // stored or logged.
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { EmailMessageInput } from "../../../../lib/email-evidence";
 
 export const GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
@@ -68,32 +67,6 @@ export interface GmailClient {
   currentHistoryId(refreshToken: string): Promise<string>;
   getMessage(refreshToken: string, id: string): Promise<EmailMessageInput>;
   revoke(refreshToken: string): Promise<void>;
-}
-
-/** AES-256-GCM sealing of refresh tokens with a server-side key. */
-export class TokenCipher {
-  private readonly key: Buffer;
-
-  constructor(keyMaterial: string) {
-    const decoded = Buffer.from(keyMaterial, "base64");
-    if (decoded.length !== 32) throw new Error("EMAIL_TOKEN_ENCRYPTION_KEY must be 32 bytes, base64 encoded");
-    this.key = decoded;
-  }
-
-  seal(plaintext: string): string {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", this.key, iv);
-    const body = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
-    return ["v1", iv.toString("base64"), cipher.getAuthTag().toString("base64"), body.toString("base64")].join(".");
-  }
-
-  open(sealed: string): string {
-    const [version, iv, tag, body] = sealed.split(".");
-    if (version !== "v1" || !iv || !tag || !body) throw new Error("Unreadable token");
-    const decipher = createDecipheriv("aes-256-gcm", this.key, Buffer.from(iv, "base64"));
-    decipher.setAuthTag(Buffer.from(tag, "base64"));
-    return Buffer.concat([decipher.update(Buffer.from(body, "base64")), decipher.final()]).toString("utf8");
-  }
 }
 
 function decodeBase64Url(data: string): string {

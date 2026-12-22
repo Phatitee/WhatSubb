@@ -71,6 +71,7 @@ WhatSubb เป็นเว็บสำหรับติดตามบิล�
 | — | Spaces ใน Bills | Ready for review · ตัวกรองเดียว All Bills, Vehicles, Home และกลุ่มที่ผู้ใช้สร้าง ค้นหาได้เมื่อมีมากกว่า 8 รายการ รถแต่ละคันเปิดจากหน้า Vehicles |
 | — | Add manually แบบเลือก Bill type | Ready for review · ช่องเดียวเลือก General bill, Vehicle, Home หรือกลุ่มของผู้ใช้ ฟอร์มปรับตามชนิด และสร้างกลุ่มใหม่ได้โดยข้อมูลที่พิมพ์ไม่หาย [หลักฐานตรวจ](./whatsubb-quality-testing-plan.md#bill-type-spaces) |
 | — | จัดการ Spaces | Ready for review · สร้าง เปลี่ยนชื่อ และเก็บกลุ่มได้ เก็บแล้วบิลกลับเป็น General bill โดยวันครบกำหนดและประวัติการจ่ายไม่เปลี่ยน |
+| — | หารบิลกับเพื่อน | Ready for review · หารเท่าหรือกำหนดยอดเอง เก็บเงินทีละรอบบิล สร้าง QR พร้อมเพย์ให้เจ้าของส่งเอง เตือนเจ้าของเมื่อมีคนค้าง ยอดบิลและ forecast ไม่เปลี่ยน รอรหัสใน Feature List และรอตั้ง `PROMPTPAY_ENCRYPTION_KEY` ก่อนใช้ QR จริง [หลักฐานตรวจ](./whatsubb-quality-testing-plan.md#split-bill) |
 | — | ผูกรถใน Pending Review | Ready for review · เลือกรถได้เองตอนยืนยันหรือผูกกับบิลเดิม ระบบไม่เดาจากชื่อร้านหรือทะเบียน |
 | C-26 | แยกยอดรายเดือนตามวิธีชำระในชุดรถตามแผนหลัก | Planned · รอ C-07 วิธีชำระ |
 

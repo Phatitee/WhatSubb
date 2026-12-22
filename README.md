@@ -40,6 +40,7 @@ All routes below are under `/api/v1`. Requests that change data must send an `Or
 - **Bills and categories (C-01–C-05)**. Use `GET/POST /subscriptions` and `GET/PATCH/DELETE /subscriptions/:id`. List requests accept a `category` filter. Edits and deletes use the latest `ETag` in `If-Match`. The API returns 428 for a missing header, 412 for a stale version, and 404 for a bill outside the account.
 - **Payments (C-08)**. Use `GET/POST /subscriptions/:id/payments` to list or record payments. `POST /subscriptions/:id/payments/undo` or `DELETE /subscriptions/:id/payments/:paymentId` undoes the latest payment. Advancing a bill preserves its anchor day when a month is shorter.
 - **Reminders (C-20, C-21)**. Use `GET/PUT /subscriptions/:id/reminders` to view or set `remindersEnabled` and `reminderOffsets`. The default reminder is three days before the charge at 09:00 in the account's time zone.
+- **Split a bill with friends**. `GET/PUT /subscriptions/:id/split` reads or saves friends, amounts, and how many days before the charge to start collecting. `POST .../split/stop` ends it. `POST .../split/collections/:id/update` applies the latest price and friends to the current period, and `PUT .../split/collections/:id/thb` stores the baht total for a bill in another currency. `POST .../split/shares/:id/status` sets a share to `unpaid`, `paid`, or `skipped`, and `GET .../split/shares/:id/qr` returns its PromptPay payload. `GET/PUT/DELETE /promptpay` manages the account's PromptPay number and returns only the last four digits. A split never changes the bill, its payments, or the forecast.
 - **Bill logos**. Bills support `si:<slug>`, `domain:<host>`, or a default logo. The signed-in `GET /logos?domain=<host>` route fetches and caches approved image types over HTTPS.
 - **Receipt attachments and review (C-28–C-32)**. Use `/documents` to upload, view, extract, or delete JPEG, PNG, and PDF files up to 10 MB. Use `/receipt-address` to manage the account's forwarding address and `/inbound/deliveries` to see delivery status. Scans run in the background. Each result becomes a Pending Review card under `/review/candidates`, where it can be confirmed, edited and confirmed, linked to an existing subscription, dismissed, or left for later. `/review/summary` feeds the bell badge and dashboard banner. `/receipts/metrics` reports corrections made during review.
 
@@ -71,6 +72,14 @@ Receipt controls remain visible on Render. Actions with missing storage, OCR, or
 
 A live eval uses installed Chromium to render synthetic documents. Configure the matching key and run `npm run eval:receipts -- --provider=openrouter` or `npm run eval:receipts -- --provider=gemini`. These runs incur API charges. OpenRouter requests require zero-data-retention routing, deny provider data collection, and use native PDF processing with a model that supports file input and structured outputs. [OpenRouter model pricing](https://openrouter.ai/google/gemini-3.5-flash-lite)
 
+### PromptPay QR for split bills
+
+| Setting | Use |
+|---|---|
+| `PROMPTPAY_ENCRYPTION_KEY` | 32 random bytes in base64 (`openssl rand -base64 32`). PromptPay numbers are stored encrypted with AES-256-GCM. Without a valid key, QR codes are off and splits can still be tracked. Use a different key from `EMAIL_TOKEN_ENCRYPTION_KEY`. After the key changes, owners must enter their number again. |
+
+The QR payload is built by the API and drawn in the browser, so the number is not sent to a QR service.
+
 ### Run the reminder worker
 
 - Run once with `npm run reminders:run`, for example from a cron job.
@@ -78,6 +87,8 @@ A live eval uses installed Chromium to render synthetic documents. Configure the
 - Set `REMINDER_SCHEDULER_ENABLED=1` when starting the API to run the scheduler in the same process.
 
 The worker uses the same database and mail settings as the API. Set `MAIL_OUTBOX_DIR` for local testing.
+
+Each pass also creates the collections that are due for split bills and reminds the owner about unpaid shares the day after the charge. Without a worker or scheduler, collections are created when the owner opens the bill or the notification list, but reminder emails are not sent.
 
 ## Deploy to production
 
@@ -109,7 +120,7 @@ Run `npx playwright install chromium` and `npm run build` before the browser sui
 | Command | Coverage |
 |---|---|
 | `npm run test:unit` | Billing rules, money, dashboard calculations, and shared logic |
-| `npm run test:bdd` | Executable tracker, authentication, receipt OCR, vehicle bill, Spaces, payment and reminder, and subscription discovery scenarios. Start Docker first: some run PostgreSQL containers |
+| `npm run test:bdd` | Executable tracker, authentication, receipt OCR, vehicle bill, Spaces, split bill, payment and reminder, and subscription discovery scenarios. Start Docker first: some run PostgreSQL containers |
 | `npm run eval:receipts -- --provider=fake` | Field accuracy, correct-empty rate, and simulated correction rate for synthetic Thai and English documents |
 | `npm run test:types` | TypeScript checks |
 | `npm run build` | Static production build |

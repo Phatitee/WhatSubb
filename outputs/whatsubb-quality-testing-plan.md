@@ -164,3 +164,20 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 **Migration** `1795881617000_bill_spaces.sql` เพิ่มตาราง `bill_spaces` และคอลัมน์ `subscriptions.space_id`, `subscriptions.built_in_space` แบบ nullable ไม่ย้ายบิลเดิม CHECK `subscriptions_one_place` ให้บิลอยู่ได้ที่เดียว FK `(account_id, space_id)` กันการผูกข้ามบัญชี Down migration ลบกลุ่มและการผูก บิลและการจ่ายคงอยู่
 
 **ยังไม่ได้ตรวจ** Safari บน iPhone จริง, เว็บแอปที่ติดตั้งบนหน้าจอโฮม, แป้นพิมพ์บนจอของเครื่องจริง, โปรแกรมอ่านหน้าจอจริง
+
+<a id="split-bill"></a>
+**23 ธันวาคม 2026 · หารบิลกับเพื่อน** ทำบน `feature/whatsubb-split-bill` จาก `develop` ที่ `6c013c3` ใช้คน บริการ และหมายเลขสังเคราะห์ทั้งหมด งานนี้ยังไม่มีรหัสใน Feature List
+
+| ชั้น | ไฟล์ | ผลในเครื่อง |
+|---|---|---|
+| Rules | [splits.test.ts](../tests/unit/splits.test.ts) 419 หาร 4 ได้คนละ 104.75, 100 หาร 3 เพื่อน 33.33 เจ้าของ 33.34, ยอดกำหนดเองต้องเท่าบิล, รอบเก็บเงิน, วันที่ 31, ยอดค้างแยก, ไม่บวก THB กับ USD และ [promptpay.test.ts](../tests/unit/promptpay.test.ts) payload ตรงกับตัวอย่าง 8 ชุดจากโปรเจกต์ dtinth/promptpay-qr และ kittinan/php-promptpay-qr | `npm run test:unit` ผ่าน 283 กรณี |
+| Acceptance | [split-bill.feature](../tests/bdd/split-bill.feature) | `npm run test:bdd` ผ่าน 28 ฉาก |
+| Database | [splits.test.ts](../apps/api/test/integration/splits.test.ts) รันงานซ้ำและพร้อมกันได้รอบเดียว, แยกบัญชี, เข้ารหัสหมายเลข, ไม่มี key แล้ว QR ปิด, เตือนเจ้าของครั้งเดียว, ลบเพื่อน บิล และบัญชี, rollback | `npm run test:integration` ผ่าน 131 จาก 132 กรณีที่ค่าเริ่มต้น 5 วินาที (เทสต์ migration หนึ่งข้อหมดเวลา) และผ่าน 132 กรณีเมื่อใช้ `--testTimeout=60000` |
+| Browser | [split-bill.spec.ts](../tests/e2e/split-bill.spec.ts) ที่ 375 และ 1280 px, แป้นพิมพ์ล้วน, แชร์ผ่าน share sheet จำลอง, บันทึกรูปและคัดลอกข้อความ, อ่าน QR จากรูปด้วย jsQR | 14 กรณีผ่าน ชุดเต็ม `npm run test:e2e` ผ่าน 217 ล้ม 3 ข้าม 78 |
+| Account | [split-bill.test.ts](../tests/account/split-bill.test.ts) เว็บจริงกับ API และ PostgreSQL | `npm run test:account` ผ่าน 5 กรณี |
+
+`npm run test:types` และ `npm run build` ผ่าน กรณีที่ล้ม 3 ข้อในชุดเต็มเป็นเทสต์เดิม `bill-spaces.spec.ts:259` และ `vehicle-bills.spec.ts:125` ล้มเป็นครั้งคราวบน `develop` ที่ยังไม่มีงานนี้เช่นกัน ส่วน `install-guide.spec.ts:29` เป็นการจับเวลา รันซ้ำผ่าน 6 จาก 6
+
+**Migration** `1795881618000_bill_splits.sql` เพิ่ม `promptpay_profiles`, `bill_splits`, `bill_split_members`, `bill_collections` และ `bill_collection_shares` และเพิ่มชนิดใน CHECK ของ `reminder_jobs` กับ `notifications` ไม่แก้ `subscriptions` และ `payments` UNIQUE `(split_id, due_date)` กันรอบซ้ำ Down migration ลบข้อมูลการหารบิลและหมายเลขพร้อมเพย์ บิลและการจ่ายคงอยู่
+
+**ยังไม่ได้ตรวจ** สแกน QR ด้วยแอปธนาคารไทยอย่างน้อย 2 แอป, แชร์เข้า LINE บน iOS และ Android จริง, Safari, โปรแกรมอ่านหน้าจอจริง

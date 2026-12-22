@@ -22,6 +22,7 @@ import {
   money,
   monthlyAverageMinorUnits,
   monthlyTotalMinorUnitsByCurrency,
+  parseMinorUnits,
   type Bill,
 } from "../lib/bills";
 import { isEstimatedBill, shiftCalendarDays, shiftCalendarMonths } from "../lib/cycles";
@@ -46,6 +47,7 @@ import {
 } from "../lib/session-cache";
 import { api, type PaymentRecord, type TrackerBill } from "../lib/tracker-api";
 import { BillAttachmentsCard } from "./bill-attachments";
+import { BillSplitCard } from "./bill-split";
 import { ActionLabel, prefersReducedMotion } from "./loading-ui";
 import { VehicleLabel } from "./vehicle-label";
 import { useVehicles } from "./use-vehicles";
@@ -194,10 +196,7 @@ export type ReceiptSelection = { entry: BillOccurrence<TrackerBill>; trigger: HT
 export type OpenReceipt = (entry: BillOccurrence<TrackerBill>, trigger: HTMLButtonElement) => void;
 
 function parseAmountInput(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
-  const [whole, frac = ""] = trimmed.split(".");
-  const minor = Number(whole) * 100 + Number(frac.padEnd(2, "0"));
+  const minor = parseMinorUnits(raw);
   return isValidMinorAmount(minor) ? minor : null;
 }
 
@@ -594,6 +593,8 @@ export function BillDetail({
             </ul>
           </div>
         )}
+
+        <BillSplitCard bill={bill} disabled={busy || paying} />
 
         <BillAttachmentsCard subscriptionId={bill.id} disabled={busy || paying} />
       </div>

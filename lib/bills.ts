@@ -182,6 +182,15 @@ export function isValidMinorAmount(value: unknown): value is number {
   );
 }
 
+/** Reads typed money as minor units without floating point. Zero is allowed; callers check limits. */
+export function parseMinorUnits(raw: string): number | null {
+  const typed = raw.trim();
+  if (!/^(\d+|\d{1,3}(,\d{3})+)(\.\d{1,2})?$/.test(typed)) return null;
+  const [whole, fraction = ""] = typed.replace(/,/g, "").split(".");
+  const minor = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  return Number.isSafeInteger(minor) ? minor : null;
+}
+
 export function isValidBillingDate(value: string) {
   if (value === "") return true;
   return isValidIsoDate(value);

@@ -36,6 +36,7 @@ import {
 import { EmailSyncSection } from "./email-sync";
 import { useAddFlow } from "./add-flow-context";
 import { InstallWhatSubbCard } from "./install-guide";
+import { PromptPayCard } from "./promptpay";
 import { ReceiptForwardingSection } from "./receipt-forwarding";
 
 const useIsomorphicLayoutEffect =
@@ -658,6 +659,8 @@ export function AccountSettings() {
               </div>
             </aside>
 
+            <PromptPayCard />
+
             <section className="pulse-card" aria-labelledby="deletion-heading">
               <h2 id="deletion-heading" className="pulse-section-title">
                 Data &amp; account deletion
@@ -685,8 +688,8 @@ export function AccountSettings() {
                   <div className="pulse-confirm-panel">
                     <p>
                       Permanently removes all {bills.length}{" "}
-                      {bills.length === 1 ? "bill" : "bills"}, payment history, and
-                      scheduled reminders. Your account stays open.
+                      {bills.length === 1 ? "bill" : "bills"}, payment history, splits
+                      with friends, your PromptPay number, and scheduled reminders. Your account stays open.
                     </p>
                     <label className="pulse-field">
                       <span>Type DELETE DATA to confirm</span>

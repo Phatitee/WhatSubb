@@ -791,6 +791,8 @@ export class Identity {
       // Vehicles and spaces go after their bills, which point at them.
       await db.query("DELETE FROM vehicles WHERE account_id = $1", [accountId]);
       await db.query("DELETE FROM bill_spaces WHERE account_id = $1", [accountId]);
+      // Splits, friends' names and shares went with their bills; the PromptPay number is the account's.
+      await db.query("DELETE FROM promptpay_profiles WHERE account_id = $1", [accountId]);
       await db.query(
         "DELETE FROM legacy_import_batches WHERE account_id = $1",
         [accountId],
