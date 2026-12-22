@@ -109,7 +109,7 @@ Run `npx playwright install chromium` and `npm run build` before the browser sui
 | Command | Coverage |
 |---|---|
 | `npm run test:unit` | Billing rules, money, dashboard calculations, and shared logic |
-| `npm run test:bdd` | Executable tracker, authentication, and receipt OCR scenarios |
+| `npm run test:bdd` | Executable tracker, authentication, receipt OCR, vehicle bill, Spaces, payment and reminder, and subscription discovery scenarios. Start Docker first: some run PostgreSQL containers |
 | `npm run eval:receipts -- --provider=fake` | Field accuracy, correct-empty rate, and simulated correction rate for synthetic Thai and English documents |
 | `npm run test:types` | TypeScript checks |
 | `npm run build` | Static production build |
