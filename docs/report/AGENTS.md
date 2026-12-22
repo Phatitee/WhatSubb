@@ -27,8 +27,8 @@ The Thai project report lives in one Google Doc. This folder holds what the Doc 
 | Any work round | Tab 2 only. No version bump |
 | A user-visible flow changed | Use case table, its sequence diagram, and any activity or business process diagram that shows the flow |
 | A new use case | Everything in the checklist below |
-| A migration changed the schema | `render.sh er-`, then the data dictionary, normalization, tab 6 |
-| A screen changed | `tools/screenshots.sh`, then section 3.7 and tab 7 |
+| A migration changed the schema | `render.sh er-`, then sections 3.7 to 3.9 (ER, data dictionary, normalization) and tab 6 |
+| A screen changed | `tools/screenshots.sh`, then section 3.6 and tab 7 |
 | A technology was added, removed or replaced | Sections 1.5 and 2.2, and the bibliography |
 | Nothing in the system changed | Leave the report and the diagrams alone |
 
@@ -41,7 +41,7 @@ To find what changed since the last version, take the commit from tab 8 and run
 2. Edit only what changed. Do not regenerate a whole tab.
 3. One writer at a time. Read again before each batch of edits, because indexes move.
 4. Text a person wrote or edited stays as they wrote it. If it now disagrees with the system, do not rewrite it: note the disagreement in tab 2 for the authors.
-5. Leave these to the authors, always: names, student IDs, advisers, course, year, acknowledgements, opinions, reasons for choosing a technology, chapter 5 conclusions. Marked gaps look like `[ผู้จัดทำกรอก: …]`. Fill one only with a fact the authors or the repository supply.
+5. Leave these to the authors, always: names, student IDs, advisers, course, year, acknowledgements, opinions, reasons for choosing a technology, chapter 5 conclusions. Marked gaps look like `[กรอก: …]` or `[ผู้จัดทำเขียน: …]`. Fill one only with a fact the authors or the repository supply.
 6. Never invent data, test results, user feedback or references. Open a source before citing it. If something cannot be verified, leave a marked gap.
 7. Do not change the sharing settings of the Doc.
 
