@@ -11,7 +11,7 @@ The Thai project report lives in one Google Doc. This folder holds what the Doc 
 | Tab ID | Tab | Holds |
 |---|---|---|
 | `t.0` | 1. รายงาน | The document submitted to the lecturer |
-| `t.t9qtihkvfaw8` | 2. Progress | Log of each round, what is next |
+| `t.t9qtihkvfaw8` | 2. Progress | Log of each round (newest row on top), what is next, feature status, points to check |
 | `t.ecboqf5snjmu` | 3. Use Case | Actors, use case list, diagrams |
 | `t.exlck7hx79oi` | 4. Business Process และ Activity | Business process and activity diagrams |
 | `t.4usfx7lmicu4` | 5. Sequence | One sequence diagram per use case |
@@ -41,7 +41,7 @@ To find what changed since the last version, take the commit from tab 8 and run
 2. Edit only what changed. Do not regenerate a whole tab.
 3. One writer at a time. Read again before each batch of edits, because indexes move.
 4. Text a person wrote or edited stays as they wrote it. If it now disagrees with the system, do not rewrite it: note the disagreement in tab 2 for the authors.
-5. Leave these to the authors, always: names, student IDs, advisers, course, year, acknowledgements, opinions, reasons for choosing a technology, chapter 5 conclusions. Marked gaps look like `[กรอก: …]` or `[ผู้จัดทำเขียน: …]`. Fill one only with a fact the authors or the repository supply.
+5. Leave these to the authors, always: names, student IDs, advisers, course, year, acknowledgements, opinions, reasons for choosing a technology, chapter 5 conclusions. Marked gaps look like `[กรอก: …]` or `[ผู้จัดทำเขียน: …]`, highlighted in yellow. Clear the brackets and the highlight when one is filled. Fill one only with a fact the authors or the repository supply.
 6. Never invent data, test results, user feedback or references. Open a source before citing it. If something cannot be verified, leave a marked gap.
 7. Do not change the sharing settings of the Doc.
 
@@ -109,7 +109,8 @@ This repository is public. Never commit real bills, personal data, credentials, 
 - For other products write "ไม่พบข้อมูลในหน้าที่ศึกษา", not "ไม่รองรับ", unless the source says so.
 - Quote buttons and messages exactly as the screen shows them. The interface is in English.
 - Cite as `[n]`, numbered as in the bibliography. Add new sources at the end with the date you opened them.
-- Body text is Sarabun 16 pt, aligned left. Use the Doc's own heading styles: chapters Heading 1, sections Heading 2, subsections Heading 3. Table captions go above the table, figure captions below the figure.
+- Body text is Sarabun 16 pt, aligned left. Use the Doc's own heading styles: chapters Heading 1, sections Heading 2, subsections Heading 3. Table captions go above the table, figure captions below the figure. Both use the Subtitle style.
+- The lists of contents, tables and figures in tab 1 are typed by hand. Change them together with a heading or caption.
 - Do not put zero-width spaces in the Doc.
 
 Optional helpers for agents: the skills `academic-paper-writer`, `humanizer`, `thai-docx`, `thai-pdf` and `word-equation` from <https://github.com/thaigqsoft/thai-doc-skills>. These rules win where they differ. Do not commit the skills or their fonts here.
