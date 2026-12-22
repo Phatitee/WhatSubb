@@ -47,6 +47,8 @@ import {
 import { api, type PaymentRecord, type TrackerBill } from "../lib/tracker-api";
 import { BillAttachmentsCard } from "./bill-attachments";
 import { ActionLabel, prefersReducedMotion } from "./loading-ui";
+import { VehicleLabel } from "./vehicle-label";
+import { useVehicles } from "./use-vehicles";
 
 const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const currencies = ["THB", "USD"] as const;
@@ -417,6 +419,7 @@ export function BillDetail({
               </h2>
               <p className="pulse-page-sub" style={{ marginTop: 2 }}>
                 {billCategory(bill)} · {cycleLabel(bill)}
+                {bill.vehicleId && <VehicleLabel vehicleId={bill.vehicleId} />}
               </p>
             </div>
           </div>
@@ -622,6 +625,12 @@ export function FullMonthCalendar({
   const sheetRef = useRef<HTMLDivElement>(null);
   const focusDay = useRef(false);
   const selected = useRef<HTMLButtonElement>(null);
+  // Vehicle names make the same renewal on two cars distinguishable in a day's label.
+  const { vehicles } = useVehicles(entries.some((e) => e.bill.vehicleId));
+  const entryLabel = (e: BillOccurrence<TrackerBill>) => {
+    const vehicle = e.bill.vehicleId ? vehicles?.find((v) => v.id === e.bill.vehicleId) : undefined;
+    return vehicle ? `${e.bill.name} (${vehicle.name})` : e.bill.name;
+  };
   useEffect(() => {
     if (focusDay.current) {
       selected.current?.focus();
@@ -736,7 +745,7 @@ export function FullMonthCalendar({
                   tabIndex={isSelected ? 0 : -1}
                   disabled={outside}
                   aria-pressed={isSelected}
-                  aria-label={[billDate(date), ...(items ?? []).map(e => e.bill.name)].join(", ")}
+                  aria-label={[billDate(date), ...(items ?? []).map(entryLabel)].join(", ")}
                   className="pulse-cal-cell"
                   data-outside={outside || undefined}
                   data-today={isToday || undefined}
@@ -1311,6 +1320,7 @@ function ScheduleColumn({
                     </div>
                     <div className="pulse-bill-meta">
                       {dayMonth.format(utc(entry.date))}<span className="pulse-agenda-category"> · {billCategory(entry.bill)}</span>
+                      {entry.bill.vehicleId && <VehicleLabel vehicleId={entry.bill.vehicleId} />}
                       {isEstimatedBill(entry.bill) ? " · Est." : ""}
                     </div>
                   </div>

@@ -129,3 +129,21 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 **18 ธันวาคม 2026 · UX audit P1** ตรวจ UX-01–05, UX-11–12, UX-19–20, UX-27–28, UX-31 และ UX-39–40 บนสาขาฟีเจอร์ด้วยข้อมูลสังเคราะห์ ชุด `npm run test:unit` ผ่าน 111 กรณี, `npm run test:bdd` ผ่าน 8 ฉาก 39 ขั้นตอน, `npm run test:types` และ `npm run build` ผ่าน, `npm run test:integration` ผ่าน 59 กรณี, `npm run test:account` ผ่าน 4 กรณี และ `npm run test:e2e` ผ่าน 72 กรณี ตรวจซ้ำการคืนโฟกัสหลังบันทึกใน Calendar และการเลือกวันบนจอแคบผ่าน 16 ครั้ง
 
 ใช้ [ตารางบิลจำลอง](../tests/mixed-schedule.ts) ตรวจยอดแยกสกุลเงินและวันขอบเขตใน [Vitest](../tests/unit/dashboard.test.ts) ตรวจหน้าจอใน [Tracker](../tests/e2e/tracker.spec.ts), [Receipt OCR](../tests/e2e/receipt-ocr.spec.ts) และ [หน้าแรก](../tests/e2e/release.spec.ts) ด้วย Chromium ที่ความกว้าง 320, 390, 768, 1366 และ 1440 พิกเซลตามกรณี ยังไม่ได้ยืนยันบน iOS, Android, Safari หรือด้วยโปรแกรมอ่านหน้าจอจริง และไม่ได้เรียกบริการอีเมลหรือ OCR จริง
+
+<a id="vehicle-bills-spaces"></a>
+**22 ธันวาคม 2026 · บิลรถและ Spaces (C-10–C-15, C-25)** ทำบน `feature/C-10-vehicle-bills` จาก `develop` ที่ `61acc95` ตามแผนทดสอบ 27 แถวที่เจ้าของโปรเจกต์อนุมัติ ใช้ข้อมูลสังเคราะห์ทั้งหมด
+
+| ชั้น | ไฟล์ | ผลในเครื่อง |
+|---|---|---|
+| Rules | [tests/unit/vehicles.test.ts](../tests/unit/vehicles.test.ts) ยอดต่อปีของรถ 1,980,021 satang (19,800.21 บาท ตามภาคผนวก ข), แยก THB/USD, ไม่นับบิลที่ไม่ active, one-time และงวดผ่อนที่ครบ, รายการถัดไปและเกินกำหนด, ชื่อและรอบที่เสนอ, ตัวกรอง space, 29 ก.พ. | `npm run test:unit` ผ่าน 204 กรณี |
+| Acceptance | [tests/bdd/vehicles.feature](../tests/bdd/vehicles.feature) บิลทั่วไปไม่มีขั้นเพิ่ม, บิลภาษีรถอยู่ใน Schedule วันที่ถูก, ต่ออายุรายปีเลื่อนหลังจ่าย, ใบเสร็จผูกรถเมื่อผู้ใช้เลือกเท่านั้น | `npm run test:bdd` ผ่าน 11 จาก 12 ฉาก ฉาก `auth.feature` ต้องใช้ Docker ซึ่งเครื่องนี้ไม่มี |
+| Database | [vehicles.test.ts](../apps/api/test/integration/vehicles.test.ts) และ [migrations.test.ts](../apps/api/test/integration/migrations.test.ts) แยกบัญชีด้วย id ที่ปลอม, FK ข้ามบัญชี, สร้างซ้ำ, version เก่า, เก็บเข้าคลังแบบ keep และ cancel, ลบรถที่มีบิล, ล้างข้อมูลบัญชี, Pending Review, อัปเกรดและ rollback migration | `npm run test:integration` ผ่าน 96 กรณี รันกับ PostgreSQL 16 ในเครื่องผ่าน shim แทน Testcontainers |
+| Browser | [tests/e2e/vehicle-bills.spec.ts](../tests/e2e/vehicle-bills.spec.ts) บิลทั่วไปที่ 390 และ 1280 px, เพิ่มรถในฟอร์มโดยข้อมูลไม่หาย, Add bill จากหน้ารถ, ตัวเลือก space กับรถ 20 คันที่ 320 px ด้วยแป้นพิมพ์, หน้าว่าง, หน้าต่างเก็บเข้าคลัง, บันทึกล้มแล้วลองใหม่, ป้ายรถใน Schedule | ยังไม่ได้รัน เครื่องนี้ดาวน์โหลด Chromium ไม่ได้ รอผลจาก CI |
+
+`npm run test:types` และ `npm run build` ผ่าน `npm run test:account` และ `npm run test:e2e` รอ CI
+
+**Migration** `1795881616000_vehicles.sql` เพิ่มตาราง `vehicles` และคอลัมน์ `subscriptions.vehicle_id`, `subscriptions.vehicle_renewal_type` แบบ nullable ไม่ backfill บิลเดิม FK `(account_id, vehicle_id)` กันการผูกข้ามบัญชี ลบรถที่มีบิลไม่ได้ ลบบัญชีลบรถตาม cascade และ `DELETE /me/data` ลบรถด้วย Down migration ลบคอลัมน์และตารางกลับได้โดยบิลเดิมคงอยู่ ข้อมูลรถและการผูกจะหายเมื่อ rollback
+
+**ยังไม่ได้ตรวจ** การใช้งานบนอุปกรณ์จริง, Safari, โปรแกรมอ่านหน้าจอจริง, OAuth และ OCR ผ่านบริการจริง
+
+**เลื่อนไป** ประเภทรถ cc ปีจดทะเบียน, การเติมยอด พ.ร.บ., การเปิดรายการ ตรอ. ตามอายุรถ, ช่องบริษัทและชั้นประกัน, ตัวกรองรถใน Schedule และ Calendar, ยอดจ่ายจริงรวมต่อรถตามช่วงวัน, C-26

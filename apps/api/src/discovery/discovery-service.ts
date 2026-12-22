@@ -182,8 +182,8 @@ export class DiscoveryService {
     return { results };
   }
 
-  link(accountId: string, candidateId: string, subscriptionId: unknown): Promise<DecisionResult> {
-    return transaction(this.pool, (db) => linkCandidate(db, accountId, candidateId, subscriptionId, this.now()));
+  link(accountId: string, candidateId: string, subscriptionId: unknown, vehicleId?: unknown): Promise<DecisionResult> {
+    return transaction(this.pool, (db) => linkCandidate(db, accountId, candidateId, subscriptionId, this.now(), vehicleId));
   }
 
   dismiss(accountId: string, candidateId: string, reason: unknown): Promise<DecisionResult> {
@@ -198,12 +198,14 @@ export class DiscoveryService {
     }
     const billingAccount = typeof input.billingAccount === "string" ? input.billingAccount : null;
     const excludeId = typeof input.excludeSubscriptionId === "string" ? input.excludeSubscriptionId : undefined;
+    const vehicleId = typeof input.vehicleId === "string" && /^[0-9a-f-]{36}$/i.test(input.vehicleId) ? input.vehicleId : null;
     const [subscriptions, candidates] = await Promise.all([
       findDuplicateSubscriptions(this.pool, accountId, {
         name,
         currency: currency as Currency,
         accountKey: hashAccountKey(billingAccount),
         excludeId: excludeId && /^[0-9a-f-]{36}$/i.test(excludeId) ? excludeId : undefined,
+        vehicleId,
       }),
       findMatchingPendingCandidates(this.pool, accountId, { name, currency: currency as Currency }),
     ]);
