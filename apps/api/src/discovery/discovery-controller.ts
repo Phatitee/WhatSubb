@@ -81,8 +81,8 @@ export class DiscoveryController {
   @HttpCode(200)
   async link(@Req() req: Request, @Param("id", ParseUUIDPipe) id: string, @Body() input: unknown) {
     const account = await this.identity.account(req);
-    const body = fields(input, ["subscriptionId"]);
-    return this.discovery.link(account.id, id, body.subscriptionId);
+    const body = fields(input, ["subscriptionId", "vehicleId"]);
+    return this.discovery.link(account.id, id, body.subscriptionId, body.vehicleId);
   }
 
   @Post("review/candidates/:id/dismiss")
@@ -97,7 +97,7 @@ export class DiscoveryController {
   @HttpCode(200)
   async duplicates(@Req() req: Request, @Body() input: unknown) {
     const account = await this.identity.account(req);
-    const body = fields(input, ["name", "currency", "billingAccount", "excludeSubscriptionId"]);
+    const body = fields(input, ["name", "currency", "billingAccount", "excludeSubscriptionId", "vehicleId"]);
     return this.discovery.duplicates(account.id, body);
   }
 

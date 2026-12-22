@@ -13,6 +13,7 @@ import { ReceiptOcrService } from "./receipts/receipt-service";
 import { ReceiptsController } from "./receipts/receipts-controller";
 import { RemindersController } from "./reminders-controller";
 import { TrackerController } from "./tracker";
+import { VehiclesController } from "./vehicles";
 import { API_OPTIONS, type ApiOptions } from "./shared";
 
 type RawBodyRequest = Request & { rawBody?: Buffer };
@@ -28,6 +29,7 @@ export async function createApi(options: ApiOptions, serveWeb = false) {
       LogosController,
       ReceiptsController,
       DiscoveryController,
+      VehiclesController,
     ],
     providers: [
       Identity,
