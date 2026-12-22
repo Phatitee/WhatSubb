@@ -793,6 +793,11 @@ export class Identity {
       await db.query("DELETE FROM bill_spaces WHERE account_id = $1", [accountId]);
       // Splits, friends' names and shares went with their bills; the PromptPay number is the account's.
       await db.query("DELETE FROM promptpay_profiles WHERE account_id = $1", [accountId]);
+      // Feed answers, confirmed plans (also removed with their bills) and saved items. The shared
+      // public stories and offers hold no account data and stay.
+      await db.query("DELETE FROM feed_plan_matches WHERE account_id = $1", [accountId]);
+      await db.query("DELETE FROM feed_item_states WHERE account_id = $1", [accountId]);
+      await db.query("DELETE FROM feed_preferences WHERE account_id = $1", [accountId]);
       await db.query(
         "DELETE FROM legacy_import_batches WHERE account_id = $1",
         [accountId],

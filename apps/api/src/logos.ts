@@ -538,10 +538,15 @@ export interface SsrfFetchOptions {
    * local HTTPS server without hitting the public internet).
    */
   testConnectAddress?: string;
+  /** Request headers for callers that fetch pages rather than logos. */
+  userAgent?: string;
+  accept?: string;
 }
 
 export interface SsrfFetchResponse {
   statusCode: number;
+  /** Address of the last hop after redirects. */
+  finalUrl: string;
   contentType: string | undefined;
   body: Buffer;
 }
@@ -664,8 +669,8 @@ function singleHttpsHop(
         servername: target.hostname,
         headers: {
           Host: target.hostname,
-          "User-Agent": "WhatSubbLogoFetcher/1.0",
-          Accept: "image/png,image/svg+xml,image/webp,image/jpeg,image/x-icon,image/*;q=0.8",
+          "User-Agent": options.userAgent ?? "WhatSubbLogoFetcher/1.0",
+          Accept: options.accept ?? "image/png,image/svg+xml,image/webp,image/jpeg,image/x-icon,image/*;q=0.8",
         },
         lookup: customLookup,
         rejectUnauthorized: options.testRejectUnauthorized ?? true,
@@ -792,6 +797,7 @@ export async function ssrfSafeHttpsGet(
     }
     return {
       statusCode: res.statusCode,
+      finalUrl: current.toString(),
       contentType: res.contentType,
       body: res.body,
     };

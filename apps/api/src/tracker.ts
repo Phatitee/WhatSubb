@@ -479,6 +479,15 @@ async function attachRelated(
   }));
 }
 
+/** Every bill of the account, oldest first, with custom dates and reminder offsets. */
+export async function listOwnedSubscriptions(db: Pool | PoolClient, account: string): Promise<SubscriptionRow[]> {
+  const { rows } = await db.query<SubscriptionRow>(
+    `SELECT ${subscriptionColumns} FROM subscriptions WHERE account_id=$1 ORDER BY created_at,id`,
+    [account],
+  );
+  return attachRelated(db, account, rows);
+}
+
 export async function hydrateSubscriptionRow(
   db: Pool | PoolClient,
   account: string,
@@ -573,11 +582,7 @@ export class TrackerController {
       );
       return attachRelated(this.options.pool, account.id, rows);
     }
-    const { rows } = await this.options.pool.query<SubscriptionRow>(
-      `SELECT ${subscriptionColumns} FROM subscriptions WHERE account_id=$1 ORDER BY created_at,id`,
-      [account.id],
-    );
-    return attachRelated(this.options.pool, account.id, rows);
+    return listOwnedSubscriptions(this.options.pool, account.id);
   }
 
   @Post()

@@ -161,7 +161,6 @@ async function headerGeometry(page: Page): Promise<Geometry> {
   const prev = await box(region.getByRole("button", { name: "Previous week" }));
   const today = await box(region.getByRole("button", { name: "Today", exact: true }));
   const next = await box(region.getByRole("button", { name: "Next week" }));
-  const calendar = await box(region.getByRole("link", { name: "Open full calendar" }));
   const stripBox = await box(strip(page));
   return {
     headHeight: Math.round(head.height),
@@ -169,9 +168,8 @@ async function headerGeometry(page: Page): Promise<Geometry> {
     prevY: Math.round(prev.y),
     todayX: Math.round(today.x),
     nextX: Math.round(next.x),
-    calendarX: Math.round(calendar.x),
-    calendarY: Math.round(calendar.y),
-    calendarRight: Math.round(calendar.x + calendar.width),
+    nextY: Math.round(next.y),
+    nextRight: Math.round(next.x + next.width),
     stripTop: Math.round(stripBox.y),
   };
 }
@@ -184,8 +182,8 @@ for (const width of [320, 375, 393, 430, 1280]) {
     const region = schedule(page);
     const before = await headerGeometry(page);
     // One row: the controls and the heading share a line, and nothing passes the edge.
-    expect(Math.abs(before.prevY - before.calendarY)).toBeLessThanOrEqual(8);
-    expect(before.calendarRight).toBeLessThanOrEqual(width);
+    expect(Math.abs(before.prevY - before.nextY)).toBeLessThanOrEqual(8);
+    expect(before.nextRight).toBeLessThanOrEqual(width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     const headingBox = (await region.getByRole("heading", { level: 2 }).first().boundingBox())!;
     expect(Math.abs(headingBox.y + headingBox.height / 2 - (before.prevY + 20))).toBeLessThanOrEqual(12);

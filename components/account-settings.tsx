@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { TrashIcon, WarningIcon } from "@phosphor-icons/react";
 import {
   formatMinorUnits,
@@ -519,6 +520,16 @@ export function AccountSettings() {
             <ReceiptForwardingSection accountId={account.id} />
 
             <EmailSyncSection />
+
+            <section className="pulse-card" aria-labelledby="feed-settings-heading">
+              <div className="pulse-section-head" style={{ marginBottom: 0 }}>
+                <div>
+                  <h2 id="feed-settings-heading" className="pulse-section-title">Feed</h2>
+                  <p className="pulse-section-sub">Country, providers and other optional answers for offers.</p>
+                </div>
+                <Link href="/app/feed/?settings=1" className="pulse-btn pulse-btn-sm pulse-btn-surface">Feed settings</Link>
+              </div>
+            </section>
 
             <InstallWhatSubbCard />
 

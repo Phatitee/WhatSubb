@@ -1,11 +1,11 @@
 "use client";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   ArrowCounterClockwiseIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
-  CalendarBlankIcon,
   CaretLeftIcon,
   CaretRightIcon,
   CheckIcon,
@@ -25,7 +25,7 @@ import {
   parseMinorUnits,
   type Bill,
 } from "../lib/bills";
-import { isEstimatedBill, shiftCalendarDays, shiftCalendarMonths } from "../lib/cycles";
+import { isEstimatedBill, isValidIsoDate, shiftCalendarDays, shiftCalendarMonths } from "../lib/cycles";
 import {
   agendaEntries,
   agendaTotalsByCurrency,
@@ -195,7 +195,7 @@ export type MarkPaidOutcome = {
 export type ReceiptSelection = { entry: BillOccurrence<TrackerBill>; trigger: HTMLButtonElement };
 export type OpenReceipt = (entry: BillOccurrence<TrackerBill>, trigger: HTMLButtonElement) => void;
 
-function parseAmountInput(raw: string): number | null {
+export function parseAmountInput(raw: string): number | null {
   const minor = parseMinorUnits(raw);
   return isValidMinorAmount(minor) ? minor : null;
 }
@@ -1047,6 +1047,28 @@ function ForecastCard({
   );
 }
 
+/** The day carried by `?date=`; anything that is not a real calendar date is ignored. */
+function readAddressDate(): string | null {
+  if (typeof window === "undefined") return null;
+  const raw = new URLSearchParams(window.location.search).get("date");
+  return raw && isValidIsoDate(raw) ? raw : null;
+}
+
+function writeAddressDate(date: string | null) {
+  const url = new URL(window.location.href);
+  if (date) url.searchParams.set("date", date);
+  else url.searchParams.delete("date");
+  // Without Next's own state object, the router notices the change and the Month link follows it.
+  window.history.replaceState(null, "", url);
+}
+
+/** How many seven-day steps bring this date into the strip that starts three days before today. */
+function stripOffsetFor(date: string | null, today: string): number {
+  if (!date) return 0;
+  const days = Math.round((utc(date).getTime() - utc(today).getTime()) / 86_400_000);
+  return Math.floor((days + 3) / 7);
+}
+
 function ScheduleColumn({
   bills,
   today,
@@ -1063,9 +1085,11 @@ function ScheduleColumn({
   // Offset 0 shows three days before today, today, and three days after; each arrow moves the
   // strip by seven days. The dates follow `today`, which the page refreshes after midnight and
   // when the app comes back, so today stays in slot four.
-  const [stripOffset, setStripOffset] = useState(0);
+  const [stripOffset, setStripOffset] = useState(() => stripOffsetFor(readAddressDate(), today));
   const [weekDirection, setWeekDirection] = useState<"next" | "previous" | undefined>();
-  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [selectedDay, setSelectedDay] = useState<string | null>(readAddressDate);
+  const addressDate = useRef(selectedDay);
+  const searchParams = useSearchParams();
   const weekStripRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const prevRowTops = useRef<Map<string, number>>(new Map());
@@ -1089,7 +1113,6 @@ function ScheduleColumn({
     return map;
   }, [weekEntries]);
 
-  const activeDay = selectedDay ?? today;
   const visibleEntries = useMemo(() => {
     if (!selectedDay) return agenda;
     const dayItems = rangeEntries(bills, selectedDay, shiftCalendarDays(selectedDay, 1));
@@ -1100,6 +1123,23 @@ function ScheduleColumn({
     );
     return [...overdueMatch, ...dayItems];
   }, [selectedDay, agenda, bills]);
+
+  // The chosen day lives in the address, so Month opens on it and Back returns to it.
+  useEffect(() => {
+    if (addressDate.current === selectedDay) return;
+    addressDate.current = selectedDay;
+    writeAddressDate(selectedDay);
+  }, [selectedDay]);
+
+  // The Schedule tab and browser history can change the address while this page stays open.
+  useEffect(() => {
+    const date = readAddressDate();
+    if (date === addressDate.current) return;
+    addressDate.current = date;
+    setWeekDirection(undefined);
+    setSelectedDay(date);
+    setStripOffset(stripOffsetFor(date, today));
+  }, [searchParams, today]);
 
   // M06: cancel stale week transition immediately on direction reversal
   useEffect(() => {
@@ -1193,15 +1233,6 @@ function ScheduleColumn({
               <CaretRightIcon size={15} aria-hidden="true" />
             </button>
           </div>
-          <Link
-            href={`/app/calendar/?month=${monthStart(activeDay)}`}
-            className="pulse-section-link pulse-schedule-calendar-link"
-            aria-label="Open full calendar"
-          >
-            <CalendarBlankIcon size={18} weight="bold" className="pulse-schedule-calendar-icon" aria-hidden="true" />
-            <span className="pulse-schedule-calendar-text">Calendar</span>
-            <ArrowRightIcon size={14} weight="bold" className="pulse-schedule-calendar-arrow" aria-hidden="true" />
-          </Link>
         </div>
       </div>
 
