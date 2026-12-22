@@ -193,12 +193,3 @@ export function renewalDefaults(type: VehicleRenewalType): {
   const yearly = type !== "maintenance" && type !== "other";
   return { cycle: yearly ? "annual" : null, category: "vehicle" };
 }
-
-export type Space = { kind: "all" } | { kind: "vehicles"; vehicleId?: string };
-
-/** Spaces group bills; they never replace category, status or currency filters. */
-export function billsInSpace<T extends Pick<Bill, "vehicleId">>(bills: readonly T[], space: Space): T[] {
-  if (space.kind === "all") return [...bills];
-  if (space.vehicleId) return bills.filter((bill) => bill.vehicleId === space.vehicleId);
-  return bills.filter((bill) => bill.vehicleId !== undefined);
-}
