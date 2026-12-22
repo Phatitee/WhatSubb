@@ -42,7 +42,7 @@ npm run test:e2e
 | Phase | สถานะ | กติกาที่ผูกกับเทสต์ |
 |---|---|---|
 | 1 | รันได้ 1 scenario | BR-03 และ BR-04 ตรวจยอดเฉลี่ยแยกสกุลและรายการที่ไม่ทราบวันบิล [Scenario](../tests/bdd/tracker.feature) · [Step definitions](../tests/bdd/tracker.steps.ts) |
-| 2 | มี Gherkin ในแผน | P2-04 ทดสอบว่ายอด Tracker เปลี่ยนหลังยืนยันใบเสร็จ เพิ่ม step definitions เมื่อมี API สำหรับตรวจและยืนยันใบเสร็จ |
+| 2 | รันได้ | C-04, C-08, C-20 และ C-21 ตรวจการบันทึกจ่ายและอีเมลเตือน [Scenario](../tests/bdd/payments-reminders.feature) · [Step definitions](../tests/bdd/payments-reminders.steps.ts) ส่วนการค้นหา subscription จากอีเมลและใบเสร็จ รวมถึงยอดคงเดิมจนกว่าผู้ใช้ยืนยัน (P2-04) ดู [Scenario](../tests/bdd/subscription-discovery.feature) · [Step definitions](../tests/bdd/subscription-discovery.steps.ts) |
 | 3 | เกณฑ์ตรวจรับใน BRD | BR3-01 และ BR3-05 ใช้ยอดจ่ายจริงคนละชุดกับผลจำลอง และการจำลองคงสถานะ Tracker กับ Reminder ตรวจ API ร่วมกับเว็บและแอปเมื่อ Dashboard พร้อม |
 | 4 | เกณฑ์ตรวจรับในร่าง | P4-02 และ P4-04 ตรวจหลักฐานก่อนบันทึกยอด และคำนวณข้อเสนอจากราคาที่ตรวจได้ แยกชุดประเมินความแม่นยำของโมเดลไว้ใน QA4-02 |
 
