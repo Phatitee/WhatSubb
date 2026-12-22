@@ -204,8 +204,11 @@ export const reviewApi = {
   bulkConfirm: (items: { id: string; version: number }[]) =>
     request<{ results: BulkConfirmResult[] }>("/review/candidates/bulk-confirm", "POST", { items }),
   acceptPrice: (id: string) => request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/confirm`, "POST", {}),
-  link: (id: string, subscriptionId: string) =>
-    request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/link`, "POST", { subscriptionId }),
+  link: (id: string, subscriptionId: string, vehicleId?: string) =>
+    request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/link`, "POST", {
+      subscriptionId,
+      ...(vehicleId ? { vehicleId } : {}),
+    }),
   dismiss: (id: string, reason: DismissReason) =>
     request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/dismiss`, "POST", { reason }),
   duplicates: (input: { name: string; currency: "THB" | "USD"; billingAccount?: string; excludeSubscriptionId?: string; vehicleId?: string }) =>
