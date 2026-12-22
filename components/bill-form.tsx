@@ -29,6 +29,9 @@ import { normalizeMerchantKey } from "../lib/discovery";
 import { useReview } from "./review-center";
 import { BillLogo, billMoney } from "./bill-dashboard";
 import { ActionLabel, prefersReducedMotion } from "./loading-ui";
+import { renewalDefaults, suggestVehicleBillName, type Vehicle, type VehicleRenewalType } from "../lib/vehicles";
+import { useVehicles } from "./use-vehicles";
+import { VehicleFields, type RelatedTo } from "./vehicle-fields";
 
 const CYCLE_OPTIONS: { value: BillingCycle; label: string }[] = [
   { value: "monthly", label: "Monthly" },
@@ -147,6 +150,7 @@ export function BillForm({
   existingBills = [],
   onDirtyChange,
   onLoadLatest,
+  presetVehicleId,
 }: {
   starter?: Starter;
   editing: TrackerBill | null;
@@ -158,11 +162,13 @@ export function BillForm({
   onCancel: () => void;
   onSubmit: (item: Bill, options?: { linkCandidateIds?: string[] }) => Promise<void>;
   /** Bills already loaded, so a duplicate check only goes to the server when one could exist. */
-  existingBills?: readonly Pick<Bill, "name" | "currency">[];
+  existingBills?: readonly Pick<Bill, "name" | "currency" | "vehicleId">[];
   /** Reports the first change, so closing a changed draft can ask first. */
   onDirtyChange?: (dirty: boolean) => void;
   /** Offered beside the error when the bill changed elsewhere, so the latest bills are one tap away. */
   onLoadLatest?: () => void;
+  /** A new bill opened from a vehicle starts linked to it; the user can still change it. */
+  presetVehicleId?: string;
 }) {
   const dirtyRef = useRef(false);
   const markDirty = () => {
@@ -174,12 +180,24 @@ export function BillForm({
   const template = !editing && starter ? QUICK_TEMPLATES.find(t => t.name === starter) : undefined;
   const [name, setName] = useState(editing?.name ?? template?.name ?? "");
   const [category, setCategory] = useState<BillCategory>(
-    editing?.category ?? template?.category ?? DEFAULT_BILL_CATEGORY,
+    editing?.category ?? template?.category ?? (presetVehicleId ? "vehicle" : DEFAULT_BILL_CATEGORY),
   );
   const [currency, setCurrency] = useState<Bill["currency"]>(
     editing?.currency ?? template?.currency ?? "THB",
   );
   const [cycle, setCycle] = useState<BillingCycle>(editing?.cycle ?? template?.cycle ?? "monthly");
+
+  // C-10: optional vehicle link. Defaults only fill fields the user has not touched.
+  const initialVehicleId = editing ? (editing.vehicleId ?? "") : (presetVehicleId ?? "");
+  const [relatedTo, setRelatedTo] = useState<RelatedTo>(initialVehicleId ? "vehicle" : "none");
+  const [vehicleId, setVehicleId] = useState(initialVehicleId);
+  const [renewalType, setRenewalType] = useState<VehicleRenewalType | "">(
+    editing?.vehicleRenewalType ?? "",
+  );
+  const vehicleState = useVehicles();
+  const categoryTouched = useRef(Boolean(editing || template));
+  const cycleTouched = useRef(Boolean(editing || template));
+  const lastSuggestedName = useRef("");
   const [amount, setAmount] = useState(
     editing ? formatMinorInput(editing.amountInMinorUnits) : template?.amount ?? "",
   );
@@ -263,6 +281,66 @@ export function BillForm({
         autofillTimerRef.current = null;
       }, 450);
     }
+  }
+
+  function vehicleNameFor(id: string) {
+    return vehicleState.vehicles?.find((v) => v.id === id)?.name ?? "";
+  }
+
+  /** Suggests a name, cycle and category for a vehicle bill. Never an amount or a date. */
+  function applyVehicleSuggestion(nextVehicleId: string, nextType: VehicleRenewalType | "") {
+    if (!categoryTouched.current) setCategory("vehicle");
+    if (!nextType) return;
+    const vehicleName = vehicleNameFor(nextVehicleId);
+    if (vehicleName && !editing) {
+      const suggestion = suggestVehicleBillName(nextType, vehicleName, {
+        current: name,
+        lastSuggested: lastSuggestedName.current,
+      });
+      if (suggestion !== name) setName(suggestion);
+      lastSuggestedName.current = suggestVehicleBillName(nextType, vehicleName);
+    }
+    const defaults = renewalDefaults(nextType);
+    if (!cycleTouched.current && defaults.cycle && cycle !== defaults.cycle) {
+      handleCycleChange(defaults.cycle);
+    }
+  }
+
+  function handleRelatedTo(next: RelatedTo) {
+    markDirty();
+    setRelatedTo(next);
+    onError("");
+    if (next === "none") {
+      setVehicleId("");
+      setRenewalType("");
+    } else if (!categoryTouched.current) {
+      setCategory("vehicle");
+    }
+  }
+
+  function handleVehicle(vehicle: Vehicle | null) {
+    markDirty();
+    const nextId = vehicle?.id ?? "";
+    setVehicleId(nextId);
+    onError("");
+    if (vehicle && renewalType) {
+      if (!categoryTouched.current) setCategory("vehicle");
+      if (!editing) {
+        const suggestion = suggestVehicleBillName(renewalType, vehicle.name, {
+          current: name,
+          lastSuggested: lastSuggestedName.current,
+        });
+        if (suggestion !== name) setName(suggestion);
+        lastSuggestedName.current = suggestVehicleBillName(renewalType, vehicle.name);
+      }
+    }
+  }
+
+  function handleRenewalType(next: VehicleRenewalType | "") {
+    markDirty();
+    setRenewalType(next);
+    onError("");
+    applyVehicleSuggestion(vehicleId, next);
   }
 
   function handleCycleChange(nextCycle: BillingCycle) {
@@ -479,8 +557,16 @@ export function BillForm({
       reminderOffsets: [reminderDays],
       nextBillingDate: effectiveNextBillingDate,
       ...(effectiveTrialEndDate ? { trialEndDate: effectiveTrialEndDate } : {}),
+      ...(relatedTo === "vehicle" && vehicleId
+        ? { vehicleId, ...(renewalType ? { vehicleRenewalType: renewalType } : {}) }
+        : {}),
       ...extra,
     };
+
+    if (relatedTo === "vehicle" && (!vehicleId || !renewalType)) {
+      onError("Choose a vehicle and a renewal type, or set Related to None.");
+      return;
+    }
 
     if (!isValidStoredBill(item)) {
       onError("Check the bill name, amount, and dates before saving.");
@@ -494,14 +580,25 @@ export function BillForm({
 
     // Before saving a new bill, look for one already tracked and for matching items in
     // Pending Review, so both can be resolved in one step.
-    const checkKey = `${trimmedName.toLowerCase()}|${currency}`;
+    const linkedVehicle = item.vehicleId ?? "";
+    const checkKey = `${trimmedName.toLowerCase()}|${currency}|${linkedVehicle}`;
     const nameKey = normalizeMerchantKey(trimmedName);
     const mayDuplicate =
       (review?.summary?.pendingCount ?? 0) > 0 ||
-      existingBills.some((b) => b.currency === currency && normalizeMerchantKey(b.name) === nameKey);
+      existingBills.some(
+        (b) =>
+          b.currency === currency &&
+          normalizeMerchantKey(b.name) === nameKey &&
+          // The same renewal on another vehicle is a separate bill.
+          (!b.vehicleId || !linkedVehicle || b.vehicleId === linkedVehicle),
+      );
     if (mayDuplicate && duplicateCheck?.key !== checkKey) {
       try {
-        const found = await reviewApi.duplicates({ name: trimmedName, currency });
+        const found = await reviewApi.duplicates({
+          name: trimmedName,
+          currency,
+          ...(linkedVehicle ? { vehicleId: linkedVehicle } : {}),
+        });
         if (found.subscriptions.length || found.candidates.length) {
           setDuplicateCheck({ ...found, key: checkKey });
           setLinkIds(found.candidates.map((c) => c.id));
@@ -606,7 +703,10 @@ export function BillForm({
             className={`pulse-select${autofilledFields.has("category") ? " pulse-field-autofilled" : ""}`}
             name="category"
             value={category}
-            onChange={(event) => setCategory(event.target.value as BillCategory)}
+            onChange={(event) => {
+              categoryTouched.current = true;
+              setCategory(event.target.value as BillCategory);
+            }}
           >
             {BILL_CATEGORIES.map((slug) => (
               <option key={slug} value={slug}>
@@ -616,6 +716,20 @@ export function BillForm({
           </select>
         </label>
 
+        <VehicleFields
+          vehicles={vehicleState.vehicles}
+          loading={vehicleState.loading}
+          loadError={vehicleState.error}
+          onRetry={() => void vehicleState.refresh()}
+          relatedTo={relatedTo}
+          onRelatedTo={handleRelatedTo}
+          vehicleId={vehicleId}
+          onVehicle={handleVehicle}
+          renewalType={renewalType}
+          onRenewalType={handleRenewalType}
+          currentVehicleId={editing?.vehicleId}
+        />
+
         <label className="pulse-field">
           <span>Billing cycle</span>
           <select
@@ -623,7 +737,10 @@ export function BillForm({
             name="cycle"
             style={{ scrollMarginBlock: 80 }}
             value={cycle}
-            onChange={(event) => handleCycleChange(event.target.value as BillingCycle)}
+            onChange={(event) => {
+              cycleTouched.current = true;
+              handleCycleChange(event.target.value as BillingCycle);
+            }}
           >
             {CYCLE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>

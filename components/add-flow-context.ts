@@ -18,6 +18,8 @@ export type ManualFormAdapter = {
   formKey: string;
   editing: TrackerBill | null;
   starter?: Starter;
+  /** A new bill starts linked to this vehicle (opened from a vehicle, or + while viewing one). */
+  presetVehicleId?: string;
   bills: readonly TrackerBill[];
   busy: boolean;
   stale: boolean;

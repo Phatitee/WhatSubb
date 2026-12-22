@@ -208,7 +208,7 @@ export const reviewApi = {
     request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/link`, "POST", { subscriptionId }),
   dismiss: (id: string, reason: DismissReason) =>
     request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/dismiss`, "POST", { reason }),
-  duplicates: (input: { name: string; currency: "THB" | "USD"; billingAccount?: string; excludeSubscriptionId?: string }) =>
+  duplicates: (input: { name: string; currency: "THB" | "USD"; billingAccount?: string; excludeSubscriptionId?: string; vehicleId?: string }) =>
     request<{ subscriptions: PossibleDuplicate[]; candidates: ReviewCandidate[] }>("/review/duplicates", "POST", input),
   notifications: () => expectShape(request<NotificationItem[]>("/notifications"), Array.isArray),
   markRead: (id: string) => request<void>(`/notifications/${encodeURIComponent(id)}/read`, "POST", {}),

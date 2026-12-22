@@ -5736,3 +5736,22 @@ button.pulse-section-link {
   border-radius: 12px;
   background: var(--bg-subtle);
 }
+
+/* C-10: adding a vehicle inside the bill form */
+.pulse-inline-vehicle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.pulse-inline-vehicle-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+.pulse-inline-vehicle-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
