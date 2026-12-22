@@ -450,4 +450,37 @@ describe("Vehicles and vehicle-linked bills (C-10–C-15, C-25)", () => {
     expect((await link({ subscriptionId: onJazz.id })).status).toBe(200);
     expect(await json<Bill>(await call(`/subscriptions/${onJazz.id}`, "GET", undefined, { cookie }))).toMatchObject({ vehicleId: jazz.id });
   });
+
+  /** Resolves once this many database sessions are waiting for a lock. */
+  async function lockWaiters(count: number) {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const { rows } = await pool.query(
+        "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+      );
+      if (rows[0].n >= count) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(`Expected ${count} sessions waiting for a lock`);
+  }
+
+  it.each(["keep", "cancel"])("M1: archiving (%s) while a bill of the vehicle is being saved does not deadlock", async (activeBills) => {
+    const cookie = await signup(`deadlock-${activeBills}@example.test`);
+    const civic = await addVehicle(cookie);
+    const bill = await addBill(cookie, taxBill(civic.id));
+    const gate = await pool.connect();
+    try {
+      // Holds the save after it has locked its bill and before it asks for the vehicle.
+      await gate.query("BEGIN");
+      await gate.query("LOCK TABLE reminder_offsets IN ACCESS EXCLUSIVE MODE");
+      const save = call(`/subscriptions/${bill.id}`, "PATCH", { amountInMinorUnits: 120000 }, { cookie, "if-match": '"1"' });
+      await lockWaiters(1);
+      const archive = call(`/vehicles/${civic.id}/archive`, "POST", { activeBills, billIds: [bill.id] }, { cookie, "if-match": '"1"' });
+      await lockWaiters(2);
+      await gate.query("COMMIT");
+      expect([(await save).status, (await archive).status]).toEqual([200, 200]);
+    } finally {
+      await gate.query("ROLLBACK");
+      gate.release();
+    }
+  });
 });
