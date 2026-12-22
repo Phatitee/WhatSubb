@@ -98,6 +98,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881615000_subscription_discovery" },
       { name: "1795881616000_vehicles" },
       { name: "1795881617000_bill_spaces" },
+      { name: "1795881618000_feed" },
     ]);
   });
 
@@ -135,8 +136,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
         dir: migrationsDirectory,
         migrationsTable: "pgmigrations",
         direction: "down",
-        // Bill spaces were added after vehicles, so both go to get back before vehicles.
-        count: 2,
+        // Bill spaces and Feed were added after vehicles, so all three go to get back before vehicles.
+        count: 3,
         singleTransaction: true,
         log: () => {},
       });
@@ -232,7 +233,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
         dir: migrationsDirectory,
         migrationsTable: "pgmigrations",
         direction: "down",
-        count: 1,
+        // Feed was added after bill spaces, so both go.
+        count: 2,
         singleTransaction: true,
         log: () => {},
       });
@@ -379,7 +381,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
           version: 1,
         },
       ]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(18);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(19);
       const { rows: offsetRows } = await upgradeClient.query(
         "SELECT days_before FROM reminder_offsets WHERE account_id = $1 ORDER BY subscription_id",
         [id],
@@ -422,7 +424,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       );
 
       await migrate("legacy_trial_test");
-      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(18);
+      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(19);
       const { rows } = await legacyClient.query(
         `SELECT name, next_billing_date::text, trial_end_date::text, billing_anchor_day
          FROM subscriptions WHERE account_id = $1`,
@@ -653,6 +655,57 @@ describe("Phase 2 PostgreSQL migrations", () => {
       await restored.end();
     }
   }, 30_000);
+
+  it("Feed: adds its tables to an upgraded database and removes them without touching bills or payments", async () => {
+    const feedClient = new Client({ connectionString: postgres.getConnectionUri() });
+    await feedClient.connect();
+    try {
+      await migrate("feed_upgrade", 18);
+      await feedClient.query("SET search_path TO feed_upgrade");
+      const { rows: [{ id: account }] } = await feedClient.query<{ id: string }>(
+        "INSERT INTO accounts (email) VALUES ('feed-upgrade@example.test') RETURNING id",
+      );
+      const { rows: [{ id: bill }] } = await feedClient.query<{ id: string }>(
+        `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle) VALUES ($1, 'Music', 13900, 'THB', 'monthly') RETURNING id`,
+        [account],
+      );
+      await feedClient.query(
+        "INSERT INTO payments (account_id, subscription_id, scheduled_due_date, paid_on, amount_in_minor_units, currency) VALUES ($1, $2, '2026-12-05', '2026-12-05', 13900, 'THB')",
+        [account, bill],
+      );
+      const snapshot = async () => ({
+        bills: (await feedClient.query("SELECT * FROM subscriptions")).rows,
+        payments: (await feedClient.query("SELECT * FROM payments")).rows,
+      });
+      const feedTables = async () => (await feedClient.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'feed_upgrade' AND table_name LIKE 'feed\\_%'",
+      )).rows[0].n;
+      const before = await snapshot();
+      await migrate("feed_upgrade");
+      expect(await snapshot()).toEqual(before);
+      expect(await feedTables()).toBe(9);
+
+      // A confirmed plan belongs to a bill of the same account and goes with the bill.
+      const { rows: [{ id: other }] } = await feedClient.query<{ id: string }>(
+        "INSERT INTO accounts (email) VALUES ('feed-other@example.test') RETURNING id",
+      );
+      const confirm = (owner: string) => feedClient.query(
+        "INSERT INTO feed_plan_matches (account_id, subscription_id, service_key, plan_name, confirmed_at) VALUES ($1, $2, 'music', 'Solo', now())",
+        [owner, bill],
+      );
+      await expect(confirm(other)).rejects.toMatchObject({ code: "23503" });
+      await confirm(account);
+      await runner({
+        databaseUrl: postgres.getConnectionUri(), schema: "feed_upgrade", migrationsSchema: "feed_upgrade", dir: migrationsDirectory,
+        migrationsTable: "pgmigrations", direction: "down", count: 1, singleTransaction: true, log: () => {},
+      });
+      expect(await feedTables()).toBe(0);
+      expect(await snapshot()).toEqual(before);
+    } finally {
+      await feedClient.query("DROP SCHEMA IF EXISTS feed_upgrade CASCADE");
+      await feedClient.end();
+    }
+  });
 
   it("enforces password hash prefix, display name, and unique google_sub constraints", async () => {
     const account = await addAccount("auth-constraints@example.test");
