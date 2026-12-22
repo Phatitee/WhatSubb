@@ -416,9 +416,38 @@ describe("Vehicles and vehicle-linked bills (C-10–C-15, C-25)", () => {
     await app.get(ReceiptOcrService).drain();
     await app.get(DiscoveryService).drain();
     const doc = await json<{ candidateId: string }>(await call(`/documents/${upload.id}`, "GET", undefined, { cookie }));
-    const linked = await call(`/review/candidates/${doc.candidateId}/link`, "POST", { subscriptionId: existing.id, vehicleId: civic.id }, { cookie });
+    const linked = await call(`/review/candidates/${doc.candidateId}/link`, "POST", { subscriptionId: existing.id, vehicleId: civic.id, vehicleRenewalType: "annual_tax" }, { cookie });
     expect(linked.status).toBe(200);
     const bill = await json<Bill>(await call(`/subscriptions/${existing.id}`, "GET", undefined, { cookie }));
-    expect(bill).toMatchObject({ vehicleId: civic.id, version: existing.version + 1 });
+    expect(bill).toMatchObject({ vehicleId: civic.id, vehicleRenewalType: "annual_tax", version: existing.version + 1 });
+  });
+
+  it("M3: linking never leaves a vehicle bill without a type or moves it unasked", async () => {
+    const cookie = await signup("link-move@example.test");
+    const civic = await addVehicle(cookie, "Civic");
+    const jazz = await addVehicle(cookie, "Jazz");
+    const plain = await addBill(cookie, taxBill(null, { name: "Vehicle tax", category: "other" }));
+    const onJazz = await addBill(cookie, taxBill(jazz.id, { name: "Jazz tax" }));
+    await call("/receipt-ocr/consent", "POST", { accepted: true }, { cookie });
+    const png = buildSyntheticDocumentBytes("png", ["Payment Receipt", "Service: Vehicle tax", "Total: THB 1155.00", "Paid Date: 2027-01-05"].join("\n"));
+    const upload = await json<{ id: string }>(await call("/documents", "POST", { filename: "tax.png", contentBase64: png.bytes.toString("base64"), runOcr: true }, { cookie }), 201);
+    await app.get(ReceiptOcrService).drain();
+    await app.get(DiscoveryService).drain();
+    const doc = await json<{ candidateId: string }>(await call(`/documents/${upload.id}`, "GET", undefined, { cookie }));
+    const link = (body: object) => call(`/review/candidates/${doc.candidateId}/link`, "POST", body, { cookie });
+
+    expect((await link({ subscriptionId: plain.id, vehicleId: civic.id })).status).toBe(400);
+    expect((await link({ subscriptionId: plain.id, vehicleId: civic.id, vehicleRenewalType: "fuel" })).status).toBe(400);
+    expect((await link({ subscriptionId: plain.id, vehicleRenewalType: "annual_tax" })).status).toBe(400);
+    const asked = await link({ subscriptionId: onJazz.id, vehicleId: civic.id, vehicleRenewalType: "annual_tax" });
+    expect(asked.status).toBe(409);
+    expect(await asked.json()).toMatchObject({ error: "bill_would_move", currentPlace: "Jazz" });
+    expect((await bills(cookie)).map((b) => [b.name, b.vehicleId, b.version]).sort()).toEqual(
+      [["Jazz tax", jazz.id, 1], ["Vehicle tax", null, 1]],
+    );
+
+    // Choosing to keep it where it is links the evidence and leaves the bill's place alone.
+    expect((await link({ subscriptionId: onJazz.id })).status).toBe(200);
+    expect(await json<Bill>(await call(`/subscriptions/${onJazz.id}`, "GET", undefined, { cookie }))).toMatchObject({ vehicleId: jazz.id });
   });
 });

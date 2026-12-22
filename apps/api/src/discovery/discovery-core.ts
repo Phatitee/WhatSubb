@@ -9,7 +9,7 @@ import {
   UnprocessableEntityException,
 } from "@nestjs/common";
 import type { Pool, PoolClient } from "pg";
-import { isUuid } from "../../../../lib/vehicles";
+import { isUuid, isVehicleRenewalType } from "../../../../lib/vehicles";
 import { vehicleUnavailable } from "../vehicles";
 import { advanceDueDate, monthlyAverageMinorUnits, type BillingCycle } from "../../../../lib/cycles";
 import {
@@ -1187,16 +1187,74 @@ export async function bulkConfirmOne(
   return { id: candidateId, outcome: "approved", subscriptionId: result.subscriptionId, name: view.serviceName ?? "" };
 }
 
+type BillPlaceRow = {
+  account_key: string;
+  vehicle_id: string | null;
+  vehicle_renewal_type: string | null;
+  space_id: string | null;
+  built_in_space: string | null;
+};
+
+/** The name of where a bill is now; null for a General bill, which is nowhere to move from. */
+async function currentPlaceName(db: PoolClient, accountId: string, bill: BillPlaceRow) {
+  if (bill.built_in_space) return "Home";
+  const [table, id] = bill.vehicle_id ? ["vehicles", bill.vehicle_id] : ["bill_spaces", bill.space_id];
+  if (!id) return null;
+  const { rows } = await db.query<{ name: string }>(
+    `SELECT name FROM ${table} WHERE account_id = $1 AND id = $2`,
+    [accountId, id],
+  );
+  return rows[0]?.name ?? null;
+}
+
+/** The user chose a vehicle for the bill while linking; set it, with its type, in the same step. */
+async function putOnVehicle(
+  db: PoolClient,
+  accountId: string,
+  subscriptionId: string,
+  bill: BillPlaceRow,
+  next: { vehicleId: string; renewalType: string | null; moveBill: boolean },
+  now: Date,
+) {
+  const moving = next.vehicleId !== bill.vehicle_id;
+  if (!moving && next.renewalType === bill.vehicle_renewal_type) return;
+  if (moving && !(await isLinkableVehicle(db, accountId, next.vehicleId))) throw vehicleUnavailable();
+  // A vehicle bill without a type cannot be edited until one is chosen.
+  if (!next.renewalType) throw new BadRequestException("Choose a renewal type for this vehicle");
+  if (moving && !next.moveBill) {
+    const currentPlace = await currentPlaceName(db, accountId, bill);
+    if (currentPlace !== null) {
+      throw new ConflictException({
+        error: "bill_would_move",
+        message: "Linking with this vehicle would move the bill. Choose whether to move it.",
+        currentPlace,
+      });
+    }
+  }
+  // A bill has one place, so it leaves Home or the space it was in.
+  await db.query(
+    `UPDATE subscriptions SET vehicle_id = $3, vehicle_renewal_type = $4, space_id = NULL,
+            built_in_space = NULL, version = version + 1, updated_at = $5
+     WHERE account_id = $1 AND id = $2`,
+    [accountId, subscriptionId, next.vehicleId, next.renewalType, now],
+  );
+}
+
 export async function linkCandidate(
   db: PoolClient,
   accountId: string,
   candidateId: string,
   subscriptionId: unknown,
   now: Date,
-  vehicleId: unknown = undefined,
+  place: { vehicleId?: unknown; vehicleRenewalType?: unknown; moveBill?: unknown } = {},
 ): Promise<DecisionResult> {
+  const { vehicleId, vehicleRenewalType: renewalType } = place;
   if (vehicleId !== undefined && vehicleId !== null && !isUuid(vehicleId)) {
     throw new BadRequestException("Invalid vehicle");
+  }
+  if (renewalType !== undefined && renewalType !== null) {
+    if (!isVehicleRenewalType(renewalType)) throw new BadRequestException("Invalid vehicleRenewalType");
+    if (typeof vehicleId !== "string") throw new BadRequestException("A renewal type needs a vehicle");
   }
   if (typeof subscriptionId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(subscriptionId)) {
     throw new BadRequestException("subscriptionId is required");
@@ -1207,22 +1265,20 @@ export async function linkCandidate(
     return { candidate: await getCandidate(db, accountId, candidateId), alreadyResolved: true, subscriptionId: null };
   }
   if (cand.kind !== "new") throw new BadRequestException("A price change is already linked to its subscription.");
-  const sub = await db.query<{ id: string; account_key: string; vehicle_id: string | null }>(
-    "SELECT id, account_key, vehicle_id FROM subscriptions WHERE account_id = $1 AND id = $2 FOR UPDATE",
+  // Bill first, then vehicle: the lock order every write uses.
+  const sub = await db.query<BillPlaceRow>(
+    `SELECT account_key, vehicle_id, vehicle_renewal_type, space_id, built_in_space
+     FROM subscriptions WHERE account_id = $1 AND id = $2 FOR UPDATE`,
     [accountId, subscriptionId],
   );
   // Another owner's subscription looks exactly like a missing one.
   if (!sub.rowCount) throw new NotFoundException();
-  if (typeof vehicleId === "string" && vehicleId !== sub.rows[0].vehicle_id) {
-    // The user chose a vehicle for the bill while linking; set it in the same step. A bill has
-    // one place, so it leaves Home or the space it was in.
-    if (!(await isLinkableVehicle(db, accountId, vehicleId))) throw vehicleUnavailable();
-    await db.query(
-      `UPDATE subscriptions SET vehicle_id = $3, space_id = NULL, built_in_space = NULL,
-              version = version + 1, updated_at = $4
-       WHERE account_id = $1 AND id = $2`,
-      [accountId, subscriptionId, vehicleId, now],
-    );
+  if (typeof vehicleId === "string") {
+    await putOnVehicle(db, accountId, subscriptionId, sub.rows[0], {
+      vehicleId,
+      renewalType: (renewalType as string | null | undefined) ?? sub.rows[0].vehicle_renewal_type,
+      moveBill: place.moveBill === true,
+    }, now);
   }
   await attachCandidateEvidence(db, accountId, candidateId, subscriptionId, now, true);
   if (!sub.rows[0].account_key && cand.account_key && cand.account_key.startsWith("h:")) {
