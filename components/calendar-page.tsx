@@ -30,6 +30,7 @@ import {
 } from "./loading-ui";
 import { localToday, useSignedInPage } from "./use-bill-mutations";
 import { VehicleLabel } from "./vehicle-label";
+import { ViewSwitch } from "./view-switch";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -39,6 +40,14 @@ function readInitialMonth(fallback: string): string {
   const raw = new URLSearchParams(window.location.search).get("month");
   if (raw && isValidIsoDate(raw)) return monthStart(raw);
   return fallback;
+}
+
+/** The day carried by `?date=`, when it belongs to the month on show. */
+function readInitialDate(month: string, today: string): string {
+  const fallback = month === monthStart(today) ? today : month;
+  if (typeof window === "undefined") return fallback;
+  const raw = new URLSearchParams(window.location.search).get("date");
+  return raw && isValidIsoDate(raw) && monthStart(raw) === month ? raw : fallback;
 }
 
 const monthYearLabel = new Intl.DateTimeFormat("en-GB", {
@@ -83,10 +92,11 @@ export function CalendarPageView() {
   const [selectedDate, setSelectedDate] = useState<string>(() => {
     if (!effectiveToday) return "";
     const initMonth = readInitialMonth(monthStart(effectiveToday));
-    return initMonth === monthStart(effectiveToday) ? effectiveToday : initMonth;
+    return readInitialDate(initMonth, effectiveToday);
   });
   const [direction, setDirection] = useState<"next" | "previous">();
   const [receipt, setReceipt] = useState<ReceiptSelection | null>(null);
+  const moved = useRef(false);
 
   const showAuthChecking = useDelayedVisible(mode === "loading", 250);
   const slowAuthChecking = useSlowWait(mode === "loading", 5000);
@@ -104,9 +114,7 @@ export function CalendarPageView() {
     if (raw && isValidIsoDate(raw)) {
       const target = monthStart(raw);
       setMonth(target);
-      setSelectedDate(
-        effectiveToday && target === monthStart(effectiveToday) ? effectiveToday : target,
-      );
+      setSelectedDate(effectiveToday ? readInitialDate(target, effectiveToday) : target);
     }
   }, [effectiveToday]);
 
@@ -114,9 +122,7 @@ export function CalendarPageView() {
     if (!effectiveToday) return;
     const initMonth = readInitialMonth(monthStart(effectiveToday));
     setMonth((prev) => prev || initMonth);
-    setSelectedDate(
-      (prev) => prev || (initMonth === monthStart(effectiveToday) ? effectiveToday : initMonth),
-    );
+    setSelectedDate((prev) => prev || readInitialDate(initMonth, effectiveToday));
   }, [effectiveToday]);
 
   const entries = useMemo(
@@ -139,6 +145,15 @@ export function CalendarPageView() {
     return effectiveMonth;
   }, [selectedDate, effectiveMonth, entries, effectiveToday]);
 
+  // Keep the choice in the address, so Back, a reload and Week all return to the same day.
+  useEffect(() => {
+    if (!moved.current || !effectiveMonth || !effectiveSelectedDate) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("month", effectiveMonth);
+    url.searchParams.set("date", effectiveSelectedDate);
+    window.history.replaceState(window.history.state, "", url);
+  }, [effectiveMonth, effectiveSelectedDate]);
+
   const selectedDayEntries = useMemo(
     () => entries.filter((entry) => entry.date === effectiveSelectedDate),
     [entries, effectiveSelectedDate],
@@ -159,6 +174,7 @@ export function CalendarPageView() {
       cancelAnimationFrame(revealRafRef.current);
       revealRafRef.current = null;
     }
+    moved.current = true;
     navigateMonth(monthStart(date));
     setSelectedDate(date);
     if (reveal && window.matchMedia("(max-width: 959px)").matches) {
@@ -180,6 +196,7 @@ export function CalendarPageView() {
 
   function navigateMonth(next: string) {
     if (!effectiveMonth || next === effectiveMonth) return;
+    moved.current = true;
     setDirection(next > effectiveMonth ? "next" : "previous");
     setMonth(next);
     setSelectedDate(next === monthStart(effectiveToday) ? effectiveToday : next);
@@ -252,6 +269,10 @@ export function CalendarPageView() {
                 : `${entries.length} ${entries.length === 1 ? "event" : "events"}${effectiveMonth ? ` in ${monthYearLabel.format(utc(effectiveMonth))}` : ""}`}
             </p>
           </div>
+          <ViewSwitch
+            view="month"
+            date={effectiveSelectedDate && effectiveSelectedDate !== effectiveToday ? effectiveSelectedDate : null}
+          />
           {(showUpdatingPill || updatedLabel) && !billsLoading && (
             <div className="pulse-refresh-meta">
               {showUpdatingPill && (
