@@ -151,6 +151,149 @@
   created_at timestamp with time zone not null
   lease_until timestamp with time zone
 
+[feed_claims]
+  id uuid not null PK
+  source_version_id uuid not null FK
+  event_key text not null
+  item jsonb not null
+  status text not null
+  problems text[] not null
+  model_id text
+  prompt_version text
+  created_at timestamp with time zone not null
+  reviewed_at timestamp with time zone
+
+[feed_item_states]
+  account_id uuid not null PK FK
+  item_id text not null PK
+  saved_at timestamp with time zone
+  hidden_at timestamp with time zone
+
+[feed_offers]
+  id uuid not null PK
+  market text not null
+  service_key text not null
+  service_name text not null
+  offer_type text not null
+  event_key text not null
+  headline text not null
+  summary text not null
+  plan_name text
+  seller text not null
+  currency text not null
+  ongoing_minor bigint
+  period text
+  promo_minor bigint
+  promo_basis text
+  promo_months integer
+  upfront_minor bigint
+  contract_months integer
+  tax_included boolean
+  country text
+  new_subscribers_only boolean
+  student_only boolean not null
+  provider_kind text
+  provider_key text
+  provider_plans text[] not null
+  terms_note text
+  benefits jsonb not null
+  valid_from date
+  valid_until date
+  source_id uuid not null FK
+  source_url text not null
+  is_fixture boolean not null
+  withdrawn_at timestamp with time zone
+  first_published_at timestamp with time zone not null
+  last_verified_at timestamp with time zone not null
+
+[feed_plan_matches]
+  account_id uuid not null PK
+  subscription_id uuid not null PK FK
+  service_key text not null
+  plan_name text not null
+  confirmed_at timestamp with time zone not null
+  plan_changed_at timestamp with time zone
+
+[feed_preferences]
+  account_id uuid not null PK FK
+  country text not null
+  mobile_provider text
+  internet_provider text
+  internet_plan text
+  internet_monthly_minor bigint
+  memberships text[] not null
+  student boolean
+  prior_services jsonb not null
+  updated_at timestamp with time zone not null
+
+[feed_runs]
+  id uuid not null PK
+  run_date date not null
+  market text not null
+  service_key text not null
+  status text not null
+  attempts integer not null
+  searches integer not null
+  fetches integer not null
+  model_calls integer not null
+  input_tokens integer not null
+  output_tokens integer not null
+  published integer not null
+  queued integer not null
+  error_code text
+  lease_until timestamp with time zone
+  started_at timestamp with time zone not null
+  finished_at timestamp with time zone
+
+[feed_source_versions]
+  id uuid not null PK
+  source_id uuid not null FK
+  content_sha256 text not null
+  final_url text not null
+  content text not null
+  retain_example boolean not null
+  extracted_at timestamp with time zone
+  first_seen_at timestamp with time zone not null
+  last_seen_at timestamp with time zone not null
+
+[feed_sources]
+  id uuid not null PK
+  market text not null
+  service_key text not null
+  kind text not null
+  url text not null
+  publisher text not null
+  origin text not null
+  active boolean not null
+  is_fixture boolean not null
+  last_checked_at timestamp with time zone
+  last_ok_at timestamp with time zone
+  last_error text
+  created_at timestamp with time zone not null
+
+[feed_stories]
+  id uuid not null PK
+  market text not null
+  service_key text not null
+  service_name text not null
+  kind text not null
+  event_key text not null
+  headline text not null
+  summary text not null
+  what_changed text
+  affected_plans text[] not null
+  benefits_before jsonb
+  benefits_after jsonb
+  published_on date
+  effective_on date
+  source_id uuid not null FK
+  source_url text not null
+  coverage integer not null
+  is_fixture boolean not null
+  withdrawn_at timestamp with time zone
+  first_published_at timestamp with time zone not null
+  last_verified_at timestamp with time zone not null
+
 [ignore_rules]
   id uuid not null PK
   account_id uuid not null FK
@@ -490,6 +633,100 @@ extraction_jobs: CHECK (((input_tokens IS NULL) OR (input_tokens >= 0)))
 extraction_jobs: CHECK (((output_tokens IS NULL) OR (output_tokens >= 0)))
 extraction_jobs: PRIMARY KEY (id)
 extraction_jobs: CHECK ((state = ANY (ARRAY['queued'::text, 'reading'::text, 'ready'::text, 'failed'::text])))
+feed_claims: CHECK (((length(event_key) >= 1) AND (length(event_key) <= 300)))
+feed_claims: UNIQUE (source_version_id, event_key)
+feed_claims: CHECK (((model_id IS NULL) OR (length(model_id) <= 120)))
+feed_claims: PRIMARY KEY (id)
+feed_claims: CHECK (((prompt_version IS NULL) OR (length(prompt_version) <= 60)))
+feed_claims: FOREIGN KEY (source_version_id) REFERENCES feed_source_versions(id) ON DELETE CASCADE
+feed_claims: CHECK ((status = ANY (ARRAY['published'::text, 'needs_review'::text, 'rejected'::text, 'superseded'::text])))
+feed_item_states: FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+feed_item_states: CHECK (((length(item_id) >= 1) AND (length(item_id) <= 120)))
+feed_item_states: CHECK ((num_nonnulls(saved_at, hidden_at) > 0))
+feed_item_states: PRIMARY KEY (account_id, item_id)
+feed_offers: CHECK (((contract_months IS NULL) OR ((contract_months >= 1) AND (contract_months <= 120))))
+feed_offers: CHECK (((country IS NULL) OR (country ~ '^[A-Z]{2}$'::text)))
+feed_offers: CHECK ((currency = ANY (ARRAY['THB'::text, 'USD'::text])))
+feed_offers: CHECK (((length(event_key) >= 1) AND (length(event_key) <= 300)))
+feed_offers: UNIQUE (market, event_key)
+feed_offers: CHECK (((length(btrim(headline)) >= 1) AND (length(btrim(headline)) <= 160)))
+feed_offers: CHECK ((market ~ '^[A-Z]{2}$'::text))
+feed_offers: CHECK ((offer_type = ANY (ARRAY['direct'::text, 'intro'::text, 'bundle'::text, 'student'::text, 'annual'::text])))
+feed_offers: CHECK (((ongoing_minor IS NULL) OR ((ongoing_minor >= 0) AND (ongoing_minor <= '9999999900'::bigint))))
+feed_offers: CHECK (((period IS NULL) OR (period = ANY (ARRAY['monthly'::text, 'annual'::text]))))
+feed_offers: PRIMARY KEY (id)
+feed_offers: CHECK (((plan_name IS NULL) OR (length(plan_name) <= 120)))
+feed_offers: CHECK (((promo_basis IS NULL) OR (promo_basis = ANY (ARRAY['total'::text, 'per_month'::text]))))
+feed_offers: CHECK ((num_nonnulls(promo_minor, promo_basis, promo_months) = ANY (ARRAY[0, 3])))
+feed_offers: CHECK (((promo_minor IS NULL) OR ((promo_minor >= 0) AND (promo_minor <= '9999999900'::bigint))))
+feed_offers: CHECK (((promo_months IS NULL) OR ((promo_months >= 1) AND (promo_months <= 60))))
+feed_offers: CHECK ((num_nonnulls(provider_kind, provider_key) = ANY (ARRAY[0, 2])))
+feed_offers: CHECK (((provider_key IS NULL) OR (provider_key ~ '^[a-z0-9]{1,60}$'::text)))
+feed_offers: CHECK (((provider_kind IS NULL) OR (provider_kind = ANY (ARRAY['mobile'::text, 'internet'::text, 'membership'::text]))))
+feed_offers: CHECK (((length(btrim(seller)) >= 1) AND (length(btrim(seller)) <= 120)))
+feed_offers: CHECK ((service_key ~ '^[a-z0-9]{1,60}$'::text))
+feed_offers: CHECK (((length(btrim(service_name)) >= 1) AND (length(btrim(service_name)) <= 120)))
+feed_offers: FOREIGN KEY (source_id) REFERENCES feed_sources(id)
+feed_offers: CHECK (((source_url ~ '^https://'::text) AND (length(source_url) <= 600)))
+feed_offers: CHECK (((length(btrim(summary)) >= 1) AND (length(btrim(summary)) <= 600)))
+feed_offers: CHECK (((terms_note IS NULL) OR (length(terms_note) <= 600)))
+feed_offers: CHECK (((upfront_minor IS NULL) OR ((upfront_minor >= 0) AND (upfront_minor <= '9999999900'::bigint))))
+feed_offers: CHECK (((valid_from IS NULL) OR (valid_until IS NULL) OR (valid_from <= valid_until)))
+feed_plan_matches: FOREIGN KEY (account_id, subscription_id) REFERENCES subscriptions(account_id, id) ON DELETE CASCADE
+feed_plan_matches: PRIMARY KEY (account_id, subscription_id)
+feed_plan_matches: CHECK (((length(btrim(plan_name)) >= 1) AND (length(btrim(plan_name)) <= 120)))
+feed_plan_matches: CHECK ((service_key ~ '^[a-z0-9]{1,60}$'::text))
+feed_preferences: FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+feed_preferences: CHECK ((country ~ '^[A-Z]{2}$'::text))
+feed_preferences: CHECK (((internet_monthly_minor IS NULL) OR ((internet_monthly_minor >= 1) AND (internet_monthly_minor <= '9999999900'::bigint))))
+feed_preferences: CHECK (((internet_plan IS NULL) OR ((length(btrim(internet_plan)) >= 1) AND (length(btrim(internet_plan)) <= 120))))
+feed_preferences: CHECK (((internet_provider IS NULL) OR (internet_provider ~ '^[a-z0-9]{1,60}$'::text)))
+feed_preferences: CHECK ((cardinality(memberships) <= 20))
+feed_preferences: CHECK (((mobile_provider IS NULL) OR (mobile_provider ~ '^[a-z0-9]{1,60}$'::text)))
+feed_preferences: PRIMARY KEY (account_id)
+feed_preferences: CHECK ((jsonb_typeof(prior_services) = 'object'::text))
+feed_runs: CHECK ((attempts > 0))
+feed_runs: CHECK (((error_code IS NULL) OR (length(error_code) <= 64)))
+feed_runs: CHECK ((fetches >= 0))
+feed_runs: CHECK ((input_tokens >= 0))
+feed_runs: UNIQUE (run_date, market, service_key)
+feed_runs: CHECK ((market ~ '^[A-Z]{2}$'::text))
+feed_runs: CHECK ((model_calls >= 0))
+feed_runs: CHECK ((output_tokens >= 0))
+feed_runs: PRIMARY KEY (id)
+feed_runs: CHECK ((published >= 0))
+feed_runs: CHECK ((queued >= 0))
+feed_runs: CHECK ((searches >= 0))
+feed_runs: CHECK ((service_key ~ '^[a-z0-9]{1,60}$'::text))
+feed_runs: CHECK ((status = ANY (ARRAY['running'::text, 'succeeded'::text, 'partial'::text, 'failed'::text])))
+feed_source_versions: CHECK ((length(content) <= 40000))
+feed_source_versions: CHECK ((content_sha256 ~ '^[0-9a-f]{64}$'::text))
+feed_source_versions: UNIQUE (source_id, content_sha256)
+feed_source_versions: CHECK (((final_url ~ '^https://'::text) AND (length(final_url) <= 600)))
+feed_source_versions: PRIMARY KEY (id)
+feed_source_versions: FOREIGN KEY (source_id) REFERENCES feed_sources(id) ON DELETE CASCADE
+feed_sources: CHECK ((kind = ANY (ARRAY['official'::text, 'partner'::text, 'news'::text])))
+feed_sources: CHECK (((last_error IS NULL) OR (length(last_error) <= 64)))
+feed_sources: CHECK ((market ~ '^[A-Z]{2}$'::text))
+feed_sources: CHECK ((origin = ANY (ARRAY['registry'::text, 'search'::text])))
+feed_sources: PRIMARY KEY (id)
+feed_sources: CHECK (((length(btrim(publisher)) >= 1) AND (length(btrim(publisher)) <= 120)))
+feed_sources: CHECK ((service_key ~ '^[a-z0-9]{1,60}$'::text))
+feed_sources: CHECK (((url ~ '^https://'::text) AND (length(url) <= 600)))
+feed_sources: UNIQUE (market, service_key, url)
+feed_stories: CHECK ((coverage > 0))
+feed_stories: CHECK (((length(event_key) >= 1) AND (length(event_key) <= 300)))
+feed_stories: UNIQUE (market, event_key)
+feed_stories: CHECK (((length(btrim(headline)) >= 1) AND (length(btrim(headline)) <= 160)))
+feed_stories: CHECK ((kind = ANY (ARRAY['news'::text, 'plan_change'::text, 'price_change'::text])))
+feed_stories: CHECK ((market ~ '^[A-Z]{2}$'::text))
+feed_stories: PRIMARY KEY (id)
+feed_stories: CHECK ((service_key ~ '^[a-z0-9]{1,60}$'::text))
+feed_stories: CHECK (((length(btrim(service_name)) >= 1) AND (length(btrim(service_name)) <= 120)))
+feed_stories: FOREIGN KEY (source_id) REFERENCES feed_sources(id)
+feed_stories: CHECK (((source_url ~ '^https://'::text) AND (length(source_url) <= 600)))
+feed_stories: CHECK (((length(btrim(summary)) >= 1) AND (length(btrim(summary)) <= 600)))
+feed_stories: CHECK (((what_changed IS NULL) OR (length(what_changed) <= 600)))
 ignore_rules: FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
 ignore_rules: UNIQUE (account_id, id)
 ignore_rules: CHECK ((length(account_key) <= 160))
@@ -667,6 +904,21 @@ CREATE UNIQUE INDEX email_sync_jobs_account_id_id_key ON public.email_sync_jobs 
 CREATE UNIQUE INDEX email_sync_jobs_one_open_per_mailbox ON public.email_sync_jobs USING btree (account_id, email_account_id) WHERE (state = ANY (ARRAY['queued'::text, 'running'::text]))
 CREATE UNIQUE INDEX email_sync_jobs_pkey ON public.email_sync_jobs USING btree (id)
 CREATE UNIQUE INDEX extraction_jobs_pkey ON public.extraction_jobs USING btree (id)
+CREATE UNIQUE INDEX feed_claims_event_unique ON public.feed_claims USING btree (source_version_id, event_key)
+CREATE UNIQUE INDEX feed_claims_pkey ON public.feed_claims USING btree (id)
+CREATE UNIQUE INDEX feed_item_states_pkey ON public.feed_item_states USING btree (account_id, item_id)
+CREATE UNIQUE INDEX feed_offers_event_unique ON public.feed_offers USING btree (market, event_key)
+CREATE UNIQUE INDEX feed_offers_pkey ON public.feed_offers USING btree (id)
+CREATE UNIQUE INDEX feed_plan_matches_pkey ON public.feed_plan_matches USING btree (account_id, subscription_id)
+CREATE UNIQUE INDEX feed_preferences_pkey ON public.feed_preferences USING btree (account_id)
+CREATE UNIQUE INDEX feed_runs_key_unique ON public.feed_runs USING btree (run_date, market, service_key)
+CREATE UNIQUE INDEX feed_runs_pkey ON public.feed_runs USING btree (id)
+CREATE UNIQUE INDEX feed_source_versions_content_unique ON public.feed_source_versions USING btree (source_id, content_sha256)
+CREATE UNIQUE INDEX feed_source_versions_pkey ON public.feed_source_versions USING btree (id)
+CREATE UNIQUE INDEX feed_sources_pkey ON public.feed_sources USING btree (id)
+CREATE UNIQUE INDEX feed_sources_url_unique ON public.feed_sources USING btree (market, service_key, url)
+CREATE UNIQUE INDEX feed_stories_event_unique ON public.feed_stories USING btree (market, event_key)
+CREATE UNIQUE INDEX feed_stories_pkey ON public.feed_stories USING btree (id)
 CREATE UNIQUE INDEX ignore_rules_account_id_id_key ON public.ignore_rules USING btree (account_id, id)
 CREATE UNIQUE INDEX ignore_rules_active_unique ON public.ignore_rules USING btree (account_id, merchant_key, account_key) WHERE (status = 'active'::text)
 CREATE UNIQUE INDEX ignore_rules_pkey ON public.ignore_rules USING btree (id)

@@ -120,14 +120,14 @@ entity reminder_jobs {
   * created_at : timestamptz
   * updated_at : timestamptz
 }
-accounts ||--o{ bill_spaces : account_id
-subscriptions ||--o{ payments : subscription_id
-accounts ||--o{ reminder_jobs : account_id
-subscriptions ||--o{ reminder_jobs : subscription_id
-subscriptions ||--o{ reminder_offsets : subscription_id
-subscriptions ||--o{ subscription_custom_dates : subscription_id
-accounts ||--o{ subscriptions : account_id
-bill_spaces |o--o{ subscriptions : space_id
-vehicles |o--o{ subscriptions : vehicle_id
-accounts ||--o{ vehicles : account_id
+accounts ||--o{ bill_spaces
+subscriptions ||--o{ payments
+accounts ||--o{ reminder_jobs
+subscriptions ||--o{ reminder_jobs
+subscriptions ||--o{ reminder_offsets
+subscriptions ||--o{ subscription_custom_dates
+accounts ||--o{ subscriptions
+bill_spaces |o--o{ subscriptions
+vehicles |o--o{ subscriptions
+accounts ||--o{ vehicles
 @enduml

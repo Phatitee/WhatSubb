@@ -139,24 +139,24 @@ entity notifications {
   * created_at : timestamptz
   read_at : timestamptz
 }
-accounts ||--o{ detection_sources : account_id
-subscription_candidates |o--o{ detection_sources : candidate_id
-documents |o--o{ detection_sources : document_id
-email_accounts |o--o{ detection_sources : email_account_id
-payments |o--o{ detection_sources : payment_id
-subscriptions |o--o{ detection_sources : subscription_id
-accounts ||--o{ documents : account_id
-subscriptions |o--o{ documents : subscription_id
-accounts ||--o{ email_accounts : account_id
-accounts ||--o{ email_oauth_states : account_id
-accounts ||--o{ email_sync_jobs : account_id
-email_accounts ||--o{ email_sync_jobs : email_account_id
-accounts ||--o{ ignore_rules : account_id
-accounts ||--o{ notifications : account_id
-subscription_candidates |o--o{ notifications : candidate_id
-subscriptions |o--o{ notifications : subscription_id
-accounts ||--o{ subscription_candidates : account_id
-subscriptions |o--o{ subscription_candidates : match_subscription_id
-subscriptions |o--o{ subscription_candidates : target_subscription_id
-subscription_candidates |o--o{ subscriptions : source_candidate_id
+accounts ||--o{ detection_sources
+subscription_candidates |o--o{ detection_sources
+documents |o--o{ detection_sources
+email_accounts |o--o{ detection_sources
+payments |o--o{ detection_sources
+subscriptions |o--o{ detection_sources
+accounts ||--o{ documents
+subscriptions |o--o{ documents
+accounts ||--o{ email_accounts
+accounts ||--o{ email_oauth_states
+accounts ||--o{ email_sync_jobs
+email_accounts ||--o{ email_sync_jobs
+accounts ||--o{ ignore_rules
+accounts ||--o{ notifications
+subscription_candidates |o--o{ notifications
+subscriptions |o--o{ notifications
+accounts ||--o{ subscription_candidates
+subscriptions |o--o{ subscription_candidates
+subscriptions |o--o{ subscription_candidates
+subscription_candidates |o--o{ subscriptions
 @enduml

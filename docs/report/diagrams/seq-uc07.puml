@@ -5,7 +5,7 @@ actor "ผู้ใช้" as U
 boundary "เว็บแอป\n(Next.js)" as W
 control "API\n(NestJS)" as A
 database "PostgreSQL" as D
-U -> W : เปิดหน้า Schedule หรือ Calendar
+U -> W : เปิดหน้า Schedule\nเลือกมุมมอง Week หรือ Month
 W -> A : GET /subscriptions
 alt เซสชันใช้งานได้
   A -> D : อ่านบิลของบัญชี

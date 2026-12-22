@@ -1,7 +1,5 @@
 // Retakes docs/report/screenshots from a local app, with synthetic data only.
-// Needs a freshly migrated, empty database and the app running as below
-// (see ../AGENTS.md "Replace a screenshot"). Run from the repository root:
-//   BASE_URL=http://127.0.0.1:3917 MAIL_OUTBOX_DIR=/tmp/report-outbox node docs/report/tools/screenshots.mjs
+// Run it through screenshots.sh, which prepares the database, the Feed fixtures and the app.
 import { chromium } from "playwright-core";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -85,6 +83,13 @@ await bill({ name: "Electricity", amountInMinorUnits: 125000, cycle: "variable",
 await bill({ name: "Phone installment", amountInMinorUnits: 150000, cycle: "installments", installmentsTotal: 10, installmentsPaid: 3, nextBillingDate: day(18), category: "installment" });
 await bill({ name: "Annual vehicle tax", amountInMinorUnits: 165000, cycle: "annual", nextBillingDate: day(40), category: "vehicle", vehicleId: carId, vehicleRenewalType: "annual_tax" });
 await bill({ name: "Compulsory insurance", amountInMinorUnits: 64500, cycle: "annual", nextBillingDate: day(-3), category: "vehicle", vehicleId: carId, vehicleRenewalType: "compulsory_insurance" });
+// A fictional service from the Feed fixtures whose price went up between two payments.
+const stream = await bill({ name: "Streambox", amountInMinorUnits: 41900, cycle: "monthly", nextBillingDate: day(-49), category: "subscription" });
+const streamId = stream.id;
+for (const amountInMinorUnits of [41900, 45900])
+  await api("POST", `/subscriptions/${streamId}/payments`, { paidOn: day(-1), amountInMinorUnits }, { "Idempotency-Key": crypto.randomUUID() });
+const { version } = (await api("GET", "/subscriptions")).find((b) => b.id === streamId);
+await api("PATCH", `/subscriptions/${streamId}`, { amountInMinorUnits: 45900 }, { "If-Match": `"${version}"` });
 
 await go("/app/");
 await shot("05-schedule");
@@ -110,6 +115,13 @@ await shot("12-bill-detail");
 // vehicles view
 await go("/app/bills/?space=vehicles");
 await shot("13-vehicles");
+
+await go("/app/feed/");
+await shot("16-feed");
+await go(`/app/feed/?scenario=${streamId}`);
+await page.getByLabel(/^New price/).fill("399");
+await page.getByRole("button", { name: "Update preview" }).click();
+await shot("18-what-if", { fullPage: true });
 
 // receipt review from a synthetic document read by the local fake OCR
 await api("POST", "/receipt-ocr/consent", { accepted: true });

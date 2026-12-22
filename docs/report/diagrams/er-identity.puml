@@ -69,7 +69,7 @@ entity legacy_import_items {
   * batch_id : uuid <<FK>>
   subscription_id : uuid <<FK>>
 }
-accounts ||--o{ legacy_import_batches : account_id
-legacy_import_batches ||--o{ legacy_import_items : batch_id
-accounts ||--o{ sessions : account_id
+accounts ||--o{ legacy_import_batches
+legacy_import_batches ||--o{ legacy_import_items
+accounts ||--o{ sessions
 @enduml
