@@ -12,8 +12,8 @@ Feature: บิลรถอยู่ในรายการบิลเดิ�
     Given a vehicle "Civic"
     And a "annual_tax" bill for "Civic" of 115500 THB yearly due "2027-01-20"
     When I review the schedule on "2027-01-10"
-    Then the bill is named "Vehicle tax · Civic"
-    And the schedule shows "Vehicle tax · Civic" on "2027-01-20" exactly once
+    Then the bill is named "Annual vehicle tax · Civic"
+    And the schedule shows "Annual vehicle tax · Civic" on "2027-01-20" exactly once
     And the bill appears once in "All bills"
     And the bill appears once in vehicle "Civic"
 

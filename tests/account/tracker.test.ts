@@ -291,6 +291,7 @@ it("saves and synchronizes new billing cycles and trial dates across account ses
     await a.getByRole("button", { name: /^Add manually/ }).click();
     await a.getByLabel("Bill name").fill("ทดลองสตรีมมิ่ง");
     await a.getByLabel("Amount per bill").fill("349");
+    await a.getByText("More options").click();
     await a.getByLabel("Trial end date").fill("2099-12-18");
     await a.getByLabel("Next billing date").fill("2099-12-20");
     await a.getByRole("button", { name: "Save bill" }).click();

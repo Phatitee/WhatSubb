@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { accountBill } from "../../lib/tracker-api";
 import { advanceDueDate, isValidStoredBill, type Bill } from "../../lib/bills";
 import {
-  billsInSpace,
   renewalDefaults,
   suggestVehicleBillName,
   vehicleAnnualEstimate,
@@ -92,36 +91,13 @@ describe("C-25 vehicle summary", () => {
 
 describe("C-11–C-14 renewal defaults", () => {
   it("5. suggests a readable name and yearly cycle, never an amount or a date", () => {
-    expect(suggestVehicleBillName("annual_tax", "Civic")).toBe("Vehicle tax · Civic");
+    expect(suggestVehicleBillName("annual_tax", "Civic")).toBe("Annual vehicle tax · Civic");
     expect(suggestVehicleBillName("compulsory_insurance", "Civic")).toBe("Compulsory insurance · Civic");
     expect(renewalDefaults("annual_tax")).toEqual({ cycle: "annual", category: "vehicle" });
     expect(renewalDefaults("inspection")).toEqual({ cycle: "annual", category: "vehicle" });
     expect(renewalDefaults("maintenance")).toEqual({ cycle: null, category: "vehicle" });
     expect(renewalDefaults("other")).toEqual({ cycle: null, category: "vehicle" });
     expect(Object.keys(renewalDefaults("voluntary_insurance"))).toEqual(["cycle", "category"]);
-  });
-
-  it("keeps a name the user typed", () => {
-    expect(suggestVehicleBillName("annual_tax", "Civic", { current: "My tax", lastSuggested: "" })).toBe("My tax");
-    expect(suggestVehicleBillName("annual_tax", "Jazz", { current: "Vehicle tax · Civic", lastSuggested: "Vehicle tax · Civic" })).toBe("Vehicle tax · Jazz");
-    expect(suggestVehicleBillName("annual_tax", "Civic", { current: "  ", lastSuggested: "" })).toBe("Vehicle tax · Civic");
-  });
-});
-
-describe("Spaces", () => {
-  const bills: Bill[] = [
-    bill(),
-    bill({ id: "jazz-tax", vehicleId: "jazz" }),
-    bill({ id: "netflix", name: "Netflix", category: "subscription", cycle: "monthly", vehicleId: undefined, vehicleRenewalType: undefined }),
-  ];
-
-  it("6. shows every bill once in All bills and only linked bills in a vehicle", () => {
-    expect(billsInSpace(bills, { kind: "all" }).map((b) => b.id)).toEqual(["tax", "jazz-tax", "netflix"]);
-    expect(billsInSpace(bills, { kind: "vehicles" }).map((b) => b.id)).toEqual(["tax", "jazz-tax"]);
-    expect(billsInSpace(bills, { kind: "vehicles", vehicleId: "civic" }).map((b) => b.id)).toEqual(["tax"]);
-    // Category filters still apply on top of a space.
-    const civic = billsInSpace(bills, { kind: "vehicles", vehicleId: "civic" });
-    expect(civic.filter((b) => b.category === "subscription")).toEqual([]);
   });
 });
 

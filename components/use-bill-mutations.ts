@@ -28,8 +28,10 @@ import type { MarkPaidInput, MarkPaidOutcome } from "./bill-dashboard";
 import { useAppShell } from "./app-shell";
 import { announceReviewChange, BILLS_CHANGED_EVENT } from "../lib/review-api";
 import { currentLocation, loginUrl } from "../lib/app-actions";
-import { useAddFlow, useRegisterManualForm, type ManualFormAdapter } from "./add-flow-context";
+import { spacePayload } from "../lib/bill-draft";
+import { useAddFlow, useRegisterManualForm, type BillPreset, type ManualFormAdapter } from "./add-flow-context";
 import type { Starter } from "./bill-form";
+import { reloadSpaces } from "./use-spaces";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -74,12 +76,12 @@ export function useBillMutations({
   /** Show this page's form in the shared Add a bill overlay. The shell's own copy passes false. */
   shellOverlay?: boolean;
   /** What the page is showing, so + starts a bill in that context (e.g. the open vehicle). */
-  addContext?: { vehicleId?: string };
+  addContext?: BillPreset;
 }) {
   const flow = useAddFlow();
   const showManual = shellOverlay ? flow?.showManual : undefined;
   const [starter, setStarter] = useState<Starter | undefined>();
-  const [presetVehicleId, setPresetVehicleId] = useState<string | undefined>();
+  const [preset, setPreset] = useState<BillPreset | undefined>();
   const [bills, setBills] = useState<TrackerBill[]>(() => initialBills ?? []);
   const [editing, setEditing] = useState<TrackerBill | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -107,9 +109,9 @@ export function useBillMutations({
   );
 
   useEffect(() => {
-    if (formOpen) {
-      nameInput.current?.focus();
-    } else if (formTrigger.current && !busy) {
+    // The overlay focuses the form once, when it opens. Doing it here as well would pull the
+    // user back to the first field every time a save starts or ends.
+    if (!formOpen && formTrigger.current && !busy) {
       const target = formTrigger.current.isConnected
         ? formTrigger.current
         : addButton.current;
@@ -151,13 +153,13 @@ export function useBillMutations({
       bill: TrackerBill | null,
       trigger: HTMLElement | null,
       nextStarter?: Starter,
-      preset?: { vehicleId?: string },
+      nextPreset?: BillPreset,
     ) => {
       setSavedBill(null);
       formTrigger.current = trigger;
       setEditing(bill);
       setStarter(bill ? undefined : nextStarter);
-      setPresetVehicleId(bill ? undefined : preset?.vehicleId);
+      setPreset(bill ? undefined : nextPreset);
       setFormOpen(true);
       setError("");
       setNotice("");
@@ -179,10 +181,9 @@ export function useBillMutations({
     (item: Bill, options?: { linkCandidateIds?: string[] }) => submitRef.current(item, options),
     [],
   );
-  const addVehicleId = addContext?.vehicleId;
   const startAdd = useCallback(
-    (opener: HTMLElement) => openForm(null, opener, undefined, addVehicleId ? { vehicleId: addVehicleId } : undefined),
-    [openForm, addVehicleId],
+    (opener: HTMLElement) => openForm(null, opener, undefined, addContext),
+    [openForm, addContext],
   );
   // The page sets how it reloads its bills; the overlay and the page's own button share it.
   const reloadRef = useRef<(() => void) | null>(null);
@@ -198,10 +199,10 @@ export function useBillMutations({
       shellOverlay
         ? {
             open: formOpen,
-            formKey: `${editing?.id ?? "new"}:${starter ?? ""}:${presetVehicleId ?? ""}`,
+            formKey: `${editing?.id ?? "new"}:${starter ?? ""}:${preset?.choice ?? ""}:${preset?.vehicleId ?? ""}`,
             editing,
             starter,
-            presetVehicleId,
+            preset,
             bills,
             busy,
             stale,
@@ -214,7 +215,7 @@ export function useBillMutations({
             onLoadLatest: loadLatest,
           }
         : null,
-    [shellOverlay, formOpen, editing, starter, presetVehicleId, bills, busy, stale, error, closeForm, stableSubmit, startAdd, loadLatest],
+    [shellOverlay, formOpen, editing, starter, preset, bills, busy, stale, error, closeForm, stableSubmit, startAdd, loadLatest],
   );
   useRegisterManualForm(owner, adapter);
 
@@ -236,6 +237,9 @@ export function useBillMutations({
       if (e instanceof ApiError && (e.status === 412 || e.status === 404)) {
         setStale(true);
         setError("This bill changed on another device. Load the latest bills before editing.");
+      } else if (e instanceof ApiError && e.code === "space_unavailable") {
+        setError("That space is no longer available. Choose another bill type and save again.");
+        reloadSpaces();
       } else {
         setError("Couldn’t save. Check your connection and try again.");
       }
@@ -271,6 +275,7 @@ export function useBillMutations({
       customDates: item.customDates ?? null,
       vehicleId: item.vehicleId ?? null,
       vehicleRenewalType: item.vehicleId ? (item.vehicleRenewalType ?? null) : null,
+      ...spacePayload(item.space, editing?.space),
       ...(editing && item.status ? { status: item.status } : {}),
       ...(!editing && options.linkCandidateIds?.length ? { linkCandidateIds: options.linkCandidateIds } : {}),
     };
@@ -425,7 +430,7 @@ export function useBillMutations({
 
 export function useSignedInPage(
   saveFocus: SaveFocus = "trigger",
-  addContext?: { vehicleId?: string },
+  addContext?: BillPreset,
 ) {
   const shell = useAppShell();
   const initialAccount = getVerifiedAccount();

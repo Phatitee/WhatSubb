@@ -1,18 +1,11 @@
 "use client";
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-} from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ArrowLeftIcon,
   CarProfileIcon,
-  CaretDownIcon,
-  CheckIcon,
+  FolderSimpleIcon,
+  HouseIcon,
+  ListBulletsIcon,
   PencilSimpleIcon,
   PlusIcon,
   XIcon,
@@ -25,231 +18,333 @@ import {
   VEHICLE_REGISTRATION_MAX,
   VEHICLE_RENEWAL_SHORT_LABELS,
   vehicleSummary,
-  type Space,
   type Vehicle,
   type VehicleSummary,
 } from "../lib/vehicles";
+import { SPACE_NAME_MAX, billsInSpace, cleanSpaceName, type BillSpace, type Space } from "../lib/spaces";
+import { spacesApi } from "../lib/spaces-api";
 import { vehiclesApi } from "../lib/vehicles-api";
 import { billDate, billMoney } from "./bill-dashboard";
+import { SpaceNameEditor, spaceNameProblem, spaceSaveError } from "./bill-type-picker";
 import { ActionLabel } from "./loading-ui";
+import { OptionPicker } from "./option-picker";
+import { forgetSpace, storeSpace } from "./use-spaces";
 import { storeVehicle } from "./use-vehicles";
 
 // Spaces group bills inside Bills (C-10, C-25). They never add a top-level tab.
 
-const SEARCH_FROM = 8;
-
-type SpaceOption = { key: string; label: string; count: number; group?: "Vehicles"; space: Space };
-
 export function spaceKey(space: Space) {
-  if (space.kind === "all") return "all";
-  return space.vehicleId ? `vehicle:${space.vehicleId}` : "vehicles";
+  if (space.kind === "vehicles") return space.vehicleId ? `vehicle:${space.vehicleId}` : "vehicles";
+  return space.kind === "custom" ? space.spaceId : space.kind;
 }
 
-export function spaceLabel(space: Space, vehicles: readonly Vehicle[] | null) {
-  if (space.kind === "all") return "All bills";
-  if (!space.vehicleId) return "Vehicles";
-  return vehicles?.find((v) => v.id === space.vehicleId)?.name ?? "Vehicle";
-}
-
-/** A compact selector for the current space. A popover on every width, never a row of tabs. */
+/** The filter over the bill list. One vehicle is reached through Vehicles, not listed here. */
 export function SpacePicker({
   space,
-  vehicles,
+  spaces,
+  loadError,
+  onRetry,
   bills,
   onChange,
   onManage,
 }: {
   space: Space;
-  vehicles: readonly Vehicle[] | null;
-  bills: readonly Pick<Bill, "vehicleId">[];
+  spaces: readonly BillSpace[] | null;
+  loadError: boolean;
+  onRetry: () => void;
+  bills: readonly Pick<Bill, "vehicleId" | "space">[];
   onChange: (space: Space) => void;
-  onManage: () => void;
+  onManage: (trigger: HTMLButtonElement | null) => void;
 }) {
-  const ids = useId();
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [activeIndex, setActiveIndex] = useState(0);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const popover = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLUListElement>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
-
-  const options = useMemo<SpaceOption[]>(() => {
-    const counts = new Map<string, number>();
-    let linked = 0;
-    for (const bill of bills) {
-      if (!bill.vehicleId) continue;
-      linked++;
-      counts.set(bill.vehicleId, (counts.get(bill.vehicleId) ?? 0) + 1);
-    }
-    const active = (vehicles ?? []).filter((v) => v.archivedAt === null);
-    return [
-      { key: "all", label: "All bills", count: bills.length, space: { kind: "all" } },
-      { key: "vehicles", label: "All vehicles", count: linked, group: "Vehicles", space: { kind: "vehicles" } },
-      ...active.map<SpaceOption>((v) => ({
-        key: `vehicle:${v.id}`,
-        label: v.name,
-        count: counts.get(v.id) ?? 0,
-        group: "Vehicles",
-        space: { kind: "vehicles", vehicleId: v.id },
-      })),
-    ];
-  }, [bills, vehicles]);
-
-  const showSearch = options.length > SEARCH_FROM;
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
-  }, [options, query]);
-  const currentKey = spaceKey(space);
-
-  useEffect(() => {
-    if (!open) return;
-    const selected = Math.max(0, visible.findIndex((o) => o.key === currentKey));
-    setActiveIndex(selected);
-    requestAnimationFrame(() => (showSearch ? searchRef.current : listRef.current)?.focus());
-    // Only when the popover opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (!popover.current?.contains(target) && !trigger.current?.contains(target)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointer);
-    return () => document.removeEventListener("pointerdown", onPointer);
-  }, [open]);
-
-  useEffect(() => {
-    if (activeIndex >= visible.length) setActiveIndex(Math.max(0, visible.length - 1));
-  }, [visible.length, activeIndex]);
-
-  function close(returnFocus = true) {
-    setOpen(false);
-    setQuery("");
-    if (returnFocus) trigger.current?.focus();
-  }
-
-  function choose(option: SpaceOption) {
-    onChange(option.space);
-    close();
-  }
-
-  function onKey(event: KeyboardEvent<HTMLElement>) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    } else if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setActiveIndex((i) => Math.min(visible.length - 1, i + 1));
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setActiveIndex((i) => Math.max(0, i - 1));
-    } else if (event.key === "Home" && event.currentTarget === listRef.current) {
-      event.preventDefault();
-      setActiveIndex(0);
-    } else if (event.key === "End" && event.currentTarget === listRef.current) {
-      event.preventDefault();
-      setActiveIndex(visible.length - 1);
-    } else if (event.key === "Enter" || (event.key === " " && event.currentTarget === listRef.current)) {
-      const option = visible[activeIndex];
-      if (option) {
-        event.preventDefault();
-        choose(option);
+  const choices: { space: Space; label: string; icon: ReactNode }[] = [
+    { space: { kind: "all" }, label: "All Bills", icon: <ListBulletsIcon size={16} aria-hidden="true" /> },
+    { space: { kind: "vehicles" }, label: "Vehicles", icon: <CarProfileIcon size={16} aria-hidden="true" /> },
+    { space: { kind: "home" }, label: "Home", icon: <HouseIcon size={16} aria-hidden="true" /> },
+    ...(spaces ?? []).map((s) => ({
+      space: { kind: "custom" as const, spaceId: s.id },
+      label: s.name,
+      icon: <FolderSimpleIcon size={16} aria-hidden="true" />,
+    })),
+  ];
+  // While one vehicle is open the filter still reads Vehicles; the page names the vehicle.
+  const selectedKey = space.kind === "vehicles" ? "vehicles" : spaceKey(space);
+  const selected = choices.find((c) => spaceKey(c.space) === selectedKey);
+  return (
+    <OptionPicker
+      name="Show bills"
+      listName="Bill groups"
+      searchLabel="Find a group"
+      options={choices.map((c) => ({
+        key: spaceKey(c.space),
+        label: c.label,
+        icon: c.icon,
+        count: billsInSpace(bills, c.space).length,
+      }))}
+      selectedKey={selectedKey}
+      selectedLabel={selected?.label ?? "Space"}
+      selectedIcon={selected?.icon}
+      onChoose={(key) => {
+        const next = choices.find((c) => spaceKey(c.space) === key);
+        if (next) onChange(next.space);
+      }}
+      action={{ label: "Manage spaces", icon: <PencilSimpleIcon size={14} aria-hidden="true" />, onAction: onManage }}
+      footer={
+        loadError && (
+          <p className="pulse-field-hint pulse-space-note" role="alert">
+            Couldn’t load your spaces.{" "}
+            <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onRetry}>
+              Try again
+            </button>
+          </p>
+        )
       }
-    } else if (event.key === "Tab") {
-      close(false);
+    />
+  );
+}
+
+/** Creates, renames and archives the user's own spaces. Home and Vehicles are fixed. */
+export function ManageSpacesDialog({
+  spaces,
+  loading,
+  loadError,
+  onRetry,
+  bills,
+  trigger,
+  onClose,
+  onArchived,
+}: {
+  spaces: readonly BillSpace[] | null;
+  loading: boolean;
+  loadError: boolean;
+  onRetry: () => void;
+  bills: readonly Pick<Bill, "vehicleId" | "space">[];
+  trigger: HTMLElement | null;
+  onClose: () => void;
+  onArchived: (space: BillSpace, billCount: number) => void;
+}) {
+  const { dialog, closeProps } = useModal(onClose, trigger);
+  const [mode, setMode] = useState<{ kind: "create" } | { kind: "rename" | "archive"; id: string } | null>(null);
+  const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [announcement, setAnnouncement] = useState("");
+  const inFlight = useRef(false);
+  const own = spaces ?? [];
+
+  function start(next: typeof mode, initialName = "") {
+    setMode(next);
+    setName(initialName);
+    setError("");
+    setAnnouncement("");
+  }
+
+  function back(focusId?: string) {
+    setMode(null);
+    setError("");
+    requestAnimationFrame(() =>
+      dialog.current?.querySelector<HTMLElement>(focusId ? `[data-space="${focusId}"] button` : "[data-create]")?.focus(),
+    );
+  }
+
+  async function run(action: () => Promise<void>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setError("");
+    try {
+      await action();
+    } catch (e) {
+      setError(spaceSaveError(e));
+      // A space changed elsewhere: show what is true now, so the next try can work.
+      if (e instanceof ApiError && (e.status === 412 || e.status === 404)) onRetry();
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
     }
   }
 
-  useEffect(() => {
-    if (!open) return;
-    listRef.current
-      ?.querySelector<HTMLElement>(`[data-index="${activeIndex}"]`)
-      ?.scrollIntoView({ block: "nearest" });
-  }, [activeIndex, open]);
+  function rename(event: FormEvent, space: BillSpace) {
+    event.preventDefault();
+    const problem = spaceNameProblem(name, own.filter((s) => s.id !== space.id));
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    void run(async () => {
+      const saved = await spacesApi.rename(space, cleanSpaceName(name)!);
+      storeSpace(saved);
+      setAnnouncement(`Renamed to ${saved.name}.`);
+      back(saved.id);
+    });
+  }
+
+  function archive(space: BillSpace, count: number) {
+    void run(async () => {
+      await spacesApi.archive(space);
+      forgetSpace(space.id);
+      setAnnouncement(`${space.name} archived.`);
+      back();
+      onArchived(space, count);
+    });
+  }
 
   return (
-    <div className="pulse-space-picker">
-      <button
-        ref={trigger}
-        type="button"
-        className="pulse-space-trigger"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={open ? `${ids}-list` : undefined}
-        aria-label={`Space: ${spaceLabel(space, vehicles)}`}
-        onClick={() => (open ? close() : setOpen(true))}
-      >
-        {space.kind === "vehicles" && <CarProfileIcon size={16} aria-hidden="true" />}
-        <span className="pulse-space-trigger-label">{spaceLabel(space, vehicles)}</span>
-        <CaretDownIcon size={14} weight="bold" aria-hidden="true" />
-      </button>
-      {open && (
-        <div ref={popover} className="pulse-space-popover" role="dialog" aria-label="Choose a space">
-          {showSearch && (
-            <input
-              ref={searchRef}
-              type="search"
-              className="pulse-input pulse-space-search"
-              placeholder="Find a space"
-              aria-label="Find a space"
-              aria-controls={`${ids}-list`}
-              aria-activedescendant={visible[activeIndex] ? `${ids}-opt-${activeIndex}` : undefined}
-              value={query}
-              onKeyDown={onKey}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setActiveIndex(0);
-              }}
-            />
-          )}
-          <ul
-            ref={listRef}
-            id={`${ids}-list`}
-            role="listbox"
-            tabIndex={-1}
-            aria-label="Spaces"
-            aria-activedescendant={visible[activeIndex] ? `${ids}-opt-${activeIndex}` : undefined}
-            className="pulse-space-list"
-            onKeyDown={onKey}
-          >
-            {visible.length === 0 && <li className="pulse-space-empty">No space matches.</li>}
-            {visible.map((option, index) => (
-              <li
-                key={option.key}
-                id={`${ids}-opt-${index}`}
-                data-index={index}
-                role="option"
-                aria-selected={option.key === currentKey}
-                data-active={index === activeIndex || undefined}
-                data-group={option.group && option.key !== "vehicles" ? "child" : undefined}
-                className="pulse-space-option"
-                onPointerMove={() => setActiveIndex(index)}
-                onClick={() => choose(option)}
-              >
-                <span className="pulse-space-option-label">{option.label}</span>
-                <span className="pulse-space-option-count pulse-tabular">{option.count}</span>
-                {option.key === currentKey && <CheckIcon size={14} weight="bold" aria-hidden="true" />}
-              </li>
-            ))}
-          </ul>
-          <button
-            type="button"
-            className="pulse-btn pulse-btn-sm pulse-btn-surface pulse-space-manage"
-            onClick={() => {
-              close(false);
-              onManage();
-            }}
-          >
-            Manage vehicles
+    <dialog className="pulse-dialog pulse-dialog-narrow" aria-labelledby="manage-spaces-title" {...closeProps}>
+      <div className="pulse-dialog-sheet">
+        <div className="pulse-dialog-bar">
+          <h2 id="manage-spaces-title" className="pulse-dialog-title">
+            Manage spaces
+          </h2>
+          <button type="button" className="pulse-btn-icon" aria-label="Close" onClick={() => dialog.current?.close()}>
+            <XIcon size={17} aria-hidden="true" />
           </button>
         </div>
-      )}
-    </div>
+        <p className="pulse-detail-lead">
+          Group bills your way. A bill can be in one space, and every bill stays in All Bills.
+        </p>
+        {loading && <p role="status">Loading your spaces…</p>}
+        {loadError && (
+          <p role="alert">
+            Couldn’t load your spaces.{" "}
+            <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onRetry}>
+              Try again
+            </button>
+          </p>
+        )}
+        <ul className="pulse-manage-spaces" aria-label="Spaces">
+          {["Vehicles", "Home"].map((label) => (
+            <li key={label}>
+              <div className="pulse-manage-space-row">
+                <span className="pulse-manage-space-name">{label}</span>
+                <span className="pulse-field-hint">Built in</span>
+              </div>
+            </li>
+          ))}
+          {own.map((space) => {
+            const count = billsInSpace(bills, { kind: "custom", spaceId: space.id }).length;
+            const editing = mode && mode.kind !== "create" && mode.id === space.id ? mode.kind : null;
+            return (
+              <li key={space.id} data-space={space.id}>
+                {editing !== "rename" && (
+                  <div className="pulse-manage-space-row">
+                    <span className="pulse-manage-space-name">{space.name}</span>
+                    {!editing && (
+                      <div className="pulse-manage-space-actions">
+                        <button
+                          type="button"
+                          className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                          aria-label={`Rename ${space.name}`}
+                          disabled={saving}
+                          onClick={() => start({ kind: "rename", id: space.id }, space.name)}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          type="button"
+                          className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                          aria-label={`Archive ${space.name}`}
+                          disabled={saving}
+                          onClick={() => start({ kind: "archive", id: space.id })}
+                        >
+                          Archive
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {editing === "rename" && (
+                  <form noValidate onSubmit={(event) => rename(event, space)}>
+                    <label className="pulse-field">
+                      <span>Space name</span>
+                      <input
+                        className="pulse-input"
+                        name="spaceName"
+                        autoFocus
+                        maxLength={SPACE_NAME_MAX}
+                        autoComplete="off"
+                        value={name}
+                        aria-invalid={error ? true : undefined}
+                        onChange={(event) => setName(event.target.value)}
+                      />
+                    </label>
+                    {error && (
+                      <p className="pulse-field-hint pulse-field-error" role="alert">
+                        {error}
+                      </p>
+                    )}
+                    <div className="pulse-form-actions">
+                      <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={() => back(space.id)}>
+                        Cancel
+                      </button>
+                      <button type="submit" className="pulse-btn pulse-btn-sm pulse-btn-accent" disabled={saving}>
+                        <ActionLabel idle="Save name" busy="Saving…" isBusy={saving} />
+                      </button>
+                    </div>
+                  </form>
+                )}
+                {editing === "archive" && (
+                  <div role="group" aria-label={`Archive ${space.name}?`}>
+                    <p className="pulse-field-hint">
+                      {count === 0
+                        ? "It has no bills. "
+                        : `Its ${count === 1 ? "bill becomes a General bill" : `${count} bills become General bills`}. Due dates, reminders and payment history stay the same. `}
+                      You can’t bring the space back, but you can create a new one with the same name.
+                    </p>
+                    {error && (
+                      <p className="pulse-field-hint pulse-field-error" role="alert">
+                        {error}
+                      </p>
+                    )}
+                    <div className="pulse-form-actions">
+                      <button
+                        type="button"
+                        autoFocus
+                        className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                        onClick={() => back(space.id)}
+                      >
+                        Keep space
+                      </button>
+                      <button
+                        type="button"
+                        className="pulse-btn pulse-btn-sm pulse-btn-danger-outline"
+                        disabled={saving}
+                        onClick={() => archive(space, count)}
+                      >
+                        <ActionLabel idle="Archive space" busy="Archiving…" isBusy={saving} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {mode?.kind === "create" ? (
+          <SpaceNameEditor
+            spaces={own}
+            onCancel={() => back()}
+            onCreated={(space, existed) => {
+              setAnnouncement(existed ? `${space.name} already exists.` : `${space.name} created.`);
+              back();
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            data-create
+            className="pulse-btn pulse-btn-surface"
+            disabled={saving}
+            onClick={() => start({ kind: "create" })}
+          >
+            <PlusIcon size={14} weight="bold" aria-hidden="true" />
+            Create space
+          </button>
+        )}
+        <span className="pulse-sr-only" role="status" aria-live="polite">
+          {announcement}
+        </span>
+      </div>
+    </dialog>
   );
 }
 
