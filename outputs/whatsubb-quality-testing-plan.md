@@ -207,3 +207,6 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 **ยังไม่ได้ตรวจ** การค้นด้วย Tavily และการอ่านหน้าเว็บด้วยโมเดลจริง, เวลาปลุกจริงของ GitHub Actions, Safari บน iPhone จริง, โปรแกรมอ่านหน้าจอจริง
 
 **ข้อจำกัดที่รู้** หน้าเว็บที่ต้องรัน JavaScript อ่านไม่ได้และขึ้นสถานะ `unreadable`, Gmail sync เดิมข้ามอีเมลคืนเงิน จึงตัดการ์ดราคาได้เฉพาะเมื่อมีหลักฐานคืนเงินในฐานข้อมูล, bundle มือถือไม่แสดงส่วนต่างเพราะยังไม่ถามค่าแพ็กเกจมือถือ
+
+<a id="combine-feed-2026-12-23"></a>
+**23 ธันวาคม 2026 · รวม `develop` ที่ `083e46b` (Feed) เข้า `feature/whatsubb-combine`** เปลี่ยน migration ของการหารบิลเป็น `1795881619000` และเพิ่มการทดสอบอัปเกรดจาก schema ของ `develop` กับถอยกลับ [feed-privacy.test.ts](../apps/api/test/integration/feed-privacy.test.ts) ตรวจว่าหมายเลขพร้อมเพย์ ชื่อเพื่อน และยอดของแต่ละคนไม่ไปถึงคำค้น prompt คำตอบ ตาราง หรือ log ของ Feed และการลบข้อมูลล้างทั้งสองฟีเจอร์ ผลในเครื่อง: `test:types`, `build`, `test:unit` 328, `test:bdd` 51 ฉาก, `test:integration` 159, `test:account` 5, `test:e2e` ผ่าน 258 ข้าม 80 ไม่มีข้อที่ล้ม, `bill-spaces.spec.ts` กับ `vehicle-bills.spec.ts` ด้วย `--repeat-each=5` ผ่าน 140 ข้าม 140
