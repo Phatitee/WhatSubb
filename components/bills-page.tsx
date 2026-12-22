@@ -46,11 +46,56 @@ import {
   useSlowWait,
 } from "./loading-ui";
 import { useSignedInPage } from "./use-bill-mutations";
+import { ApiError } from "../lib/tracker-api";
+import { billsInSpace, type Space, type Vehicle } from "../lib/vehicles";
+import { vehiclesApi } from "../lib/vehicles-api";
+import { forgetVehicle, storeVehicle, useVehicles } from "./use-vehicles";
+import {
+  ArchiveVehicleDialog,
+  SpacePicker,
+  VehicleEditorDialog,
+  VehicleHeader,
+  VehiclesView,
+  spaceKey,
+} from "./spaces";
+
+/** The space lives in the URL (?space=vehicles&vehicle=<id>) so Back and refresh keep it. */
+function readSpaceFromUrl(): Space {
+  if (typeof window === "undefined") return { kind: "all" };
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("space") !== "vehicles") return { kind: "all" };
+  const vehicle = params.get("vehicle");
+  return vehicle && /^[0-9a-f-]{36}$/i.test(vehicle) ? { kind: "vehicles", vehicleId: vehicle } : { kind: "vehicles" };
+}
+
+function writeSpaceToUrl(space: Space) {
+  const params = new URLSearchParams(window.location.search);
+  params.delete("space");
+  params.delete("vehicle");
+  if (space.kind === "vehicles") {
+    params.set("space", "vehicles");
+    if (space.vehicleId) params.set("vehicle", space.vehicleId);
+  }
+  const query = params.toString();
+  window.history.pushState(null, "", window.location.pathname + (query ? `?${query}` : "") + window.location.hash);
+}
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export function BillsPageView() {
+  const [space, setSpaceState] = useState<Space>({ kind: "all" });
+  const vehicleState = useVehicles();
+  const vehicles = vehicleState.vehicles;
+  const selectedVehicle: Vehicle | null =
+    space.kind === "vehicles" && space.vehicleId
+      ? (vehicles?.find((v) => v.id === space.vehicleId) ?? null)
+      : null;
+  // + while a vehicle is open starts a bill for that vehicle (the user can still change it).
+  const addContext = useMemo(
+    () => (selectedVehicle && selectedVehicle.archivedAt === null ? { vehicleId: selectedVehicle.id } : undefined),
+    [selectedVehicle],
+  );
   const {
     account,
     mode,
@@ -80,7 +125,34 @@ export function BillsPageView() {
     markPaid,
     undoPayment,
     remove,
-  } = useSignedInPage("confirmation");
+  } = useSignedInPage("confirmation", addContext);
+  const [vehicleNotice, setVehicleNotice] = useState("");
+  const [vehicleBusy, setVehicleBusy] = useState(false);
+  const [editor, setEditor] = useState<{ vehicle: Vehicle | null; trigger: HTMLElement | null } | null>(null);
+  const [archiving, setArchiving] = useState<{ vehicle: Vehicle; trigger: HTMLElement | null } | null>(null);
+
+  useEffect(() => {
+    setSpaceState(readSpaceFromUrl());
+    const onPop = () => setSpaceState(readSpaceFromUrl());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  const setSpace = useCallback((next: Space) => {
+    setSpaceState((current) => {
+      if (spaceKey(current) !== spaceKey(next)) writeSpaceToUrl(next);
+      return next;
+    });
+    setVehicleNotice("");
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const scopedBills = useMemo(() => billsInSpace(bills, space), [bills, space]);
+  const vehicleNames = useMemo(
+    () => new Map((vehicles ?? []).map((v) => [v.id, v.archivedAt ? `${v.name} (archived)` : v.name])),
+    [vehicles],
+  );
+  const showVehicleList = space.kind === "vehicles" && !space.vehicleId;
   const [search, setSearch] = useState("");
   const [currencyFilter, setCurrencyFilter] = useState<"ALL" | Bill["currency"]>("ALL");
   const [categoryFilter, setCategoryFilter] = useState<"all" | BillCategory>("all");
@@ -124,12 +196,12 @@ export function BillsPageView() {
 
   const categoryCounts = useMemo(() => {
     const counts = new Map<BillCategory, number>();
-    for (const bill of bills) {
+    for (const bill of scopedBills) {
       const slug = billCategorySlug(bill);
       counts.set(slug, (counts.get(slug) ?? 0) + 1);
     }
     return counts;
-  }, [bills]);
+  }, [scopedBills]);
 
   const activeCategoryFilter =
     categoryFilter === "all" || categoryCounts.has(categoryFilter)
@@ -143,14 +215,15 @@ export function BillsPageView() {
 
   const filteredBills = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return bills
+    return scopedBills
       .filter((bill) => {
         if (currencyFilter !== "ALL" && bill.currency !== currencyFilter) return false;
         if (activeCategoryFilter !== "all" && billCategorySlug(bill) !== activeCategoryFilter) {
           return false;
         }
         if (query) {
-          const hay = `${bill.name} ${billCategory(bill)} ${cycleLabel(bill)}`.toLowerCase();
+          const vehicleName = bill.vehicleId ? (vehicleNames.get(bill.vehicleId) ?? "") : "";
+          const hay = `${bill.name} ${billCategory(bill)} ${cycleLabel(bill)} ${vehicleName}`.toLowerCase();
           if (!hay.includes(query)) return false;
         }
         return true;
@@ -163,7 +236,7 @@ export function BillsPageView() {
         const dueB = (today ? getNextDueDate(b, today) : b.nextBillingDate) || "9999-12-31";
         return dueA.localeCompare(dueB) || a.name.localeCompare(b.name);
       });
-  }, [bills, currencyFilter, activeCategoryFilter, search, today]);
+  }, [scopedBills, currencyFilter, activeCategoryFilter, search, today, vehicleNames]);
 
   // M08: Fade ONLY newly appearing rows when filtering/searching (never stagger whole list)
   const newlyVisibleIds = useMemo(() => {
@@ -236,6 +309,53 @@ export function BillsPageView() {
     (trigger: HTMLButtonElement) => openForm(null, trigger),
     [openForm],
   );
+  function addBillForVehicle(vehicle: Vehicle, trigger: HTMLButtonElement) {
+    openForm(null, trigger, undefined, { vehicleId: vehicle.id });
+  }
+
+  async function restoreVehicle(vehicle: Vehicle) {
+    if (vehicleBusy) return;
+    setVehicleBusy(true);
+    setVehicleNotice("");
+    try {
+      const restored = await vehiclesApi.restore(vehicle);
+      storeVehicle(restored);
+      setVehicleNotice(`${restored.name} restored.`);
+    } catch (e) {
+      setVehicleNotice(
+        e instanceof ApiError && e.code === "vehicle_name_taken"
+          ? `Rename the active vehicle called ${vehicle.name} first, then restore this one.`
+          : "Couldn’t restore the vehicle. Try again.",
+      );
+      void vehicleState.refresh();
+    } finally {
+      setVehicleBusy(false);
+    }
+  }
+
+  async function deleteVehicle(vehicle: Vehicle) {
+    if (vehicleBusy) return;
+    if (!window.confirm(`Delete ${vehicle.name}? It has no bills, so nothing else changes.`)) return;
+    setVehicleBusy(true);
+    setVehicleNotice("");
+    try {
+      await vehiclesApi.remove(vehicle);
+      forgetVehicle(vehicle.id);
+      setSpace({ kind: "vehicles" });
+      setVehicleNotice(`${vehicle.name} deleted.`);
+    } catch (e) {
+      setVehicleNotice(
+        e instanceof ApiError && e.code === "vehicle_has_bills"
+          ? "This vehicle has bills now, so it can only be archived."
+          : "Couldn’t delete the vehicle. Try again.",
+      );
+      void vehicleState.refresh();
+      void loadAll();
+    } finally {
+      setVehicleBusy(false);
+    }
+  }
+
   const handleLogout = useCallback(() => {
     void logout();
   }, [logout]);
@@ -294,7 +414,9 @@ export function BillsPageView() {
             <p className="pulse-page-sub pulse-tabular">
               {billsLoading
                 ? "Loading recurring items…"
-                : hasActiveFilter
+                : showVehicleList
+                  ? `${(vehicles ?? []).filter((v) => v.archivedAt === null).length} vehicles`
+                  : hasActiveFilter || space.kind === "vehicles"
                   ? `${filteredBills.length} of ${bills.length} recurring ${bills.length === 1 ? "item" : "items"}`
                   : `${bills.length} recurring ${bills.length === 1 ? "item" : "items"}${presentCurrencies.length > 0 ? ` · ${presentCurrencies.join(" & ")}` : ""}`}
             </p>
@@ -319,8 +441,8 @@ export function BillsPageView() {
           <SavedBillNotice bill={savedBill} today={today} updated={Boolean(editing)}
             onView={(entry, trigger) => setSelectedDetail({ entry, trigger })} onEdit={openForm} />
         ) : (
-          <p role="status" className={notice ? "pulse-banner pulse-banner-notice" : "sr"}>
-            {notice}
+          <p role="status" className={notice || vehicleNotice ? "pulse-banner pulse-banner-notice" : "sr"}>
+            {notice || vehicleNotice}
           </p>
         )}
 
@@ -338,6 +460,62 @@ export function BillsPageView() {
           />
         )}
 
+        {!billsError && (
+          <div className="pulse-space-row">
+            <SpacePicker
+              space={space}
+              vehicles={vehicles}
+              bills={bills}
+              onChange={setSpace}
+              onManage={() => setSpace({ kind: "vehicles" })}
+            />
+          </div>
+        )}
+
+        {space.kind === "vehicles" && space.vehicleId && !selectedVehicle && !vehicleState.loading && (
+          <div className="pulse-card pulse-vehicle-empty">
+            <p className="pulse-page-sub">
+              {vehicleState.error ? "Couldn’t load your vehicles." : "This vehicle isn’t available any more."}
+            </p>
+            <button
+              type="button"
+              className="pulse-btn pulse-btn-sm pulse-btn-surface"
+              onClick={() => (vehicleState.error ? void vehicleState.refresh() : setSpace({ kind: "vehicles" }))}
+            >
+              {vehicleState.error ? "Try again" : "Show all vehicles"}
+            </button>
+          </div>
+        )}
+
+        {selectedVehicle && (
+          <VehicleHeader
+            vehicle={selectedVehicle}
+            bills={bills}
+            today={today}
+            busy={busy || stale || vehicleBusy}
+            onBack={() => setSpace({ kind: "vehicles" })}
+            onEdit={(trigger) => setEditor({ vehicle: selectedVehicle, trigger })}
+            onArchive={(trigger) => setArchiving({ vehicle: selectedVehicle, trigger })}
+            onDelete={() => void deleteVehicle(selectedVehicle)}
+            onRestore={() => void restoreVehicle(selectedVehicle)}
+            onAddBill={(trigger) => addBillForVehicle(selectedVehicle, trigger)}
+          />
+        )}
+
+        {showVehicleList && (
+          <VehiclesView
+            vehicles={vehicles}
+            loading={vehicleState.loading}
+            error={vehicleState.error}
+            onRetry={() => void vehicleState.refresh()}
+            bills={bills}
+            today={today}
+            onOpen={(vehicle) => setSpace({ kind: "vehicles", vehicleId: vehicle.id })}
+            onAdd={(trigger) => setEditor({ vehicle: null, trigger })}
+            onRestore={(vehicle) => void restoreVehicle(vehicle)}
+          />
+        )}
+
         {stale && (
           <div style={{ marginBottom: 16 }}>
             <button
@@ -350,7 +528,7 @@ export function BillsPageView() {
           </div>
         )}
 
-        {(billsLoading || bills.length > 0) && !billsError && (
+        {!showVehicleList && (billsLoading || scopedBills.length > 0) && !billsError && (
           <>
             <div className="pulse-toolbar">
               <div className="pulse-search-box">
@@ -403,7 +581,7 @@ export function BillsPageView() {
                   aria-pressed={activeCategoryFilter === "all"}
                   onClick={() => setCategoryFilter("all")}
                 >
-                  All <span className="pulse-filter-count">{bills.length}</span>
+                  All <span className="pulse-filter-count">{scopedBills.length}</span>
                 </button>
                 {[...categoryCounts.entries()].map(([slug, count]) => (
                   <button
@@ -422,7 +600,11 @@ export function BillsPageView() {
           </>
         )}
 
-        <section className="billList pulse-bills-list" aria-label="All bills">
+        {!showVehicleList && (
+        <section
+          className="billList pulse-bills-list"
+          aria-label={selectedVehicle ? `${selectedVehicle.name} bills` : "All bills"}
+        >
           {billsError ? (
             <InlineRetryCard
               message={billsError}
@@ -433,6 +615,21 @@ export function BillsPageView() {
             showBillsSkeleton ? (
               <BillsListSkeleton rows={5} slowWait={slowBillsWait} />
             ) : null
+          ) : bills.length > 0 && scopedBills.length === 0 ? (
+            <div className="pulse-card" style={{ textAlign: "center", padding: "28px 20px" }}>
+              <p className="pulse-page-sub" style={{ margin: "0 0 12px" }}>
+                {selectedVehicle ? `No bills for ${selectedVehicle.name} yet.` : "No vehicle bills yet."}
+              </p>
+              {selectedVehicle && selectedVehicle.archivedAt === null && (
+                <button
+                  type="button"
+                  className="pulse-btn pulse-btn-sm pulse-btn-accent"
+                  onClick={(event) => addBillForVehicle(selectedVehicle, event.currentTarget)}
+                >
+                  Add a bill for {selectedVehicle.name}
+                </button>
+              )}
+            </div>
           ) : bills.length === 0 ? (
             <div className="pulse-card" style={{ textAlign: "center", padding: "32px 20px" }}>
               <p className="pulse-page-sub" style={{ margin: "0 0 14px" }}>
@@ -529,6 +726,9 @@ export function BillsPageView() {
                           : due && !closed
                             ? ` · Due ${billDate(due)}`
                             : ""}
+                        {bill.vehicleId && !selectedVehicle && vehicleNames.get(bill.vehicleId) && (
+                          <span className="pulse-bill-vehicle"> · {vehicleNames.get(bill.vehicleId)}</span>
+                        )}
                       </div>
                     </div>
                   </button>
@@ -594,6 +794,7 @@ export function BillsPageView() {
             })
           )}
         </section>
+        )}
 
         {selectedDetail && activeDetailBill && (
           <BillDetail
@@ -609,6 +810,41 @@ export function BillsPageView() {
           />
         )}
       </main>
+
+      {editor && (
+        <VehicleEditorDialog
+          vehicle={editor.vehicle}
+          trigger={editor.trigger}
+          onClose={() => {
+            setEditor(null);
+            void vehicleState.refresh();
+          }}
+          onSaved={(vehicle, created) => {
+            setVehicleNotice(created ? `${vehicle.name} added.` : "Vehicle details saved.");
+            if (created) setSpace({ kind: "vehicles", vehicleId: vehicle.id });
+          }}
+        />
+      )}
+
+      {archiving && (
+        <ArchiveVehicleDialog
+          vehicle={archiving.vehicle}
+          activeBills={bills.filter(
+            (b) => b.vehicleId === archiving.vehicle.id && (b.status ?? "active") === "active",
+          )}
+          trigger={archiving.trigger}
+          onClose={() => setArchiving(null)}
+          onArchived={(vehicle, cancelled) => {
+            setVehicleNotice(
+              cancelled
+                ? `${vehicle.name} archived. Its bills are marked Cancelled and their history is kept.`
+                : `${vehicle.name} archived. Its bills stay active.`,
+            );
+            if (cancelled) void loadAll();
+          }}
+          onBillsChanged={() => void loadAll()}
+        />
+      )}
 
       {paidBanner && (
         <div

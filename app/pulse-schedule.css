@@ -5755,3 +5755,302 @@ button.pulse-section-link {
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* C-10, C-25: Spaces picker inside Bills, the Vehicles list and one vehicle's page */
+.pulse-space-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.pulse-space-picker {
+  position: relative;
+  max-width: 100%;
+}
+.pulse-space-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  max-width: 100%;
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-essential);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+}
+.pulse-space-trigger:hover {
+  background: var(--bg-subtle);
+}
+.pulse-space-trigger-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+.pulse-space-popover {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(320px, calc(100vw - 32px));
+  padding: 8px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-nav);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pulse-space-search {
+  min-height: 40px;
+}
+.pulse-space-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: min(320px, 50dvh);
+  overflow-y: auto;
+  outline: none;
+}
+.pulse-space-list:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--bg-dark);
+  border-radius: var(--r-sm);
+}
+.pulse-space-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+}
+.pulse-space-option[data-group="child"] {
+  padding-left: 24px;
+}
+.pulse-space-option[data-active] {
+  background: var(--bg-subtle);
+}
+.pulse-space-option[aria-selected="true"] {
+  font-weight: 800;
+}
+.pulse-space-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pulse-space-option-count {
+  color: var(--ink-muted);
+  font-size: 12.5px;
+}
+.pulse-space-empty {
+  padding: 10px;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+.pulse-space-manage {
+  align-self: stretch;
+}
+.pulse-vehicles {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pulse-vehicles-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pulse-vehicles-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+.pulse-vehicle-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  padding: 28px 20px;
+}
+.pulse-vehicle-empty p {
+  margin: 0;
+}
+.pulse-vehicle-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+.pulse-vehicle-card {
+  width: 100%;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 16px;
+  text-align: left;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+  color: var(--ink);
+  cursor: pointer;
+}
+.pulse-vehicle-card:hover {
+  border-color: var(--border-strong);
+}
+.pulse-vehicle-card-name {
+  font-size: 16px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.pulse-vehicle-card-meta,
+.pulse-vehicle-card-next {
+  font-size: 13px;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.pulse-vehicle-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: auto;
+  font-size: 13px;
+  font-weight: 700;
+}
+.pulse-vehicle-archived summary {
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+}
+.pulse-vehicle-archived ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pulse-vehicle-archived li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+}
+.pulse-vehicle-archived-actions {
+  display: flex;
+  gap: 6px;
+}
+.pulse-vehicle-header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.pulse-vehicle-header-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+.pulse-vehicle-header .pulse-detail-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pulse-vehicle-header-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pulse-vehicle-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+}
+.pulse-vehicle-facts div {
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--bg-canvas);
+}
+.pulse-vehicle-facts dt {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+.pulse-vehicle-facts dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.pulse-bill-vehicle {
+  color: var(--ink-secondary);
+}
+.pulse-dialog-narrow {
+  width: min(460px, calc(100vw - 24px));
+}
+.pulse-dialog-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.pulse-archive-bills {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13.5px;
+  color: var(--ink-secondary);
+}
+.pulse-check-label input[type="radio"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--bg-dark);
+  flex-shrink: 0;
+}
+.pulse-fieldset .pulse-check-label {
+  align-items: flex-start;
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pulse-space-popover {
+    animation: pulse-space-in 140ms var(--ease);
+  }
+}
+@keyframes pulse-space-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
