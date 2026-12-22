@@ -100,7 +100,7 @@ test.describe("Vehicle bills (AC01, AC03–AC06, AC11–AC13)", () => {
     const civic = vehicle(1, "Civic");
     await mockApp(page, { vehicles: [civic, vehicle(2, "Jazz")] });
     await page.goto(`/app/bills/?space=vehicles&vehicle=${civic.id}`);
-    const header = page.getByRole("region", { name: "Civic" });
+    const header = page.getByRole("region", { name: "Civic", exact: true });
     await expect(header).toBeVisible();
     await header.getByRole("button", { name: "Add bill" }).click();
     const form = manual(page);
@@ -148,7 +148,7 @@ test.describe("Vehicle bills (AC01, AC03–AC06, AC11–AC13)", () => {
     const dialog = page.getByRole("dialog", { name: "Add vehicle" });
     await dialog.getByLabel("Name", { exact: true }).fill("Scooter");
     await dialog.getByRole("button", { name: "Add vehicle" }).click();
-    await expect(page.getByRole("region", { name: "Scooter" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Scooter", exact: true })).toBeVisible();
   });
 
   test("archiving asks what happens to active bills before it can be confirmed", async ({ page }) => {

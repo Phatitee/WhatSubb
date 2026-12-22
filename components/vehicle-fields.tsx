@@ -139,10 +139,11 @@ export function VehicleFields({
   return (
     <>
       <label className="pulse-field">
-        <span>Related to</span>
+        <span id={`${ids}-related-label`}>Related to</span>
         <select
           className="pulse-select"
           name="relatedTo"
+          aria-labelledby={`${ids}-related-label`}
           value={relatedTo}
           onChange={(event) => onRelatedTo(event.target.value as RelatedTo)}
         >
@@ -154,11 +155,12 @@ export function VehicleFields({
       {relatedTo === "vehicle" && (
         <>
           <label className="pulse-field">
-            <span>Vehicle</span>
+            <span id={`${ids}-vehicle-label`}>Vehicle</span>
             <select
               ref={vehicleSelectRef}
               className="pulse-select"
               name="vehicleId"
+              aria-labelledby={`${ids}-vehicle-label`}
               required
               disabled={loading}
               value={adding ? NEW_VEHICLE : vehicleId}
@@ -184,10 +186,11 @@ export function VehicleFields({
           </label>
 
           <label className="pulse-field">
-            <span>Renewal type</span>
+            <span id={`${ids}-type-label`}>Renewal type</span>
             <select
               className="pulse-select"
               name="vehicleRenewalType"
+              aria-labelledby={`${ids}-type-label`}
               required
               value={renewalType}
               onChange={(event) => onRenewalType(event.target.value as VehicleRenewalType | "")}

@@ -74,9 +74,10 @@ function ReviewVehiclePicker({
     <section className="pulse-card pulse-review-vehicle" aria-label="Related to">
       <div className="pulse-review-row-2">
         <label className="pulse-field" htmlFor={`${idBase}-related`}>
-          <span>Related to (optional)</span>
+          <span id={`${idBase}-related-label`}>Related to (optional)</span>
           <select
             id={`${idBase}-related`}
+            aria-labelledby={`${idBase}-related-label`}
             className="pulse-input"
             value={value.relatedTo}
             onChange={(e) =>
@@ -93,9 +94,10 @@ function ReviewVehiclePicker({
         </label>
         {value.relatedTo === "vehicle" && (
           <label className="pulse-field" htmlFor={`${idBase}-vehicle`}>
-            <span>Vehicle</span>
+            <span id={`${idBase}-vehicle-label`}>Vehicle</span>
             <select
               id={`${idBase}-vehicle`}
+              aria-labelledby={`${idBase}-vehicle-label`}
               className="pulse-input"
               value={value.vehicleId}
               disabled={loading}
@@ -114,9 +116,10 @@ function ReviewVehiclePicker({
       </div>
       {value.relatedTo === "vehicle" && showType && (
         <label className="pulse-field" htmlFor={`${idBase}-renewal-type`}>
-          <span>Renewal type</span>
+          <span id={`${idBase}-renewal-type-label`}>Renewal type</span>
           <select
             id={`${idBase}-renewal-type`}
+            aria-labelledby={`${idBase}-renewal-type-label`}
             className="pulse-input"
             value={value.renewalType}
             onChange={(e) => onChange({ ...value, renewalType: e.target.value as VehicleRenewalType | "" })}
