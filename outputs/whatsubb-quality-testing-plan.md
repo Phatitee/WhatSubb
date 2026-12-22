@@ -181,3 +181,6 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 **Migration** `1795881618000_bill_splits.sql` เพิ่ม `promptpay_profiles`, `bill_splits`, `bill_split_members`, `bill_collections` และ `bill_collection_shares` และเพิ่มชนิดใน CHECK ของ `reminder_jobs` กับ `notifications` ไม่แก้ `subscriptions` และ `payments` UNIQUE `(split_id, due_date)` กันรอบซ้ำ Down migration ลบข้อมูลการหารบิลและหมายเลขพร้อมเพย์ บิลและการจ่ายคงอยู่
 
 **ยังไม่ได้ตรวจ** สแกน QR ด้วยแอปธนาคารไทยอย่างน้อย 2 แอป, แชร์เข้า LINE บน iOS และ Android จริง, Safari, โปรแกรมอ่านหน้าจอจริง
+
+<a id="combine-2026-12-23"></a>
+**23 ธันวาคม 2026 · รวมงาน 3 ชุดบน `feature/whatsubb-combine`** (แก้บั๊ก H1/M1/M2/M3, BDD การจ่าย/เตือน/ค้นพบรายการ, หารบิล) ขัดแย้งเฉพาะแถว `test:bdd` ใน README ผลในเครื่อง: `test:unit` 287, `test:bdd` 47 ฉาก, `test:types`, `build`, `test:integration` 136 (ค่าเริ่มต้น 5 วินาที), `test:account` 5 ผ่านทั้งหมด `test:e2e` ผ่าน 222 ล้ม 2 ข้าม 80 และ `bill-spaces.spec.ts` กับ `vehicle-bills.spec.ts` ด้วย `--repeat-each=5` ผ่าน 140 ข้าม 140 สองข้อที่ล้มคือ `release.spec.ts:202` (UX-40) และ `ux-motion-loading.spec.ts:683` (M04) ซึ่งล้มเป็นครั้งคราวบน `develop` ที่ `6c013c3` ด้วยอาการเดียวกัน
