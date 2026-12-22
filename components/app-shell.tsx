@@ -51,7 +51,7 @@ const AppShellContext = createContext<AppShellContextValue | null>(null);
 function navFromPathname(pathname: string | null): AppNavTab {
   if (!pathname) return "schedule";
   if (pathname.startsWith("/app/bills")) return "bills";
-  if (pathname.startsWith("/app/calendar")) return "calendar";
+  if (pathname.startsWith("/app/feed")) return "feed";
   if (pathname.startsWith("/app/account")) return "account";
   return "schedule";
 }
@@ -126,6 +126,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const currentPath = window.location.pathname;
+    // Feed keeps a position for each of its lists.
+    if (currentPath.startsWith("/app/feed")) return;
     if (!window.location.hash) {
       const saved = readRouteScroll(currentPath);
       if (saved && saved > 0 && window.scrollY === 0) {
