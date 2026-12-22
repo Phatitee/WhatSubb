@@ -1,0 +1,22 @@
+@startuml seq-uc07
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+U -> W : เปิดหน้า Schedule หรือ Calendar
+W -> A : GET /subscriptions
+alt เซสชันใช้งานได้
+  A -> D : อ่านบิลของบัญชี
+  A --> W : 200 รายการบิล
+  W -> W : คำนวณค่าเฉลี่ยต่อเดือน ยอดค้าง\nและพยากรณ์ 12 เดือน แยกสกุลเงิน
+  W --> U : แสดงผล
+else เซสชันหมดอายุ
+  A --> W : 401
+  W --> U : ไปหน้าเข้าสู่ระบบ
+end
+opt โหลดใหม่ไม่สำเร็จแต่มีข้อมูลเดิม
+  W --> U : แสดงข้อมูลเดิมพร้อมเวลา
+end
+@enduml

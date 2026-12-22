@@ -1,0 +1,29 @@
+@startuml seq-uc04
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+U -> W : กด Add bill > Add manually\nเลือกชนิดบิลและกรอกข้อมูล
+U -> W : กด Save bill
+W -> A : POST /review/duplicates
+A -> D : ค้นบิลและรายการรอยืนยันที่คล้ายกัน
+A --> W : ผลการตรวจซ้ำ
+opt พบรายการที่อาจซ้ำ
+  W --> U : แสดงคำเตือน
+  U -> W : กด Save bill อีกครั้ง
+end
+W -> A : POST /subscriptions
+alt ข้อมูลถูกต้อง
+  A -> D : บันทึกบิล วันกำหนดเอง และการเตือน
+  A --> W : 201
+  W --> U : แจ้งว่าบันทึกแล้ว
+else ข้อมูลไม่ถูกต้อง
+  A --> W : 400
+  W --> U : แสดงข้อความ และเก็บแบบฟอร์มไว้
+else กลุ่มบิลที่เลือกถูกเก็บไปแล้ว
+  A --> W : 400 space_unavailable
+  W --> U : ให้เลือกชนิดบิลใหม่
+end
+@enduml

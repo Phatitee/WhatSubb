@@ -1,0 +1,23 @@
+@startuml act-reminder
+!include style.iuml
+start
+:ตัวตั้งเวลาเรียกโปรแกรมส่งอีเมลเตือน;
+:จองงานที่ถึงเวลาส่ง (สูงสุด 50 งาน);
+while (ยังมีงานที่จองไว้?) is (มี)
+  :ตรวจบิลและการตั้งค่าอีกครั้ง;
+  if (ยังต้องเตือน?) then (ไม่)
+    :ตั้งสถานะ cancelled;
+  else (ใช่)
+    :ส่งอีเมลผ่านบริการส่งอีเมล;
+    switch (ผลการส่ง)
+    case (สำเร็จ)
+      :สถานะ sent;
+    case (ผิดพลาด)
+      :สถานะ failed;
+    case (หมดเวลารอ)
+      :สถานะ unknown\n(ไม่ส่งซ้ำ);
+    endswitch
+  endif
+endwhile (หมด)
+stop
+@enduml
