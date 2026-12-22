@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parseMinorUnits, type Bill } from "../../lib/bills";
 import {
   cleanMemberName,
+  maxLeadDays,
   planCollections,
   splitSummary,
   planShares,
@@ -9,6 +10,7 @@ import {
   shareTotals,
   splitEqually,
   splitLike,
+  splitStartsOn,
   thaiPeriod,
   type PlannedShare,
 } from "../../lib/splits";
@@ -216,6 +218,27 @@ describe("which periods to create", () => {
       customDates: [{ month: 1, day: 15, amountInMinorUnits: 10000 }, { month: 7, day: 15, amountInMinorUnits: 20000 }],
     });
     expect(plan("2027-07-13", { bill: custom, startsOn: "2027-07-01" }).create).toEqual([{ dueDate: "2027-07-15", amountInMinorUnits: 20000 }]);
+  });
+
+  it("collecting starts after the previous charge, so only one period is upcoming at a time", () => {
+    expect(maxLeadDays(bill({ cycle: "weekly" }))).toBe(6);
+    expect(maxLeadDays(bill())).toBe(27);
+    expect(maxLeadDays(bill({ cycle: "every_n_months", cycleInterval: 1 }))).toBe(27);
+    expect(maxLeadDays(bill({ cycle: "every_n_months", cycleInterval: 3 }))).toBe(30);
+    expect(maxLeadDays(bill({ cycle: "annual" }))).toBe(30);
+    // The shortest month: a period for 28 Feb is never created on or before 31 Jan.
+    const end = bill({ nextBillingDate: "2027-01-31", billingAnchorDay: 31 });
+    expect(dates(plan("2027-01-31", { bill: end, leadDays: 27 }))).toEqual(["2027-01-31"]);
+    expect(dates(plan("2027-02-01", { bill: end, leadDays: 27 }))).toEqual(["2027-01-31", "2027-02-28"]);
+  });
+
+  it("a new split starts with the next charge, or the last one when none is close", () => {
+    expect(splitStartsOn(bill(), "2027-01-12", 3)).toBe("2027-01-15");
+    expect(splitStartsOn(bill(), "2027-01-01", 3)).toBe("2027-01-01");
+    expect(splitStartsOn(bill({ nextBillingDate: "2027-01-05" }), "2027-01-12", 3)).toBe("2027-01-05");
+    expect(splitStartsOn(bill({ nextBillingDate: "2027-01-05", cycle: "weekly" }), "2027-01-11", 3)).toBe("2027-01-12");
+    const custom = bill({ cycle: "custom_dates", nextBillingDate: "", customDates: [15, 20].map((day) => ({ month: 1, day, amountInMinorUnits: 10000 })) });
+    expect(splitStartsOn(custom, "2027-01-12", 30)).toBe("2027-01-15");
   });
 
   it("creates nothing before the split started or for a bill without a date", () => {

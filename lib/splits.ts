@@ -188,9 +188,19 @@ export function chargesThrough(bill: Bill, today: string, through: string): Plan
   );
 }
 
-/** A new split starts with the charge it can collect for now, not with older ones. */
+/** A new split starts with the next charge, or with the last one when no charge is close. */
 export function splitStartsOn(bill: Bill, today: string, leadDays: number): string {
-  return chargesThrough(bill, today, addDaysIso(today, leadDays)).at(-1)?.dueDate ?? today;
+  const charges = chargesThrough(bill, today, addDaysIso(today, leadDays));
+  return (charges.find((charge) => charge.dueDate >= today) ?? charges.at(-1))?.dueDate ?? today;
+}
+
+/** Collecting starts after the previous charge, so only one period is upcoming at a time. */
+export function maxLeadDays(bill: Pick<Bill, "cycle" | "cycleInterval">): number {
+  if (bill.cycle === "weekly") return 6;
+  const monthly =
+    bill.cycle === "monthly" || bill.cycle === "variable" || bill.cycle === "installments" ||
+    (bill.cycle === "every_n_months" && (bill.cycleInterval ?? 1) === 1);
+  return monthly ? 27 : SPLIT_LEAD_MAX;
 }
 
 /**

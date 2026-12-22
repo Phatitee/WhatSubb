@@ -28,6 +28,7 @@ import {
   cleanMemberName,
   isShareStatus,
   isSplitMode,
+  maxLeadDays,
   planShares,
   splitStartsOn,
   type SplitMode,
@@ -178,6 +179,8 @@ export class SplitsController {
       const existing = await loadSplit(db, account.id, id, true);
       if (existing) this.matchVersion(version, existing);
       requireChargingBill(subscription, today);
+      const maxDays = maxLeadDays(toBill(subscription));
+      if (settings.leadDays > maxDays) throw invalid("split_lead_invalid", `Choose 0 to ${maxDays} days for this bill.`);
       const collections = existing ? await loadCollections(db, account.id, id, existing.id) : [];
       const plan = planShares({
         total: amountToSplit(toBill(subscription), existing, collections, today),
@@ -362,9 +365,9 @@ export class SplitsController {
   }
 
   private matchVersion(header: string | undefined, split: SplitRow) {
-    if (!header) throw new HttpException("If-Match required", 428);
+    // No version also means the other device created the split first, so both get the same code.
     if (header !== '"' + split.version + '"')
-      throw new HttpException({ error: "split_changed", message: "This split was changed. Reload it." }, 412);
+      throw new HttpException({ error: "split_changed", message: "This split was changed. Reload it." }, header ? 412 : 428);
   }
 
   /** Locks the bill, then its split, and runs one change on them. */

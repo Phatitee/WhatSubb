@@ -5,9 +5,9 @@ import { parseMinorUnits, type Bill } from "../lib/bills";
 import {
   MEMBER_NAME_MAX,
   SPLIT_LEAD_DEFAULT,
-  SPLIT_LEAD_MAX,
   SPLIT_MEMBERS_MAX,
   cleanMemberName,
+  maxLeadDays,
   splitEqually,
   type SplitMode,
 } from "../lib/splits";
@@ -28,7 +28,7 @@ export function SplitSetupDialog({
   onSaved,
   onStale,
 }: {
-  bill: Pick<Bill, "id" | "name" | "currency">;
+  bill: Pick<Bill, "id" | "name" | "currency" | "cycle" | "cycleInterval">;
   view: SplitView;
   onClose: () => void;
   onSaved: (view: SplitView, notice: string) => void;
@@ -36,6 +36,7 @@ export function SplitSetupDialog({
 }) {
   const settings = view.settings;
   const total = view.amountToSplit;
+  const maxDays = maxLeadDays(bill);
   const nextKey = useRef(settings?.members.length ?? 1);
   const [rows, setRows] = useState<Row[]>(() =>
     settings?.members.length
@@ -86,7 +87,7 @@ export function SplitSetupDialog({
     if (members.some((member) => !member.name))
       return setError("Enter a display name for each friend, not a phone number or email.");
     const lead = Number(leadDays);
-    if (!/^\d+$/.test(leadDays.trim()) || lead > SPLIT_LEAD_MAX) return setError(`Choose 0 to ${SPLIT_LEAD_MAX} days.`);
+    if (!/^\d+$/.test(leadDays.trim()) || lead > maxDays) return setError(`Choose 0 to ${maxDays} days for this bill.`);
     if (custom) {
       if (parseMinorUnits(owner) === null || members.some((member) => !member.amount))
         return setError("Enter an amount for each friend. Your own amount can be 0.");
@@ -246,7 +247,7 @@ export function SplitSetupDialog({
                 type="number"
                 inputMode="numeric"
                 min={0}
-                max={SPLIT_LEAD_MAX}
+                max={maxDays}
                 aria-label="Days before the charge to start collecting"
                 value={leadDays}
                 onChange={(event) => setLeadDays(event.target.value)}

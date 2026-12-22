@@ -138,7 +138,7 @@ const MESSAGES: Record<string, string> = {
   split_bill_no_date: "Add a billing date to the bill first.",
   split_members_required: "Add at least one friend.",
   split_amount_invalid: "Enter an amount for each friend. Your own amount can be 0.",
-  split_lead_invalid: "Choose 0 to 30 days.",
+  split_lead_invalid: "Choose fewer days than the time between two charges.",
   member_name_invalid: "Use a display name, not a phone number or email.",
   member_name_taken: "Each friend needs a different name.",
   thb_amount_invalid: "Enter the baht amount to collect.",

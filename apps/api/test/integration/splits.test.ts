@@ -488,13 +488,15 @@ describe("splitting a bill with friends", () => {
     const cookie = await signup();
     const bill = await addBill(cookie);
     await newSplit(cookie, bill.id);
-    expect((await putSplit(cookie, bill.id, { members: THREE })).status).toBe(428);
+    expect(await failure(await putSplit(cookie, bill.id, { members: THREE }))).toEqual({ status: 428, error: "split_changed" });
     expect(await failure(await putSplit(cookie, bill.id, { members: THREE }, 9))).toEqual({ status: 412, error: "split_changed" });
     expect(await failure(await putSplit(cookie, bill.id, { members: [] }, 1))).toEqual({ status: 400, error: "split_members_required" });
     expect(await failure(await putSplit(cookie, bill.id, { members: friends("0812345678") }, 1))).toEqual({ status: 400, error: "member_name_invalid" });
     expect(await failure(await putSplit(cookie, bill.id, { members: friends("Nok", "nok") }, 1))).toEqual({ status: 400, error: "member_name_taken" });
     expect(await failure(await putSplit(cookie, bill.id, { leadDays: 31, members: THREE }, 1))).toEqual({ status: 400, error: "split_lead_invalid" });
     expect((await putSplit(cookie, bill.id, { members: [{ name: "Nok", phone: "x" }] }, 1)).status).toBe(400);
+    const weekly = await addBill(cookie, { cycle: "weekly" });
+    expect(await failure(await putSplit(cookie, weekly.id, { leadDays: 7, members: THREE }))).toEqual({ status: 400, error: "split_lead_invalid" });
   });
 
   it("stopping keeps past periods and creates no more; starting again skips the gap", async () => {
@@ -579,6 +581,29 @@ describe("splitting a bill with friends", () => {
     for (const table of ["bill_splits", "bill_split_members", "bill_collections", "bill_collection_shares", "promptpay_profiles"]) {
       expect([table, await count(table)]).toEqual([table, 0]);
     }
+  });
+
+  it("two devices that split the same bill at once make one split", async () => {
+    const cookie = await signup();
+    const bill = await addBill(cookie);
+    const results = await Promise.all([putSplit(cookie, bill.id, { members: THREE }), putSplit(cookie, bill.id, { members: friends("Someone") })]);
+    expect(results.map((res) => res.status).sort()).toEqual([200, 428]);
+    expect((await split(cookie, bill.id)).collections).toHaveLength(1);
+  });
+
+  it("deleting the account removes friends, shares and the PromptPay number", async () => {
+    const cookie = await signup();
+    const bill = await addBill(cookie);
+    const account = await accountOf(bill.id);
+    await newSplit(cookie, bill.id);
+    await json(await savePromptPay(cookie));
+    await pool.query("DELETE FROM accounts WHERE id = $1", [account]);
+    const { rows } = await pool.query(
+      `SELECT (SELECT count(*) FROM bill_split_members WHERE account_id = $1)::int AS friends,
+              (SELECT count(*) FROM bill_collection_shares WHERE account_id = $1)::int AS shares,
+              (SELECT count(*) FROM promptpay_profiles WHERE account_id = $1)::int AS numbers`, [account],
+    );
+    expect(rows).toEqual([{ friends: 0, shares: 0, numbers: 0 }]);
   });
 
   it("plan 19: the migration can be undone without touching bills or payments", async () => {
