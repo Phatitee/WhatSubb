@@ -1,0 +1,39 @@
+name: Feed discovery
+
+# Reads public pages for Feed once a day at 06:00 Asia/Bangkok (23:00 UTC). It does nothing until
+# the repository variable FEED_DISCOVERY_ENABLED is set to true and the three secrets exist.
+# GitHub runs schedules from the default branch only and may start them late.
+on:
+  schedule:
+    - cron: "0 23 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feed-discovery
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    name: Daily discovery
+    if: vars.FEED_DISCOVERY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Run discovery
+        run: npm run feed:run
+        env:
+          FEED_PROVIDER: live
+          FEED_ALLOW_CI: "1"
+          DATABASE_URL: ${{ secrets.FEED_DATABASE_URL }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
