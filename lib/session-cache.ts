@@ -44,6 +44,20 @@ function safeSessionStorage(): Storage | null {
   }
 }
 
+const accountListeners = new Set<() => void>();
+
+/** Called when the verified account becomes known, switches or is cleared. */
+export function onVerifiedAccountChange(listener: () => void): () => void {
+  accountListeners.add(listener);
+  return () => void accountListeners.delete(listener);
+}
+
+function replaceVerifiedAccount(account: AccountProfile | null): void {
+  const changed = (verifiedAccountMemory?.id ?? null) !== (account?.id ?? null);
+  verifiedAccountMemory = account;
+  if (changed) for (const listener of accountListeners) listener();
+}
+
 export function getVerifiedAccount(): AccountProfile | null {
   return verifiedAccountMemory;
 }
@@ -52,11 +66,11 @@ export function setVerifiedAccount(account: AccountProfile): void {
   if (verifiedAccountMemory && verifiedAccountMemory.id !== account.id) {
     clearAccountCache();
   }
-  verifiedAccountMemory = account;
+  replaceVerifiedAccount(account);
 }
 
 export function clearVerifiedAccount(): void {
-  verifiedAccountMemory = null;
+  replaceVerifiedAccount(null);
 }
 
 export function getCachedAccountBills(accountId: string): CachedAccountBills | null {
@@ -177,7 +191,7 @@ export function setCachedReceiptState(
 }
 
 export function clearAccountCache(): void {
-  verifiedAccountMemory = null;
+  replaceVerifiedAccount(null);
   memoryCache = null;
   receiptMemoryCache = null;
   const storage = safeSessionStorage();

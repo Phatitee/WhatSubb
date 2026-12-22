@@ -1,6 +1,7 @@
 // Client for the review queue, notifications, Gmail sync and ignore rules.
 import type { ConfirmationErrors, DiscoveryCycle, DismissReason } from "./discovery";
 import { ApiError } from "./tracker-api";
+import type { VehicleRenewalType } from "./vehicles";
 
 export type CandidateState = "pending" | "approved" | "linked" | "dismissed";
 
@@ -139,6 +140,8 @@ export interface PossibleDuplicate {
 export class ReviewApiError extends ApiError {
   fieldErrors: ConfirmationErrors = {};
   matches: PossibleDuplicate[] = [];
+  /** Where the bill is now, when linking would move it (bill_would_move). */
+  currentPlace?: string;
 }
 
 async function request<T>(path: string, method = "GET", body?: object): Promise<T> {
@@ -150,7 +153,7 @@ async function request<T>(path: string, method = "GET", body?: object): Promise<
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!response.ok) {
-    let payload: { error?: unknown; message?: unknown; errors?: unknown; matches?: unknown } = {};
+    let payload: { error?: unknown; message?: unknown; errors?: unknown; matches?: unknown; currentPlace?: unknown } = {};
     try {
       payload = await response.json();
     } catch {
@@ -159,6 +162,7 @@ async function request<T>(path: string, method = "GET", body?: object): Promise<
     const error = new ReviewApiError(response.status, typeof payload.error === "string" ? payload.error : undefined);
     if (typeof payload.message === "string") error.message = payload.message;
     if (payload.errors && typeof payload.errors === "object") error.fieldErrors = payload.errors as ConfirmationErrors;
+    if (typeof payload.currentPlace === "string") error.currentPlace = payload.currentPlace;
     if (Array.isArray(payload.matches)) error.matches = payload.matches as PossibleDuplicate[];
     throw error;
   }
@@ -204,10 +208,14 @@ export const reviewApi = {
   bulkConfirm: (items: { id: string; version: number }[]) =>
     request<{ results: BulkConfirmResult[] }>("/review/candidates/bulk-confirm", "POST", { items }),
   acceptPrice: (id: string) => request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/confirm`, "POST", {}),
-  link: (id: string, subscriptionId: string, vehicleId?: string) =>
+  link: (
+    id: string,
+    subscriptionId: string,
+    vehicle?: { vehicleId: string; vehicleRenewalType: VehicleRenewalType; moveBill?: boolean },
+  ) =>
     request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/link`, "POST", {
       subscriptionId,
-      ...(vehicleId ? { vehicleId } : {}),
+      ...vehicle,
     }),
   dismiss: (id: string, reason: DismissReason) =>
     request<DecisionResponse>(`/review/candidates/${encodeURIComponent(id)}/dismiss`, "POST", { reason }),

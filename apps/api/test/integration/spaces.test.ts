@@ -238,7 +238,15 @@ describe("Home and custom spaces on bills", () => {
     await app.get(ReceiptOcrService).drain();
     await app.get(DiscoveryService).drain();
     const doc = await json<{ candidateId: string }>(await call(`/documents/${upload.id}`, "GET", undefined, { cookie }));
-    expect((await call(`/review/candidates/${doc.candidateId}/link`, "POST", { subscriptionId: existing.id, vehicleId: car.id }, { cookie })).status).toBe(200);
-    expect(await getBill(cookie, existing.id)).toMatchObject({ vehicleId: car.id, space: null });
+    const link = (extra: object = {}) => call(`/review/candidates/${doc.candidateId}/link`, "POST", {
+      subscriptionId: existing.id, vehicleId: car.id, vehicleRenewalType: "annual_tax", ...extra,
+    }, { cookie });
+    // M3: it is never moved without saying so.
+    const asked = await link();
+    expect(asked.status).toBe(409);
+    expect(await asked.json()).toMatchObject({ error: "bill_would_move", currentPlace: "Home" });
+    expect(await getBill(cookie, existing.id)).toMatchObject({ vehicleId: null, space: "home" });
+    expect((await link({ moveBill: true })).status).toBe(200);
+    expect(await getBill(cookie, existing.id)).toMatchObject({ vehicleId: car.id, vehicleRenewalType: "annual_tax", space: null });
   });
 });

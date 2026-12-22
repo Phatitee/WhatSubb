@@ -32,6 +32,7 @@ import { spacePayload } from "../lib/bill-draft";
 import { useAddFlow, useRegisterManualForm, type BillPreset, type ManualFormAdapter } from "./add-flow-context";
 import type { Starter } from "./bill-form";
 import { reloadSpaces } from "./use-spaces";
+import { reloadVehicles } from "./use-vehicles";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -240,6 +241,9 @@ export function useBillMutations({
       } else if (e instanceof ApiError && e.code === "space_unavailable") {
         setError("That space is no longer available. Choose another bill type and save again.");
         reloadSpaces();
+      } else if (e instanceof ApiError && e.code === "vehicle_unavailable") {
+        setError("That vehicle is no longer available. Choose another vehicle or bill type and save again.");
+        reloadVehicles();
       } else {
         setError("Couldn’t save. Check your connection and try again.");
       }

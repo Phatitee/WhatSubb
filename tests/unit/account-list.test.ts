@@ -61,4 +61,40 @@ describe("Shared account lists (plan 15: late responses)", () => {
     expect(await list.load()).toEqual([civic]);
     expect(pending).toHaveLength(1);
   });
+
+  it("asks for nothing until the account is known, then loads that account's list", async () => {
+    const { list, pending, signInAs } = setup();
+    signInAs(null);
+    expect(await list.load()).toBeNull();
+    expect(await list.load(true)).toBeNull();
+    expect(pending).toHaveLength(0);
+    signInAs("a");
+    const loaded = list.load();
+    pending[0]([civic]);
+    expect(await loaded).toEqual([civic]);
+    expect(list.current()).toEqual([civic]);
+  });
+
+  it("a response that arrives after sign-out is dropped, not turned into an empty list", async () => {
+    const { list, pending, signInAs } = setup();
+    const first = list.load();
+    signInAs(null);
+    pending[0]([civic]);
+    expect(await first).toBeNull();
+    expect(list.current()).toBeNull();
+  });
+
+  it("a failure for the previous account is not reported to the next one", async () => {
+    let fail: (e: Error) => void = () => {};
+    let account = "a";
+    const list = new AccountList<Item>({
+      list: () => new Promise((_, reject) => { fail = reject; }),
+      account: () => account,
+      onChange: () => {},
+    });
+    const first = list.load();
+    account = "b";
+    fail(new Error("offline"));
+    await expect(first).resolves.toBeNull();
+  });
 });

@@ -9,6 +9,14 @@ const source = createAccountList<Vehicle>(VEHICLES_CHANGED_EVENT, vehiclesApi.li
 export const storeVehicle = (vehicle: Vehicle) => source.store(vehicle);
 export const forgetVehicle = (id: string) => source.forget(id);
 
+/** Asks again after the server refused a vehicle, so an archived one leaves every list. */
+export function reloadVehicles() {
+  void source.load(true).then(
+    () => window.dispatchEvent(new Event(VEHICLES_CHANGED_EVENT)),
+    () => {},
+  );
+}
+
 export function useVehicles(enabled = true) {
   const { items, ...state } = useAccountList(source, VEHICLES_CHANGED_EVENT, enabled);
   return { vehicles: items, ...state };

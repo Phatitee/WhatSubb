@@ -182,8 +182,8 @@ export class DiscoveryService {
     return { results };
   }
 
-  link(accountId: string, candidateId: string, subscriptionId: unknown, vehicleId?: unknown): Promise<DecisionResult> {
-    return transaction(this.pool, (db) => linkCandidate(db, accountId, candidateId, subscriptionId, this.now(), vehicleId));
+  link(accountId: string, candidateId: string, subscriptionId: unknown, place?: Parameters<typeof linkCandidate>[5]): Promise<DecisionResult> {
+    return transaction(this.pool, (db) => linkCandidate(db, accountId, candidateId, subscriptionId, this.now(), place));
   }
 
   dismiss(accountId: string, candidateId: string, reason: unknown): Promise<DecisionResult> {
