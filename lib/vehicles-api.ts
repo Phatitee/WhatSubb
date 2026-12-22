@@ -4,10 +4,6 @@ import type { Vehicle } from "./vehicles";
 
 export const VEHICLES_CHANGED_EVENT = "whatsubb:vehicles-changed";
 
-export function announceVehiclesChanged() {
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(VEHICLES_CHANGED_EVENT));
-}
-
 function isVehicle(value: unknown): value is Vehicle {
   const v = value as Partial<Vehicle> | null;
   return (

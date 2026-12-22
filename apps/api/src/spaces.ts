@@ -79,7 +79,8 @@ export async function assertLinkableSpace(db: PoolClient, account: string, space
     "SELECT 1 FROM bill_spaces WHERE account_id=$1 AND id=$2 AND archived_at IS NULL FOR SHARE",
     [account, spaceId],
   );
-  if (!rowCount) throw new BadRequestException("Invalid space");
+  if (!rowCount)
+    throw new BadRequestException({ error: "space_unavailable", message: "Invalid space" });
 }
 
 @Controller("spaces")

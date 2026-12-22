@@ -326,15 +326,24 @@ function useScrollLock(active: boolean) {
   }, [active]);
 }
 
-/** Keeps full-screen steps inside the visible area when the on-screen keyboard opens. */
+/**
+ * Keeps full-screen steps inside the visible area when the on-screen keyboard opens. While the
+ * user has pinched to zoom, the visible area is a part of the page they chose to look at, so
+ * the dialog keeps its size instead of shrinking into it.
+ */
 function useVisualViewportVars(ref: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
     const vv = typeof window !== "undefined" ? window.visualViewport : null;
     const el = ref.current;
     if (!vv || !el) return;
+    let height = 0;
     const sync = () => {
+      if (Math.abs(vv.scale - 1) > 0.01) return;
+      const shrank = height > 0 && vv.height < height - 1;
+      height = vv.height;
       el.style.setProperty("--pulse-vv-height", `${vv.height}px`);
       el.style.setProperty("--pulse-vv-top", `${vv.offsetTop}px`);
+      if (shrank) revealFocusedField(el);
     };
     sync();
     vv.addEventListener("resize", sync);
@@ -344,6 +353,20 @@ function useVisualViewportVars(ref: React.RefObject<HTMLElement | null>) {
       vv.removeEventListener("scroll", sync);
     };
   }, [ref]);
+}
+
+/** Scrolls only the overlay's own body so the focused field is clear of the bar and the footer. */
+function revealFocusedField(dialog: HTMLElement) {
+  const body = dialog.querySelector<HTMLElement>(".pulse-flow-body");
+  const field = document.activeElement;
+  if (!body || !(field instanceof HTMLElement) || !body.contains(field)) return;
+  const foot = body.querySelector<HTMLElement>(".pulse-form-foot");
+  if (foot?.contains(field)) return;
+  const area = body.getBoundingClientRect();
+  const box = field.getBoundingClientRect();
+  const bottom = area.bottom - (foot?.offsetHeight ?? 0) - 12;
+  if (box.bottom > bottom) body.scrollTop += box.bottom - bottom;
+  else if (box.top < area.top + 12) body.scrollTop -= area.top + 12 - box.top;
 }
 
 /** The dock's + button, when the phone layout shows it. */
@@ -461,10 +484,14 @@ function AddBillOverlay({
     if (before !== null) titleRef.current?.focus();
   }, [state.step]);
 
-  // The page's form mounts here a render after the page opened it, so focus the service name
+  // The page's form mounts here a render after the page opened it, so focus its first field
   // once it exists (Add manually, Edit, templates and returning to a draft).
   useEffect(() => {
-    if (state.step === "manual" && adapter.open) adapter.nameInput.current?.focus();
+    if (state.step !== "manual" || !adapter.open) return;
+    // A vehicle bill starts with its vehicle, so it has no name field yet.
+    const first =
+      adapter.nameInput.current ?? dialogRef.current?.querySelector<HTMLElement>("[data-initial-focus]");
+    first?.focus();
   }, [state.step, adapter.open, adapter.formKey, adapter.nameInput]);
 
   const goBack = () => {
@@ -552,7 +579,8 @@ function AddBillOverlay({
               <BillForm
                 key={adapter.formKey}
                 starter={adapter.starter}
-                presetVehicleId={adapter.presetVehicleId}
+                presetChoice={adapter.preset?.choice}
+                presetVehicleId={adapter.preset?.vehicleId}
                 existingBills={adapter.bills}
                 editing={adapter.editing}
                 busy={adapter.busy}

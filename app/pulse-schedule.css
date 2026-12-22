@@ -2207,28 +2207,12 @@
   box-shadow: var(--shadow-card);
 }
 
-.pulse-form-head {
-  margin-bottom: 16px;
-}
-
-.pulse-form-head h2,
-.pulse-form-head h3 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 800;
-  letter-spacing: -0.025em;
-}
-
-.pulse-form-head p {
-  margin: 4px 0 0;
-  font-size: 13.5px;
-  color: var(--ink-secondary);
-}
-
 .pulse-template-row {
   display: flex;
   gap: 8px;
   overflow-x: auto;
+  /* A swipe that reaches the end of the row stops there. */
+  overscroll-behavior-x: contain;
   padding-bottom: 6px;
   margin-bottom: 16px;
   scrollbar-width: none;
@@ -2339,31 +2323,55 @@
   }
 }
 
-.pulse-logo-details {
+.pulse-more {
   border: 1px solid var(--border);
   border-radius: 18px;
-  padding: 12px 14px;
+  padding: 0 14px;
   background: var(--bg-canvas);
 }
 
-.pulse-logo-details summary {
+.pulse-more summary {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 46px;
   font-size: 13.5px;
   font-weight: 700;
   cursor: pointer;
   list-style: none;
 }
 
-.pulse-logo-details summary::-webkit-details-marker {
+.pulse-more summary::-webkit-details-marker {
   display: none;
 }
 
-.pulse-logo-controls {
-  margin-top: 12px;
+.pulse-more-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.pulse-more[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.pulse-more-body {
   display: grid;
-  gap: 12px;
+  gap: 14px;
+  padding: 4px 0 14px;
+}
+
+.pulse-more-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ink-secondary);
 }
 
 .pulse-form-reminders {
@@ -4823,8 +4831,10 @@ button.pulse-section-link {
 .pulse-flow-body {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
+  /* Scrolls up and down only. Pinch to zoom stays available. */
+  overflow: hidden auto;
   overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
   padding: 4px 18px 18px;
   display: flex;
   flex-direction: column;
@@ -4910,22 +4920,8 @@ button.pulse-section-link {
   animation: none;
 }
 
-.pulse-flow .pulse-form-head h2 {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.pulse-flow .pulse-form-head p {
-  margin: 0;
-  color: var(--ink-secondary);
-  font-size: 13.5px;
-}
-
-.pulse-flow .pulse-form-actions {
+/* Cancel and Save, with any error right above them, stay in view while the fields scroll. */
+.pulse-flow .pulse-form-foot {
   position: sticky;
   bottom: -18px;
   margin: 18px -18px -18px;
@@ -4935,8 +4931,28 @@ button.pulse-section-link {
   z-index: 1;
 }
 
+.pulse-flow .pulse-form-foot .pulse-form-actions {
+  margin-top: 0;
+}
+
+.pulse-flow .pulse-form-foot .pulse-banner {
+  margin: 0 0 10px;
+}
+
+.pulse-flow .pulse-form-foot > .pulse-btn {
+  margin-bottom: 10px;
+}
+
 .pulse-flow .pulse-form-actions .pulse-btn {
   flex: 1 1 0;
+}
+
+/* Keyboard focus and validation stop short of the footer. */
+.pulse-flow .pulse-form-card :is(input, select, textarea, summary, button) {
+  scroll-margin-block: 16px 96px;
+}
+.pulse-flow .pulse-form-foot :is(button) {
+  scroll-margin-block: 0;
 }
 
 .pulse-flow-manual[hidden] {
@@ -5006,6 +5022,18 @@ button.pulse-section-link {
 
   .pulse-flow:not([data-step="choose"]) .pulse-flow-body {
     padding-bottom: calc(18px + env(safe-area-inset-bottom));
+  }
+}
+
+/* iOS zooms the whole page into a field whose text is smaller than 16px, which leaves the
+   page wider than the screen and lets it slide sideways. */
+@media (max-width: 959px), (pointer: coarse) {
+  .pulse-app .pulse-input,
+  .pulse-app .pulse-select,
+  .pulse-app .pulse-search-input,
+  .pulse-flow .pulse-input,
+  .pulse-flow .pulse-select {
+    font-size: 16px;
   }
 }
 
@@ -5811,11 +5839,13 @@ button.pulse-section-link {
   min-height: 40px;
 }
 .pulse-space-list {
+  position: relative;
   list-style: none;
   margin: 0;
   padding: 0;
   max-height: min(320px, 50dvh);
   overflow-y: auto;
+  overscroll-behavior: contain;
   outline: none;
 }
 .pulse-space-list:focus-visible {
@@ -5834,9 +5864,6 @@ button.pulse-section-link {
   color: var(--ink);
   cursor: pointer;
 }
-.pulse-space-option[data-group="child"] {
-  padding-left: 24px;
-}
 .pulse-space-option[data-active] {
   background: var(--bg-subtle);
 }
@@ -5850,6 +5877,16 @@ button.pulse-section-link {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.pulse-space-option-check {
+  flex-shrink: 0;
+  visibility: hidden;
+}
+.pulse-space-option-check[data-on] {
+  visibility: visible;
+}
+.pulse-space-option > svg {
+  flex-shrink: 0;
+}
 .pulse-space-option-count {
   color: var(--ink-muted);
   font-size: 12.5px;
@@ -5859,9 +5896,161 @@ button.pulse-section-link {
   color: var(--ink-muted);
   font-size: 13px;
 }
-.pulse-space-manage {
-  align-self: stretch;
+.pulse-space-note {
+  margin: 0;
+  padding: 0 10px;
 }
+.pulse-space-action {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: none;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.pulse-space-action:hover {
+  background: var(--bg-subtle);
+}
+
+/* The bill type control at the top of the bill form */
+.pulse-bill-type {
+  display: grid;
+  /* A long name is cut off instead of widening the form. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  justify-items: start;
+  margin-bottom: 14px;
+}
+.pulse-bill-type > * {
+  max-width: 100%;
+}
+.pulse-space-editor,
+.pulse-bill-type .pulse-space-picker[data-inline] {
+  width: 100%;
+}
+@media (max-width: 959px) {
+  /* On a phone the list opens in the form itself, so it scrolls with it and is never cut off. */
+  .pulse-space-picker[data-inline] .pulse-space-popover {
+    position: static;
+    width: 100%;
+    margin-top: 8px;
+    box-shadow: none;
+  }
+  .pulse-space-picker[data-inline] .pulse-space-list {
+    max-height: min(320px, 40dvh);
+  }
+}
+
+/* Vehicle bills: one row of renewal types, then the suggested name and cycle in one line */
+.pulse-renewal-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.pulse-renewal-types legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.pulse-renewal-chip {
+  position: relative;
+  display: inline-flex;
+}
+.pulse-renewal-chip input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.pulse-renewal-chip span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: var(--r-pill);
+  border: 1.5px solid var(--border-essential);
+  background: var(--bg-surface);
+  font-size: 13px;
+  font-weight: 700;
+}
+.pulse-renewal-chip input:checked + span {
+  background: var(--bg-dark);
+  border-color: var(--bg-dark);
+  color: #fff;
+}
+.pulse-renewal-chip input:focus-visible + span {
+  outline: 3px solid var(--ink-green);
+  outline-offset: 2px;
+}
+.pulse-renewal-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: var(--accent-soft);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.pulse-renewal-summary > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pulse-renewal-summary .pulse-btn {
+  flex-shrink: 0;
+}
+
+/* Manage spaces */
+.pulse-manage-spaces {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.pulse-manage-spaces > li {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+.pulse-manage-space-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pulse-manage-space-row .pulse-btn {
+  padding-inline: 12px;
+}
+.pulse-manage-space-actions {
+  display: flex;
+  gap: 8px;
+}
+.pulse-manage-space-name {
+  flex: 1 1 96px;
+  min-width: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
 .pulse-vehicles {
   display: flex;
   flex-direction: column;

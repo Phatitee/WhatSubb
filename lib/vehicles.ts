@@ -22,19 +22,24 @@ export const VEHICLE_RENEWAL_TYPES = [
 export type VehicleRenewalType = (typeof VEHICLE_RENEWAL_TYPES)[number];
 
 export const VEHICLE_RENEWAL_LABELS: Record<VehicleRenewalType, string> = {
-  annual_tax: "Vehicle tax",
+  annual_tax: "Annual vehicle tax",
   compulsory_insurance: "Compulsory insurance (พ.ร.บ.)",
-  voluntary_insurance: "Car insurance",
+  voluntary_insurance: "Voluntary insurance",
   inspection: "Vehicle inspection (ตรอ.)",
   maintenance: "Scheduled service",
   other: "Other renewal",
 };
 
+/** The types offered for a new bill. Scheduled service stays for bills that already use it. */
+export const NEW_BILL_RENEWAL_TYPES: readonly VehicleRenewalType[] = VEHICLE_RENEWAL_TYPES.filter(
+  (type) => type !== "maintenance",
+);
+
 /** Short label used in suggested bill names, where the full label would be too long. */
 export const VEHICLE_RENEWAL_SHORT_LABELS: Record<VehicleRenewalType, string> = {
-  annual_tax: "Vehicle tax",
+  annual_tax: "Annual vehicle tax",
   compulsory_insurance: "Compulsory insurance",
-  voluntary_insurance: "Car insurance",
+  voluntary_insurance: "Voluntary insurance",
   inspection: "Vehicle inspection",
   maintenance: "Scheduled service",
   other: "Renewal",
@@ -169,20 +174,9 @@ export function vehicleSummary(
   };
 }
 
-/**
- * Name suggested for a vehicle bill, such as "Vehicle tax · Civic". A name the user typed is
- * kept; only an empty name or the previous suggestion is replaced.
- */
-export function suggestVehicleBillName(
-  type: VehicleRenewalType,
-  vehicleName: string,
-  form?: { current: string; lastSuggested: string },
-): string {
-  const suggestion = `${VEHICLE_RENEWAL_SHORT_LABELS[type]} · ${vehicleName.trim()}`.slice(0, 120);
-  if (!form) return suggestion;
-  const current = form.current.trim();
-  if (!current || current === form.lastSuggested.trim()) return suggestion;
-  return form.current;
+/** Name suggested for a vehicle bill, such as "Annual vehicle tax · Civic". */
+export function suggestVehicleBillName(type: VehicleRenewalType, vehicleName: string): string {
+  return `${VEHICLE_RENEWAL_SHORT_LABELS[type]} · ${vehicleName.trim()}`.slice(0, 120);
 }
 
 /** Defaults offered when a renewal type is picked. Never an amount or a date. */

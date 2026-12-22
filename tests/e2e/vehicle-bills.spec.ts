@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { bill, mockApp, vehicle } from "./app-fixtures";
-import { openManualAddBill } from "./add-bill";
+import { chooseBillType, openManualAddBill } from "./add-bill";
 
 // C-10–C-15, C-25: vehicle bills and Spaces in Bills. All data is synthetic.
 // These checks set their own viewport, so one browser project is enough.
@@ -41,14 +41,16 @@ test.describe("Vehicle bills (AC01, AC03–AC06, AC11–AC13)", () => {
       await page.goto("/app/bills/");
       await openManualAddBill(page);
       const form = manual(page);
-      await expect(form.getByLabel("Related to")).toHaveValue("none");
+      await expect(form.getByRole("button", { name: "Bill type: General bill" })).toBeVisible();
+      await expect(form.getByText("Related to")).toHaveCount(0);
       await expect(form.getByLabel("Vehicle", { exact: true })).toHaveCount(0);
       await form.getByLabel("Bill name").fill("Netflix");
       await form.getByLabel(/^Amount per bill/).fill("419");
       await form.getByRole("button", { name: /^Save/ }).click();
       await expect(form).toHaveCount(0);
       expect(posted).toHaveLength(1);
-      expect(posted[0]).toMatchObject({ name: "Netflix", vehicleId: null, vehicleRenewalType: null });
+      expect(posted[0]).toMatchObject({ name: "Netflix", amountInMinorUnits: 41900, vehicleId: null, vehicleRenewalType: null });
+      expect(posted[0]).not.toHaveProperty("space");
     });
   }
 
@@ -61,7 +63,7 @@ test.describe("Vehicle bills (AC01, AC03–AC06, AC11–AC13)", () => {
     const form = manual(page);
     await form.getByLabel(/^Amount per bill/).fill("1155");
     await form.getByLabel("Next billing date").fill("2027-01-20");
-    await form.getByLabel("Related to").selectOption("vehicle");
+    await chooseBillType(form, "Vehicle");
 
     // No vehicle yet, so the small add form opens by itself.
     const name = form.getByLabel("Name", { exact: true });
@@ -73,23 +75,31 @@ test.describe("Vehicle bills (AC01, AC03–AC06, AC11–AC13)", () => {
     await expect(form.getByLabel(/^Amount per bill/)).toHaveValue("1155");
     await expect(form.getByLabel("Next billing date")).toHaveValue("2027-01-20");
 
-    await form.getByLabel("Renewal type").selectOption("annual_tax");
-    await expect(form.getByLabel("Bill name")).toHaveValue("Vehicle tax · Civic");
+    // One set of controls for the type, and no streaming templates.
+    await expect(form.getByRole("group", { name: "Renewal type" }).getByRole("radio")).toHaveCount(5);
+    await expect(form.getByRole("group", { name: "Quick bill templates" })).toHaveCount(0);
+    await form.getByRole("radio", { name: "Annual vehicle tax" }).check();
+    await expect(form.getByText("Annual vehicle tax · Civic · Yearly")).toBeVisible();
+    await expect(form.getByLabel("Bill name")).toHaveCount(0);
+    await form.getByRole("button", { name: "Edit name and billing cycle" }).click();
+    await expect(form.getByLabel("Bill name")).toBeFocused();
+    await expect(form.getByLabel("Bill name")).toHaveValue("Annual vehicle tax · Civic");
     await expect(form.getByLabel("Billing cycle")).toHaveValue("annual");
+    await form.getByText("More options").click();
     await expect(form.getByLabel("Category")).toHaveValue("vehicle");
     await form.getByRole("button", { name: /^Save/ }).click();
     await expect(form).toHaveCount(0);
 
     expect(posted).toHaveLength(1);
     expect(posted[0]).toMatchObject({
-      name: "Vehicle tax · Civic",
+      name: "Annual vehicle tax · Civic",
       amountInMinorUnits: 115500,
       cycle: "annual",
       vehicleRenewalType: "annual_tax",
       nextBillingDate: "2027-01-20",
     });
     // One row in All bills, with the vehicle as a quiet label.
-    const rows = page.locator(".billList article", { hasText: "Vehicle tax · Civic" });
+    const rows = page.locator(".billList article", { hasText: "Annual vehicle tax · Civic" });
     await expect(rows).toHaveCount(1);
     await expect(rows.locator(".pulse-bill-vehicle")).toHaveText(" · Civic");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -105,38 +115,37 @@ test.describe("Vehicle bills (AC01, AC03–AC06, AC11–AC13)", () => {
     await header.getByRole("button", { name: "Add bill" }).click();
     const form = manual(page);
     await expect(form).toBeVisible();
-    await expect(form.getByLabel("Related to")).toHaveValue("vehicle");
+    await expect(form.getByRole("button", { name: "Bill type: Vehicle" })).toBeVisible();
     await expect(form.getByLabel("Vehicle", { exact: true })).toHaveValue(civic.id);
+    await expect(form.getByLabel("Vehicle", { exact: true })).toBeFocused();
+    await form.getByText("More options").click();
     await expect(form.getByLabel("Category")).toHaveValue("vehicle");
   });
 
-  test("the space picker stays usable with 20 vehicles at 320px, by keyboard", async ({ page }) => {
+  test("one vehicle is reached through Vehicles; its link, Back and refresh keep working", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 700 });
     const vehicles = Array.from({ length: 20 }, (_, i) => vehicle(i + 1, `Car ${i + 1}`));
-    await mockApp(page, { vehicles, bills: [linkedBill(1, "Vehicle tax · Car 17", vehicles[16].id, "2027-01-20")] });
+    await mockApp(page, { vehicles, bills: [linkedBill(1, "Annual vehicle tax · Car 17", vehicles[16].id, "2027-01-20")] });
     await page.goto("/app/bills/");
-    const trigger = page.getByRole("button", { name: "Space: All bills" });
-    await trigger.focus();
+    const filter = page.getByRole("button", { name: "Show bills: All Bills" });
+    await filter.focus();
     await page.keyboard.press("Enter");
-    const search = page.getByRole("searchbox", { name: "Find a space" });
-    await expect(search).toBeFocused();
-    await search.fill("Car 17");
+    const list = page.getByRole("listbox", { name: "Bill groups" });
+    await expect(list.getByRole("option")).toHaveCount(3);
+    await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/space=vehicles$/);
+    await page.getByRole("button", { name: /^Car 17/ }).click();
     await expect(page).toHaveURL(new RegExp(`space=vehicles&vehicle=${vehicles[16].id}`));
-    await expect(page.getByRole("button", { name: "Space: Car 17" })).toBeFocused();
+    await expect(page.getByRole("region", { name: "Car 17", exact: true })).toBeVisible();
     await expect(page.locator(".billList article")).toHaveCount(1);
-
-    // Escape closes without changing the space and gives focus back.
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("listbox", { name: "Spaces" })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("listbox", { name: "Spaces" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Space: Car 17" })).toBeFocused();
+    await page.reload();
+    await expect(page.getByRole("region", { name: "Car 17", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-
-    // Back returns to All bills.
     await page.goBack();
-    await expect(page.getByRole("button", { name: "Space: All bills" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Vehicles" })).toBeVisible();
+    await page.goBack();
+    await expect(page.getByRole("button", { name: "Show bills: All Bills" })).toBeVisible();
   });
 
   test("the Vehicles view shows an empty state with a first action", async ({ page }) => {
@@ -157,7 +166,7 @@ test.describe("Vehicle bills (AC01, AC03–AC06, AC11–AC13)", () => {
     const state = await mockApp(page, {
       vehicles: [civic],
       bills: [
-        linkedBill(1, "Vehicle tax · Civic", civic.id, "2027-01-20"),
+        linkedBill(1, "Annual vehicle tax · Civic", civic.id, "2027-01-20"),
         linkedBill(2, "Car insurance · Civic", civic.id, "2027-02-05", { vehicleRenewalType: "voluntary_insurance" }),
       ],
     });
@@ -184,12 +193,12 @@ test.describe("Vehicle bills (AC01, AC03–AC06, AC11–AC13)", () => {
     await openManualAddBill(page);
     const form = manual(page);
     await form.getByLabel(/^Amount per bill/).fill("645.21");
-    await form.getByLabel("Related to").selectOption("vehicle");
+    await chooseBillType(form, "Vehicle");
     await form.getByLabel("Vehicle", { exact: true }).selectOption(civic.id);
-    await form.getByLabel("Renewal type").selectOption("compulsory_insurance");
+    await form.getByRole("radio", { name: /^Compulsory insurance/ }).check();
     await form.getByRole("button", { name: /^Save/ }).click();
     await expect(form.getByRole("alert")).toContainText("Couldn’t save");
-    await expect(form.getByLabel("Bill name")).toHaveValue("Compulsory insurance · Civic");
+    await expect(form.getByText("Compulsory insurance · Civic · Yearly")).toBeVisible();
     await expect(form.getByLabel("Vehicle", { exact: true })).toHaveValue(civic.id);
     await form.getByRole("button", { name: /^Save/ }).click();
     await expect(form).toHaveCount(0);

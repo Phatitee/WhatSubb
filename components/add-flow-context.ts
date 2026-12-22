@@ -1,8 +1,12 @@
 "use client";
 import { createContext, useContext, useLayoutEffect, useEffect, type RefObject } from "react";
+import type { BillChoice } from "../lib/bill-draft";
 import type { Bill } from "../lib/bills";
 import type { TrackerBill } from "../lib/tracker-api";
 import type { Starter } from "./bill-form";
+
+/** What a new bill starts as, from what the page is showing. The user can still change it. */
+export type BillPreset = { choice: BillChoice; vehicleId?: string };
 
 /** The steps of the shared "Add a bill" overlay. */
 export type AddFlowStep = "choose" | "manual" | "scan" | "gmail" | "review";
@@ -18,8 +22,7 @@ export type ManualFormAdapter = {
   formKey: string;
   editing: TrackerBill | null;
   starter?: Starter;
-  /** A new bill starts linked to this vehicle (opened from a vehicle, or + while viewing one). */
-  presetVehicleId?: string;
+  preset?: BillPreset;
   bills: readonly TrackerBill[];
   busy: boolean;
   stale: boolean;

@@ -4,11 +4,11 @@ import { advanceDueDate, isValidStoredBill, type Bill } from "../../lib/bills";
 import { agendaEntries } from "../../lib/dashboard";
 import { validateConfirmationFields } from "../../lib/discovery";
 import {
-  billsInSpace,
   isVehicleRenewalType,
   renewalDefaults,
   suggestVehicleBillName,
 } from "../../lib/vehicles";
+import { billsInSpace } from "../../lib/spaces";
 
 // Rule-level acceptance for vehicle bills. The API checks are in apps/api/test/integration/vehicles.test.ts.
 interface VehicleWorld extends IWorld {

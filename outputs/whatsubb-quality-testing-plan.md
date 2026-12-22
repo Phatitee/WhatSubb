@@ -147,3 +147,20 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 **ยังไม่ได้ตรวจ** การใช้งานบนอุปกรณ์จริง, Safari, โปรแกรมอ่านหน้าจอจริง, OAuth และ OCR ผ่านบริการจริง
 
 **เลื่อนไป** ประเภทรถ cc ปีจดทะเบียน, การเติมยอด พ.ร.บ., การเปิดรายการ ตรอ. ตามอายุรถ, ช่องบริษัทและชั้นประกัน, ตัวกรองรถใน Schedule และ Calendar, ยอดจ่ายจริงรวมต่อรถตามช่วงวัน, C-26
+
+<a id="bill-type-spaces"></a>
+**22 ธันวาคม 2026 · Bill type ใน Add manually และ Spaces ใน Bills** ทำบน `feature/simplify-add-bill-spaces` จาก `develop` ที่ `12ccb64` ตามแผนทดสอบ 21 แถวที่เจ้าของโปรเจกต์อนุมัติ ใช้ข้อมูลสังเคราะห์ทั้งหมด งานนี้ยังไม่มีรหัสใน Feature List
+
+| ชั้น | ไฟล์ | ผลในเครื่อง |
+|---|---|---|
+| Rules | [bill-draft.test.ts](../tests/unit/bill-draft.test.ts) ค่าที่ผู้ใช้พิมพ์แยกจากค่าที่ระบบเสนอเมื่อเปลี่ยนชนิดบิล, [spaces.test.ts](../tests/unit/spaces.test.ts) ชื่อกลุ่มและตัวกรอง, [account-list.test.ts](../tests/unit/account-list.test.ts) คำตอบที่มาช้าหรือมาจากบัญชีอื่น | `npm run test:unit` ผ่าน 227 กรณี |
+| Acceptance | [spaces.feature](../tests/bdd/spaces.feature) บิลอยู่ในกลุ่มเดียวและ All Bills, เปลี่ยนจาก Vehicle เป็น Home แล้วไม่ผูกรถ, ชื่อที่แอปใช้อยู่ | `npm run test:bdd` ผ่าน 16 ฉาก |
+| Database | [spaces.test.ts](../apps/api/test/integration/spaces.test.ts) และ [migrations.test.ts](../apps/api/test/integration/migrations.test.ts) แยกบัญชี, อยู่ได้ที่เดียว, PATCH ที่ไม่ส่ง `space` ไม่เปลี่ยนกลุ่ม, ชื่อซ้ำ, version เก่า, เก็บกลุ่มแล้วบิลและการจ่ายคงอยู่, อัปเกรดและ rollback | `npm run test:integration` ผ่าน 106 กรณี |
+| Browser | [bill-spaces.spec.ts](../tests/e2e/bill-spaces.spec.ts) และ [vehicle-bills.spec.ts](../tests/e2e/vehicle-bills.spec.ts) ที่ 320, 390, 393, 768 และ 1280 px กับ 20 กลุ่มและชื่อยาว, แป้นพิมพ์, แป้นพิมพ์บนจอจำลอง, เลื่อนข้างเฉพาะแถวเทมเพลต, บันทึกล้มแล้วลองใหม่ | `npm run test:e2e` ผ่าน 206 กรณี ข้าม 64 กรณีที่กำหนดให้รันโปรเจกต์เดียว รอบก่อนหน้าที่รันพร้อมชุดอื่น เทสต์จับเฟรม M04/L09 บน mobile ล้มหนึ่งครั้ง รันแยกซ้ำผ่าน 4 จาก 4 |
+| Account | [tracker.test.ts](../tests/account/tracker.test.ts) เว็บจริงกับ API และ PostgreSQL | `npm run test:account` ผ่าน 4 กรณี |
+
+`npm run test:types` และ `npm run build` ผ่าน ชุดที่ใช้ PostgreSQL รันกับ PostgreSQL 16 ในเครื่องผ่าน shim แทน Testcontainers และชุดเบราว์เซอร์ใช้ Chromium 158 จาก npm แทนรุ่นที่ Playwright กำหนด CI จะรันด้วยเครื่องมือปกติอีกครั้ง
+
+**Migration** `1795881617000_bill_spaces.sql` เพิ่มตาราง `bill_spaces` และคอลัมน์ `subscriptions.space_id`, `subscriptions.built_in_space` แบบ nullable ไม่ย้ายบิลเดิม CHECK `subscriptions_one_place` ให้บิลอยู่ได้ที่เดียว FK `(account_id, space_id)` กันการผูกข้ามบัญชี Down migration ลบกลุ่มและการผูก บิลและการจ่ายคงอยู่
+
+**ยังไม่ได้ตรวจ** Safari บน iPhone จริง, เว็บแอปที่ติดตั้งบนหน้าจอโฮม, แป้นพิมพ์บนจอของเครื่องจริง, โปรแกรมอ่านหน้าจอจริง

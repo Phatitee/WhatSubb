@@ -47,11 +47,15 @@ import {
 } from "./loading-ui";
 import { useSignedInPage } from "./use-bill-mutations";
 import { ApiError } from "../lib/tracker-api";
-import { billsInSpace, type Space, type Vehicle } from "../lib/vehicles";
+import type { BillPreset } from "./add-flow-context";
+import { HOME_SPACE, billsInSpace, type Space } from "../lib/spaces";
+import { isUuid, type Vehicle } from "../lib/vehicles";
 import { vehiclesApi } from "../lib/vehicles-api";
+import { useSpaces } from "./use-spaces";
 import { forgetVehicle, storeVehicle, useVehicles } from "./use-vehicles";
 import {
   ArchiveVehicleDialog,
+  ManageSpacesDialog,
   SpacePicker,
   VehicleEditorDialog,
   VehicleHeader,
@@ -59,23 +63,28 @@ import {
   spaceKey,
 } from "./spaces";
 
-/** The space lives in the URL (?space=vehicles&vehicle=<id>) so Back and refresh keep it. */
+/**
+ * The filter lives in the URL so Back and refresh keep it: ?space=vehicles&vehicle=<id>,
+ * ?space=home, or ?space=<id of one of the user's spaces>.
+ */
 function readSpaceFromUrl(): Space {
   if (typeof window === "undefined") return { kind: "all" };
   const params = new URLSearchParams(window.location.search);
-  if (params.get("space") !== "vehicles") return { kind: "all" };
+  const space = params.get("space");
+  if (space === HOME_SPACE) return { kind: "home" };
+  if (isUuid(space)) return { kind: "custom", spaceId: space };
+  if (space !== "vehicles") return { kind: "all" };
   const vehicle = params.get("vehicle");
-  return vehicle && /^[0-9a-f-]{36}$/i.test(vehicle) ? { kind: "vehicles", vehicleId: vehicle } : { kind: "vehicles" };
+  return isUuid(vehicle) ? { kind: "vehicles", vehicleId: vehicle } : { kind: "vehicles" };
 }
 
 function writeSpaceToUrl(space: Space) {
   const params = new URLSearchParams(window.location.search);
   params.delete("space");
   params.delete("vehicle");
-  if (space.kind === "vehicles") {
-    params.set("space", "vehicles");
-    if (space.vehicleId) params.set("vehicle", space.vehicleId);
-  }
+  if (space.kind === "custom") params.set("space", space.spaceId);
+  else if (space.kind !== "all") params.set("space", space.kind);
+  if (space.kind === "vehicles" && space.vehicleId) params.set("vehicle", space.vehicleId);
   const query = params.toString();
   window.history.pushState(null, "", window.location.pathname + (query ? `?${query}` : "") + window.location.hash);
 }
@@ -91,11 +100,18 @@ export function BillsPageView() {
     space.kind === "vehicles" && space.vehicleId
       ? (vehicles?.find((v) => v.id === space.vehicleId) ?? null)
       : null;
-  // + while a vehicle is open starts a bill for that vehicle (the user can still change it).
-  const addContext = useMemo(
-    () => (selectedVehicle && selectedVehicle.archivedAt === null ? { vehicleId: selectedVehicle.id } : undefined),
-    [selectedVehicle],
+  const spaceState = useSpaces();
+  const customSpace =
+    space.kind === "custom" ? (spaceState.spaces?.find((s) => s.id === space.spaceId) ?? null) : null;
+  // + starts a bill in what the page is showing. All Bills is only a filter, so it starts an
+  // ordinary bill. The user can still change it in the form.
+  const presetChoice = space.kind === "vehicles" ? "vehicle" : space.kind === "home" ? HOME_SPACE : customSpace?.id;
+  const presetVehicleId = selectedVehicle && selectedVehicle.archivedAt === null ? selectedVehicle.id : undefined;
+  const addContext = useMemo<BillPreset | undefined>(
+    () => (presetChoice ? { choice: presetChoice, vehicleId: presetVehicleId } : undefined),
+    [presetChoice, presetVehicleId],
   );
+  const groupName = space.kind === "home" ? "Home" : (customSpace?.name ?? null);
   const {
     account,
     mode,
@@ -129,6 +145,7 @@ export function BillsPageView() {
   const [vehicleNotice, setVehicleNotice] = useState("");
   const [vehicleBusy, setVehicleBusy] = useState(false);
   const [editor, setEditor] = useState<{ vehicle: Vehicle | null; trigger: HTMLElement | null } | null>(null);
+  const [managing, setManaging] = useState<{ trigger: HTMLElement | null } | null>(null);
   const [archiving, setArchiving] = useState<{ vehicle: Vehicle; trigger: HTMLElement | null } | null>(null);
 
   useEffect(() => {
@@ -177,7 +194,7 @@ export function BillsPageView() {
     const params = new URLSearchParams(window.location.search);
     if (params.get("add") === "1") {
       openedAddParamRef.current = true;
-      openForm(null, addButton.current);
+      openForm(null, addButton.current, undefined, addContext);
       params.delete("add");
       const nextSearch = params.toString();
       window.history.replaceState(
@@ -186,7 +203,7 @@ export function BillsPageView() {
         window.location.pathname + (nextSearch ? `?${nextSearch}` : "") + window.location.hash,
       );
     }
-  }, [mode, billsLoading, openForm, addButton]);
+  }, [mode, billsLoading, openForm, addButton, addContext]);
 
   const presentCurrencies = useMemo(() => {
     const set = new Set<Bill["currency"]>();
@@ -306,11 +323,11 @@ export function BillsPageView() {
   }
 
   const handleAdd = useCallback(
-    (trigger: HTMLButtonElement) => openForm(null, trigger),
-    [openForm],
+    (trigger: HTMLButtonElement) => openForm(null, trigger, undefined, addContext),
+    [openForm, addContext],
   );
   function addBillForVehicle(vehicle: Vehicle, trigger: HTMLButtonElement) {
-    openForm(null, trigger, undefined, { vehicleId: vehicle.id });
+    openForm(null, trigger, undefined, { choice: "vehicle", vehicleId: vehicle.id });
   }
 
   async function restoreVehicle(vehicle: Vehicle) {
@@ -416,7 +433,7 @@ export function BillsPageView() {
                 ? "Loading recurring items…"
                 : showVehicleList
                   ? `${(vehicles ?? []).filter((v) => v.archivedAt === null).length} vehicles`
-                  : hasActiveFilter || space.kind === "vehicles"
+                  : hasActiveFilter || space.kind !== "all"
                   ? `${filteredBills.length} of ${bills.length} recurring ${bills.length === 1 ? "item" : "items"}`
                   : `${bills.length} recurring ${bills.length === 1 ? "item" : "items"}${presentCurrencies.length > 0 ? ` · ${presentCurrencies.join(" & ")}` : ""}`}
             </p>
@@ -464,10 +481,12 @@ export function BillsPageView() {
           <div className="pulse-space-row">
             <SpacePicker
               space={space}
-              vehicles={vehicles}
+              spaces={spaceState.spaces}
+              loadError={spaceState.error}
+              onRetry={() => void spaceState.refresh()}
               bills={bills}
               onChange={setSpace}
-              onManage={() => setSpace({ kind: "vehicles" })}
+              onManage={(trigger) => setManaging({ trigger })}
             />
           </div>
         )}
@@ -483,6 +502,21 @@ export function BillsPageView() {
               onClick={() => (vehicleState.error ? void vehicleState.refresh() : setSpace({ kind: "vehicles" }))}
             >
               {vehicleState.error ? "Try again" : "Show all vehicles"}
+            </button>
+          </div>
+        )}
+
+        {space.kind === "custom" && !customSpace && !spaceState.loading && (
+          <div className="pulse-card pulse-vehicle-empty">
+            <p className="pulse-page-sub">
+              {spaceState.error ? "Couldn’t load your spaces." : "This space isn’t available any more. Its bills are in All Bills."}
+            </p>
+            <button
+              type="button"
+              className="pulse-btn pulse-btn-sm pulse-btn-surface"
+              onClick={() => (spaceState.error ? void spaceState.refresh() : setSpace({ kind: "all" }))}
+            >
+              {spaceState.error ? "Try again" : "Show all bills"}
             </button>
           </div>
         )}
@@ -600,10 +634,10 @@ export function BillsPageView() {
           </>
         )}
 
-        {!showVehicleList && (
+        {!showVehicleList && (space.kind !== "custom" || customSpace) && (
         <section
           className="billList pulse-bills-list"
-          aria-label={selectedVehicle ? `${selectedVehicle.name} bills` : "All bills"}
+          aria-label={selectedVehicle ? `${selectedVehicle.name} bills` : groupName ? `${groupName} bills` : "All bills"}
         >
           {billsError ? (
             <InlineRetryCard
@@ -615,10 +649,16 @@ export function BillsPageView() {
             showBillsSkeleton ? (
               <BillsListSkeleton rows={5} slowWait={slowBillsWait} />
             ) : null
-          ) : bills.length > 0 && scopedBills.length === 0 ? (
+          ) : space.kind !== "all" && scopedBills.length === 0 ? (
             <div className="pulse-card" style={{ textAlign: "center", padding: "28px 20px" }}>
               <p className="pulse-page-sub" style={{ margin: "0 0 12px" }}>
-                {selectedVehicle ? `No bills for ${selectedVehicle.name} yet.` : "No vehicle bills yet."}
+                {selectedVehicle
+                  ? `No bills for ${selectedVehicle.name} yet.`
+                  : space.kind === "home"
+                    ? "Keep rent, electricity, water and internet together here."
+                    : groupName
+                      ? `No bills in ${groupName} yet.`
+                      : "No vehicle bills yet."}
               </p>
               {selectedVehicle && selectedVehicle.archivedAt === null && (
                 <button
@@ -627,6 +667,16 @@ export function BillsPageView() {
                   onClick={(event) => addBillForVehicle(selectedVehicle, event.currentTarget)}
                 >
                   Add a bill for {selectedVehicle.name}
+                </button>
+              )}
+              {groupName && (
+                <button
+                  type="button"
+                  className="pulse-btn pulse-btn-sm pulse-btn-accent"
+                  disabled={busy || stale}
+                  onClick={(event) => handleAdd(event.currentTarget)}
+                >
+                  Add bill to {groupName}
                 </button>
               )}
             </div>
@@ -822,6 +872,27 @@ export function BillsPageView() {
           onSaved={(vehicle, created) => {
             setVehicleNotice(created ? `${vehicle.name} added.` : "Vehicle details saved.");
             if (created) setSpace({ kind: "vehicles", vehicleId: vehicle.id });
+          }}
+        />
+      )}
+
+      {managing && (
+        <ManageSpacesDialog
+          spaces={spaceState.spaces}
+          loading={spaceState.loading}
+          loadError={spaceState.error}
+          onRetry={() => void spaceState.refresh()}
+          bills={bills}
+          trigger={managing.trigger}
+          onClose={() => setManaging(null)}
+          onArchived={(archived, count) => {
+            if (space.kind === "custom" && space.spaceId === archived.id) setSpace({ kind: "all" });
+            setVehicleNotice(
+              count > 0
+                ? `${archived.name} archived. Its ${count === 1 ? "bill is" : "bills are"} in All Bills with their history.`
+                : `${archived.name} archived.`,
+            );
+            void loadAll();
           }}
         />
       )}
