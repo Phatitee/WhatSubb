@@ -17,7 +17,7 @@ async function mockSignedIn(page: Page) {
   await page.route("**/api/v1/receipt-ocr/consent", route => route.fulfill({ json: { ocrConsentAccepted: true } }));
 }
 
-const TABS = ["Schedule", "Bills", "Calendar", "Account"];
+const TABS = ["Schedule", "Bills", "Feed", "Account"];
 
 test.describe("Mobile dock with icon tabs and a center Add bill button", () => {
   test("shows four icon-only tabs and a centered + inside 320px", async ({ page }) => {
@@ -38,22 +38,22 @@ test.describe("Mobile dock with icon tabs and a center Add bill button", () => {
     }
     await expect(dock.getByRole("link", { name: "Bills" })).toHaveAttribute("aria-current", "page");
 
-    // The + sits between Bills and Calendar, centered in the dock, and the header Add bill is gone
+    // The + sits between Bills and Feed, centered in the dock, and the header Add bill is gone
     const dockBox = (await dock.boundingBox())!;
     const addBox = (await add.boundingBox())!;
     const billsBox = (await dock.getByRole("link", { name: "Bills" }).boundingBox())!;
-    const calendarBox = (await dock.getByRole("link", { name: "Calendar" }).boundingBox())!;
+    const feedBox = (await dock.getByRole("link", { name: "Feed" }).boundingBox())!;
     expect(Math.abs(addBox.x + addBox.width / 2 - (dockBox.x + dockBox.width / 2))).toBeLessThanOrEqual(2);
     expect(billsBox.x + billsBox.width).toBeLessThanOrEqual(addBox.x);
-    expect(addBox.x + addBox.width).toBeLessThanOrEqual(calendarBox.x);
+    expect(addBox.x + addBox.width).toBeLessThanOrEqual(feedBox.x);
     expect(addBox.width).toBeGreaterThanOrEqual(44);
     await expect(page.locator(".pulse-header-actions .pulse-add-cta")).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 
     // Icon tabs still navigate
-    await dock.getByRole("link", { name: "Calendar" }).click();
-    await expect(page).toHaveURL(/\/app\/calendar\/$/);
-    await expect(dock.getByRole("link", { name: "Calendar" })).toHaveAttribute("aria-current", "page");
+    await dock.getByRole("link", { name: "Feed" }).click();
+    await expect(page).toHaveURL(/\/app\/feed\/$/);
+    await expect(dock.getByRole("link", { name: "Feed" })).toHaveAttribute("aria-current", "page");
   });
 
   test("+ opens a compact menu just above it, which Escape, the + and an outside tap dismiss", async ({ page }) => {
@@ -134,8 +134,8 @@ test.describe("Mobile dock with icon tabs and a center Add bill button", () => {
     await expect(menu).toHaveCount(0);
 
     // Tabs stay where they were and still navigate after the menu closes
-    await dock.getByRole("link", { name: "Calendar" }).click();
-    await expect(page).toHaveURL(/\/app\/calendar\/$/);
+    await dock.getByRole("link", { name: "Feed" }).click();
+    await expect(page).toHaveURL(/\/app\/feed\/$/);
     await expect(menu).toHaveCount(0);
   });
 

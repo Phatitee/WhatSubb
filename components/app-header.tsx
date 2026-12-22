@@ -15,6 +15,7 @@ import {
   HouseSimpleIcon,
   DownloadSimpleIcon,
   ListBulletsIcon,
+  NewspaperIcon,
   PlusIcon,
   SignOutIcon,
   UserCircleIcon,
@@ -28,12 +29,12 @@ import { useInstallGuide } from "./install-guide";
 import { PulseBrand } from "./pulse-brand";
 import { NotificationBell } from "./review-center";
 
-export type AppNavTab = "schedule" | "bills" | "calendar" | "account";
+export type AppNavTab = "schedule" | "bills" | "feed" | "account";
 
 const NAV_ITEMS: { key: AppNavTab; label: string; href: string; icon: Icon }[] = [
   { key: "schedule", label: "Schedule", href: "/app/", icon: HouseSimpleIcon },
   { key: "bills", label: "Bills", href: "/app/bills/", icon: ListBulletsIcon },
-  { key: "calendar", label: "Calendar", href: "/app/calendar/", icon: CalendarBlankIcon },
+  { key: "feed", label: "Feed", href: "/app/feed/", icon: NewspaperIcon },
   { key: "account", label: "Account", href: "/app/account/", icon: UserCircleIcon },
 ];
 
@@ -237,7 +238,7 @@ export function AppHeader({
     <>
       <header className="pulse-header">
         <a className="skip-link" href="#main">
-          Skip to bills
+          {activeNav === "feed" ? "Skip to Feed" : "Skip to bills"}
         </a>
         <div className="pulse-header-inner">
           <PulseBrand href="/app/" label="WhatSubb home" />

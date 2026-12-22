@@ -6,6 +6,8 @@ import { NestFactory } from "@nestjs/core";
 import express, { type Request, type Response, type NextFunction } from "express";
 import { DiscoveryController } from "./discovery/discovery-controller";
 import { DiscoveryService } from "./discovery/discovery-service";
+import { FeedController } from "./feed/feed-controller";
+import { FeedService } from "./feed/feed-service";
 import { Identity, IdentityController } from "./identity";
 import { LogoService, LogosController } from "./logos";
 import { PaymentsController } from "./payments";
@@ -32,12 +34,14 @@ export async function createApi(options: ApiOptions, serveWeb = false) {
       DiscoveryController,
       VehiclesController,
       SpacesController,
+      FeedController,
     ],
     providers: [
       Identity,
       LogoService,
       ReceiptOcrService,
       DiscoveryService,
+      FeedService,
       { provide: API_OPTIONS, useValue: options },
     ],
   })

@@ -1203,7 +1203,7 @@
   border: 0;
 }
 
-/* Schedule header: heading, arrows, Today and Calendar stay on one row at a fixed height,
+/* Schedule header: heading, arrows and Today stay on one row at a fixed height,
    whatever the range label says, so the date strip below never moves. */
 .pulse-schedule-head {
   flex-wrap: nowrap;
@@ -1225,30 +1225,6 @@
 .pulse-schedule-head .pulse-week-controls {
   flex: 0 0 auto;
   flex-wrap: nowrap;
-}
-
-.pulse-schedule-calendar-link {
-  min-height: 40px;
-}
-
-.pulse-schedule-calendar-icon {
-  display: none;
-}
-
-/* Narrow phones: Calendar becomes an icon; its name stays in aria-label. */
-@media (max-width: 420px) {
-  .pulse-schedule-calendar-link {
-    justify-content: center;
-    min-width: 40px;
-    text-decoration: none;
-  }
-  .pulse-schedule-calendar-icon {
-    display: block;
-  }
-  .pulse-schedule-calendar-text,
-  .pulse-schedule-calendar-arrow {
-    display: none;
-  }
 }
 
 /* 7-Day Horizontal Week Chip Strip */

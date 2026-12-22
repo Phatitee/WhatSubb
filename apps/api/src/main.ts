@@ -2,6 +2,9 @@ import { Pool } from "pg";
 import { createApi } from "./api";
 import { discoveryOptionsFromEnv } from "./discovery/config";
 import { DiscoveryService } from "./discovery/discovery-service";
+import { feedProvidersFromEnv } from "./feed/adapters";
+import { feedConfigFromEnv, feedRunDate } from "./feed/config";
+import { runFeedDiscovery } from "./feed/discovery";
 import { ReceiptOcrService } from "./receipts/receipt-service";
 import { mailerFromEnv } from "./mail";
 import { receiptOptionsFromEnv } from "./receipts/config";
@@ -93,10 +96,38 @@ async function main() {
     discoveryTimer.unref();
   }
 
+  // Optional daily Feed discovery in this process, for hosts that stay awake. It runs once after
+  // FEED_RUN_AT; the run key keeps a restart or a second process from repeating it.
+  let feedTimer: NodeJS.Timeout | undefined;
+  if (process.env.FEED_SCHEDULER_ENABLED === "1") {
+    const feedConfig = feedConfigFromEnv();
+    const feedProviders = feedProvidersFromEnv();
+    let feedBusy = false;
+    let finishedDate = "";
+    const feedPass = async () => {
+      const run = feedRunDate(new Date(), feedConfig);
+      if (feedBusy || !run.due || run.date === finishedDate) return;
+      feedBusy = true;
+      try {
+        const summary = await runFeedDiscovery(pool, feedProviders, feedConfig, { logger: (record) => console.info(JSON.stringify(record)) });
+        // Anything partial or failed gets another try on a later pass, up to FEED_MAX_ATTEMPTS.
+        if (summary.services.every((s) => s.status === "succeeded" || s.status === "skipped")) finishedDate = run.date;
+      } catch (error) {
+        console.error("feed discovery failed:", error instanceof Error ? error.name : "unknown");
+      } finally {
+        feedBusy = false;
+      }
+    };
+    feedTimer = setInterval(() => void feedPass(), 10 * 60_000);
+    feedTimer.unref();
+    void feedPass();
+  }
+
   for (const signal of ["SIGTERM", "SIGINT"])
     process.once(signal, async () => {
       if (reminderTimer) clearInterval(reminderTimer);
       if (discoveryTimer) clearInterval(discoveryTimer);
+      if (feedTimer) clearInterval(feedTimer);
       await app.close();
       await pool.end();
       mailer.close();
