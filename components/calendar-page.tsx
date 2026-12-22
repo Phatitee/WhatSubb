@@ -151,7 +151,7 @@ export function CalendarPageView() {
     const url = new URL(window.location.href);
     url.searchParams.set("month", effectiveMonth);
     url.searchParams.set("date", effectiveSelectedDate);
-    window.history.replaceState(window.history.state, "", url);
+    window.history.replaceState(null, "", url);
   }, [effectiveMonth, effectiveSelectedDate]);
 
   const selectedDayEntries = useMemo(

@@ -41,6 +41,7 @@ All routes below are under `/api/v1`. Requests that change data must send an `Or
 - **Payments (C-08)**. Use `GET/POST /subscriptions/:id/payments` to list or record payments. `POST /subscriptions/:id/payments/undo` or `DELETE /subscriptions/:id/payments/:paymentId` undoes the latest payment. Advancing a bill preserves its anchor day when a month is shorter.
 - **Reminders (C-20, C-21)**. Use `GET/PUT /subscriptions/:id/reminders` to view or set `remindersEnabled` and `reminderOffsets`. The default reminder is three days before the charge at 09:00 in the account's time zone.
 - **Bill logos**. Bills support `si:<slug>`, `domain:<host>`, or a default logo. The signed-in `GET /logos?domain=<host>` route fetches and caches approved image types over HTTPS.
+- **Feed (O-07, O-08)**. `GET /feed` lists stored stories and offers by `tab` (`for_you`, `explore`, `saved`) and `filter`. `/feed/items/:id` returns one, and its `/saved` and `/hidden` routes take `PUT` and `DELETE`. `GET/PATCH /feed/preferences` holds the optional answers in Feed settings, `PUT /feed/plans/:subscriptionId` records a confirmed plan, and `DELETE /feed/hidden` brings hidden cards back. `POST /feed/scenarios/preview` calculates a What if and writes nothing. No route searches the web or calls a model.
 - **Receipt attachments and review (C-28–C-32)**. Use `/documents` to upload, view, extract, or delete JPEG, PNG, and PDF files up to 10 MB. Use `/receipt-address` to manage the account's forwarding address and `/inbound/deliveries` to see delivery status. Scans run in the background. Each result becomes a Pending Review card under `/review/candidates`, where it can be confirmed, edited and confirmed, linked to an existing subscription, dismissed, or left for later. `/review/summary` feeds the bell badge and dashboard banner. `/receipts/metrics` reports corrections made during review.
 
 ### Receipt forwarding and OCR
@@ -79,6 +80,25 @@ A live eval uses installed Chromium to render synthetic documents. Configure the
 
 The worker uses the same database and mail settings as the API. Set `MAIL_OUTBOX_DIR` for local testing.
 
+### Run Feed discovery
+
+Feed shows stories and offers that a daily job stored earlier. The job reads the official pages in [the source registry](apps/api/src/feed/sources.ts), searches for new public links with Tavily, and asks an OpenRouter model to extract facts. A price or date is published only when its quote is on the page. Conflicts and anything without evidence wait for a person. Account data never enters a search or a prompt.
+
+| Setting | Use |
+|---|---|
+| `FEED_PROVIDER` | `live`, or `fixture` for fictional services in development. The job refuses to run when it is unset, and refuses `fixture` in production |
+| `TAVILY_API_KEY`, `OPENROUTER_API_KEY` | Required for `live` |
+| `FEED_MODEL` | Defaults to `google/gemini-3.5-flash-lite` |
+| `FEED_RUN_AT`, `FEED_TIME_ZONE` | Default `06:00` in `Asia/Bangkok` |
+| `FEED_MAX_SEARCHES`, `FEED_MAX_FETCHES`, `FEED_MAX_MODEL_CALLS`, `FEED_MAX_ATTEMPTS` | Default 10, 40, and 25 a day, and 3 tries a step |
+| `FEED_SCHEDULER_ENABLED=1` | Runs the job inside the API. Use it only on a host that stays awake |
+
+- `npm run feed:run` runs today's job once. A second run on the same day does nothing. Add `-- --force` to run before `FEED_RUN_AT`.
+- `npm run feed:review` lists what is waiting. Add `-- approve <id>` or `-- reject <id>` to decide.
+- To see Feed locally, run `npm run db:migrate`, then `FEED_PROVIDER=fixture npm run feed:run -- --force`. Fixture cards carry a Sample badge.
+
+In production, [the Feed discovery workflow](.github/workflows/feed-discovery.yml) runs at 23:00 UTC and stays off until the owner turns it on: add the secrets `FEED_DATABASE_URL`, `TAVILY_API_KEY`, and `OPENROUTER_API_KEY`, then set the repository variable `FEED_DISCOVERY_ENABLED` to `true`. GitHub runs schedules from the default branch only and may start them late.
+
 ## Deploy to production
 
 Deployments come from `main` after the Quality checks pass. The web build goes to Cloudflare Pages, the API runs on Render, and the Pages Function forwards `/api/*` to the API.
@@ -109,7 +129,7 @@ Run `npx playwright install chromium` and `npm run build` before the browser sui
 | Command | Coverage |
 |---|---|
 | `npm run test:unit` | Billing rules, money, dashboard calculations, and shared logic |
-| `npm run test:bdd` | Executable tracker, authentication, and receipt OCR scenarios |
+| `npm run test:bdd` | Executable tracker, authentication, receipt OCR, vehicle, Spaces, and Feed scenarios |
 | `npm run eval:receipts -- --provider=fake` | Field accuracy, correct-empty rate, and simulated correction rate for synthetic Thai and English documents |
 | `npm run test:types` | TypeScript checks |
 | `npm run build` | Static production build |

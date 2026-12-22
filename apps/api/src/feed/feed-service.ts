@@ -130,7 +130,7 @@ function conditionsOf(o: OfferRow): string[] {
   const conditions: string[] = [];
   if (o.newSubscribersOnly) conditions.push("New members only");
   if (o.studentOnly) conditions.push("Students only");
-  if (o.providerKey) conditions.push(`${providerName(o.providerKey)}${o.providerPlans.length ? ` ${o.providerPlans.join(" or ")}` : ""} customers`);
+  if (o.providerKey) conditions.push(`${providerName(o.providerKey)} customers${o.providerPlans.length ? ` (${o.providerPlans.join(" or ")})` : ""}`);
   if (o.contractMonths) conditions.push(`${o.contractMonths}-month contract`);
   return conditions;
 }
@@ -836,6 +836,7 @@ export class FeedService {
     if (monthly === 0) return "The monthly cost is the same.";
     if (monthly < 0) return `This costs about ${amount} more a month than you pay now${fees}.`;
     if (a.benefits?.downgrade) return `This costs about ${amount} less a month${fees}, and you would give something up.`;
+    if (!a.samePlan && !a.benefits) return `This costs about ${amount} less a month than your bill${fees}. Confirm your plan to compare what you get.`;
     return `Estimated ${amount} less a month${fees}.`;
   }
 

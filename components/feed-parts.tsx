@@ -3,8 +3,8 @@ import type { FeedItem, FeedItemType } from "../lib/feed-view";
 import { billDate } from "./bill-dashboard";
 
 export const TYPE_LABEL: Record<FeedItemType, string> = {
-  bill_increase: "Your bill increased",
-  official_price: "Announced price change",
+  bill_increase: "Price change",
+  official_price: "Price announcement",
   plan_change: "Plan change",
   news: "Subscription news",
   included_benefit: "Hidden benefit",

@@ -247,7 +247,7 @@ describe("Feed", () => {
       // Another provider clears the old plan and price and takes the bundle out of For You.
       expect(await settings(cookie, { internetProvider: "trueonline" })).toMatchObject({ internetPlan: null, internetMonthlyMinor: null });
       expect(card(await feed(cookie))).toBeUndefined();
-      expect(card(await feed(cookie, "?tab=explore"))).toMatchObject({ match: null, conditions: ["Nimbus Fibre Home 500 customers", "12-month contract"] });
+      expect(card(await feed(cookie, "?tab=explore"))).toMatchObject({ match: null, conditions: ["Nimbus Fibre customers (Home 500)", "12-month contract"] });
     });
 
     it("shows a possible overlap until the plan is confirmed", async () => {

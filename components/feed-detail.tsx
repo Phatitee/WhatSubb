@@ -31,6 +31,18 @@ export function FeedScreenFrame({ title, eyebrow, onBack, children }: { title: s
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
     heading.current?.focus({ preventScroll: true });
   }, [title]);
+  const back = useRef(onBack);
+  back.current = onBack;
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      // A dialog gets Escape first, and a form keeps what is being typed.
+      if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+      if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
+      back.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   return (
     <div className="pulse-feed-screen">
       <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface pulse-feed-back" onClick={onBack}>
@@ -146,7 +158,7 @@ export function FeedDetailView({
       {item.benefits && item.benefits.differences.length > 0 && (
         <section className="pulse-feed-section">
           <h2>What is different</h2>
-          {item.benefits.downgrade && <p className="pulse-feed-note" data-tone="warn">You would give something up. This is not the same plan for less.</p>}
+          {item.benefits.downgrade && <p className="pulse-feed-note" data-tone="warn">{offer ? "You would give something up. This is not the same plan for less." : "This plan gives you less than before."}</p>}
           <table className="pulse-feed-table">
             <thead><tr><th scope="col">Benefit</th><th scope="col">{offer ? "Your plan" : "Before"}</th><th scope="col">{offer ? "This plan" : "After"}</th></tr></thead>
             <tbody>
@@ -175,6 +187,7 @@ export function FeedDetailView({
           <p>Opens {offer.seller}. WhatSubb never signs up, switches or cancels for you.</p>
         </div>
       )}
+      {offer && !offer.url && <button type="button" className="pulse-btn pulse-btn-surface" disabled>View offer</button>}
       {offer && item.bill && !expired && !offer.provider && (
         <button type="button" className="pulse-btn pulse-btn-surface" onClick={() => onOpen({ kind: "scenario", billId: item.bill!.id, offerId: item.id })}>
           Simulate savings
@@ -287,7 +300,7 @@ function ComparisonSection({ item, offer, comparison }: { item: FeedItemDetail; 
             <tr><th scope="row">You pay now</th><td>{billMoney(comparison.currentMonthly, currency)}</td></tr>
           )}
           <tr>
-            <th scope="row">{included ? `Included with ${offer.provider?.name ?? "your plan"}` : offer.plan ?? "This offer"}{offer.promo ? " after the promotion" : ""}</th>
+            <th scope="row">{included ? `Included with ${offer.provider?.name ?? "your plan"}` : `${item.service.name} ${offer.plan ?? "offer"}${offer.provider ? ` with ${offer.provider.name}` : ""}`}{offer.promo ? " after the promotion" : ""}</th>
             <td>{comparison.monthlyEquivalent === null ? "Not stated" : billMoney(comparison.monthlyEquivalent, currency)}{offer.period === "annual" && comparison.monthlyEquivalent !== null ? "*" : ""}</td>
           </tr>
         </tbody>
@@ -331,7 +344,7 @@ function TermsSection({ offer }: { offer: FeedOfferDetail }) {
   const who = [
     offer.newSubscribersOnly ? "New members only" : offer.newSubscribersOnly === null ? "Not stated" : "",
     offer.studentOnly ? "Students" : "",
-    offer.provider ? `${offer.provider.name}${offer.provider.plans.length ? ` ${offer.provider.plans.join(" or ")}` : ""} customers` : "",
+    offer.provider ? `${offer.provider.name} customers${offer.provider.plans.length ? ` (${offer.provider.plans.join(" or ")})` : ""}` : "",
   ].filter(Boolean).join(", ");
   rows.push(["Who can take it", who || "Anyone"]);
   if (offer.validFrom) rows.push(["Starts", billDate(offer.validFrom)]);

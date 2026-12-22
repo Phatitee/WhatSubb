@@ -1057,7 +1057,8 @@ function writeAddressDate(date: string | null) {
   const url = new URL(window.location.href);
   if (date) url.searchParams.set("date", date);
   else url.searchParams.delete("date");
-  window.history.replaceState(window.history.state, "", url);
+  // Without Next's own state object, the router notices the change and the Month link follows it.
+  window.history.replaceState(null, "", url);
 }
 
 /** How many seven-day steps bring this date into the strip that starts three days before today. */

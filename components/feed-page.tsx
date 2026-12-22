@@ -191,7 +191,10 @@ function FeedList({
   const [message, setMessage] = useState("");
   const [justHidden, setJustHidden] = useState<ReadonlySet<string>>(new Set());
   const [moreBusy, setMoreBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
   const requests = useRef(0);
+  const shownKey = useRef(key);
+  shownKey.current = key;
   const addFlow = useAddFlow();
   const page = lists[key] ?? getCachedFeedList(accountId, key)?.page;
   const showSkeleton = useDelayedVisible(!page && loading === key, 250);
@@ -235,19 +238,16 @@ function FeedList({
     if (!active) return;
     const cached = getCachedFeedList(accountId, key);
     if (!cached || Date.now() - cached.updatedAt > FRESH_FOR) void load();
-  }, [accountId, active, billsKey, key, load]);
+  }, [accountId, active, billsKey, key, load, revision]);
 
   // Every list keeps its own place. It is recorded while the list is on screen and put back
   // when the reader returns from an article, another list or another page.
   const ready = Boolean(page);
-  useEffect(() => {
+  // The cleanup must run while the old list is still laid out: a shorter one moves the page up.
+  useIsomorphicLayoutEffect(() => {
     if (!active || !ready) return;
-    window.scrollTo({ top: getCachedFeedList(accountId, key)?.scrollY ?? 0, behavior: "instant" as ScrollBehavior });
-    const from = opener.current;
-    opener.current = null;
-    if (from) document.getElementById(from)?.focus({ preventScroll: true });
     let timer = 0;
-    let latest = window.scrollY;
+    let latest = getCachedFeedList(accountId, key)?.scrollY ?? 0;
     const write = () => {
       const cached = getCachedFeedList(accountId, key);
       if (cached) setCachedFeedList(accountId, key, { ...cached, scrollY: latest });
@@ -263,6 +263,13 @@ function FeedList({
       window.clearTimeout(timer);
       write();
     };
+  }, [accountId, active, key, ready]);
+  useEffect(() => {
+    if (!active || !ready) return;
+    window.scrollTo({ top: getCachedFeedList(accountId, key)?.scrollY ?? 0, behavior: "instant" as ScrollBehavior });
+    const from = opener.current;
+    opener.current = null;
+    if (from) document.getElementById(from)?.focus({ preventScroll: true });
   }, [accountId, active, key, opener, ready]);
 
   function choose(nextTab: FeedTab, nextFilter: FeedFilter) {
@@ -285,17 +292,25 @@ function FeedList({
   }
 
   const patch = (id: string, change: Partial<FeedItem>) => {
-    if (!page) return;
-    store(key, { ...page, items: page.items.map((i) => (i.id === id ? { ...i, ...change } : i)) }, Date.now());
+    // The newest copy, since another card may have changed while a request was running.
+    const latest = getCachedFeedList(accountId, key)?.page;
+    if (!latest) return;
+    store(key, { ...latest, items: latest.items.map((i) => (i.id === id ? { ...i, ...change } : i)) }, Date.now());
+  };
+
+  /** The other lists now differ from the server. One opened while the change was being sent reloads. */
+  const settle = () => {
+    expireCachedFeed(accountId, key);
+    if (shownKey.current !== key) setRevision((n) => n + 1);
   };
 
   async function toggleSaved(item: FeedItem) {
     const on = !item.saved;
-    expireCachedFeed(accountId);
     patch(item.id, { saved: on });
     setMessage(on ? "Saved. Find it in the Saved tab." : "Removed from Saved.");
     try {
       await feedApi.setSaved(item.id, on);
+      settle();
     } catch {
       patch(item.id, { saved: !on });
       setMessage(on ? "Couldn’t save this card. Try again." : "Couldn’t remove this card. Try again.");
@@ -313,7 +328,7 @@ function FeedList({
     setMessage("");
     try {
       await feedApi.setHidden(item.id, on);
-      expireCachedFeed(accountId);
+      settle();
       patch(item.id, { hidden: on });
     } catch {
       mark(!on);
@@ -359,6 +374,7 @@ function FeedList({
           onRetry={() => void load()}
         />
       )}
+      {!page && failed !== key && <p role="status" className="sr">Loading price changes, news and offers for you…</p>}
       {!page && failed !== key && showSkeleton && (
         <SectionRowsSkeleton rows={3} testId="feed-skeleton" slowWait={slow} slowLabel="Still loading Feed. This is taking longer than usual." />
       )}

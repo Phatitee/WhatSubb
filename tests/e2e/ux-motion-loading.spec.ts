@@ -623,8 +623,8 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
 
     // 1. Direct URL load at 1440x900: no phantom slide (data-animate unset) & exact alignment
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/app/calendar/");
-    await expect(page.getByRole("heading", { name: "Bill calendar" })).toBeVisible();
+    await page.goto("/app/bills/");
+    await expect(page.getByRole("heading", { name: "Your bills" })).toBeVisible();
     await expect(page.locator(".pulse-desktop-tabs .pulse-nav-indicator")).not.toHaveAttribute("data-animate", "true");
     await assertIndicatorAligned(".pulse-desktop-tabs", ".pulse-tab");
 
@@ -642,7 +642,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
 
     // Rapid switching ends cleanly on final selection without unmounting nav
     await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Bills" }).click();
-    await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Calendar" }).click();
+    await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Feed" }).click();
     await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Account" }).click();
     await expect(page).toHaveURL(/\/app\/account\/$/);
     await expect(page.locator('.pulse-desktop-tabs .pulse-tab[aria-current="page"]')).toHaveText("Account");
@@ -657,7 +657,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
 
     // 3. Browser Back / Forward keeps indicator synchronized
     await page.goBack();
-    await expect(page).toHaveURL(/\/app\/calendar\/$/);
+    await expect(page).toHaveURL(/\/app\/feed\/$/);
     await assertIndicatorAligned(".pulse-desktop-tabs", ".pulse-tab");
     await page.goForward();
     await expect(page).toHaveURL(/\/app\/account\/$/);
@@ -856,7 +856,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     cdp.on("Page.screencastFrame", onDesktopFrame);
     await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
 
-    for (const tab of ["Bills", "Calendar", "Account", "Schedule", "Bills", "Calendar", "Schedule"]) {
+    for (const tab of ["Bills", "Feed", "Account", "Schedule", "Bills", "Feed", "Schedule"]) {
       await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: tab }).click();
       await page.waitForTimeout(240);
     }
@@ -945,12 +945,12 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     expect(
       Math.abs(mobileAddBeforeScroll.x + mobileAddBeforeScroll.width / 2 - (mobileDockBox.x + mobileDockBox.width / 2)),
     ).toBeLessThanOrEqual(2);
-    // Tab order follows the dock: Schedule, Bills, Add bill, Calendar, Account
+    // Tab order follows the dock: Schedule, Bills, Add bill, Feed, Account
     await mobileDock.getByRole("link", { name: "Bills" }).focus();
     await page.keyboard.press("Tab");
     await expect(mobileAddBtn).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(mobileDock.getByRole("link", { name: "Calendar" })).toBeFocused();
+    await expect(mobileDock.getByRole("link", { name: "Feed" })).toBeFocused();
     await page.evaluate(() => window.scrollTo(0, 500));
     await page.waitForTimeout(80);
     const mobileAddAfterScroll = (await mobileAddBtn.boundingBox())!;
@@ -971,7 +971,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     cdp.on("Page.screencastFrame", onMobileFrame);
     await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
 
-    for (const tab of ["Bills", "Calendar", "Account", "Schedule"]) {
+    for (const tab of ["Bills", "Feed", "Account", "Schedule"]) {
       await page.locator(".pulse-mobile-nav .pulse-mobile-tab", { hasText: tab }).click();
       await page.waitForTimeout(240);
     }

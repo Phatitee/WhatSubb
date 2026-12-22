@@ -214,9 +214,11 @@ export function setCachedFeedList(accountId: string, key: string, list: CachedFe
   }
 }
 
-/** Makes every list load again the next time it is shown, while keeping it readable. */
-export function expireCachedFeed(accountId: string): void {
-  for (const [key, list] of Object.entries(feedCache(accountId).lists)) setCachedFeedList(accountId, key, { ...list, updatedAt: 0 });
+/** Makes the lists load again the next time they are shown, while keeping them readable. */
+export function expireCachedFeed(accountId: string, except?: string): void {
+  for (const [key, list] of Object.entries(feedCache(accountId).lists)) {
+    if (key !== except) setCachedFeedList(accountId, key, { ...list, updatedAt: 0 });
+  }
 }
 
 export function clearAccountCache(): void {
