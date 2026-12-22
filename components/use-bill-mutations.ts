@@ -64,6 +64,7 @@ export function useBillMutations({
   accountId,
   initialBills,
   shellOverlay = true,
+  addContext,
 }: {
   saveFocus?: SaveFocus;
   today: string;
@@ -72,10 +73,13 @@ export function useBillMutations({
   initialBills?: TrackerBill[];
   /** Show this page's form in the shared Add a bill overlay. The shell's own copy passes false. */
   shellOverlay?: boolean;
+  /** What the page is showing, so + starts a bill in that context (e.g. the open vehicle). */
+  addContext?: { vehicleId?: string };
 }) {
   const flow = useAddFlow();
   const showManual = shellOverlay ? flow?.showManual : undefined;
   const [starter, setStarter] = useState<Starter | undefined>();
+  const [presetVehicleId, setPresetVehicleId] = useState<string | undefined>();
   const [bills, setBills] = useState<TrackerBill[]>(() => initialBills ?? []);
   const [editing, setEditing] = useState<TrackerBill | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -143,11 +147,17 @@ export function useBillMutations({
   }, [paidBanner, paidToastPaused]);
 
   const openForm = useCallback(
-    (bill: TrackerBill | null, trigger: HTMLElement | null, nextStarter?: Starter) => {
+    (
+      bill: TrackerBill | null,
+      trigger: HTMLElement | null,
+      nextStarter?: Starter,
+      preset?: { vehicleId?: string },
+    ) => {
       setSavedBill(null);
       formTrigger.current = trigger;
       setEditing(bill);
       setStarter(bill ? undefined : nextStarter);
+      setPresetVehicleId(bill ? undefined : preset?.vehicleId);
       setFormOpen(true);
       setError("");
       setNotice("");
@@ -169,7 +179,11 @@ export function useBillMutations({
     (item: Bill, options?: { linkCandidateIds?: string[] }) => submitRef.current(item, options),
     [],
   );
-  const startAdd = useCallback((opener: HTMLElement) => openForm(null, opener), [openForm]);
+  const addVehicleId = addContext?.vehicleId;
+  const startAdd = useCallback(
+    (opener: HTMLElement) => openForm(null, opener, undefined, addVehicleId ? { vehicleId: addVehicleId } : undefined),
+    [openForm, addVehicleId],
+  );
   // The page sets how it reloads its bills; the overlay and the page's own button share it.
   const reloadRef = useRef<(() => void) | null>(null);
   const loadLatest = useCallback(() => {
@@ -184,9 +198,10 @@ export function useBillMutations({
       shellOverlay
         ? {
             open: formOpen,
-            formKey: `${editing?.id ?? "new"}:${starter ?? ""}`,
+            formKey: `${editing?.id ?? "new"}:${starter ?? ""}:${presetVehicleId ?? ""}`,
             editing,
             starter,
+            presetVehicleId,
             bills,
             busy,
             stale,
@@ -199,7 +214,7 @@ export function useBillMutations({
             onLoadLatest: loadLatest,
           }
         : null,
-    [shellOverlay, formOpen, editing, starter, bills, busy, stale, error, closeForm, stableSubmit, startAdd, loadLatest],
+    [shellOverlay, formOpen, editing, starter, presetVehicleId, bills, busy, stale, error, closeForm, stableSubmit, startAdd, loadLatest],
   );
   useRegisterManualForm(owner, adapter);
 
@@ -254,6 +269,8 @@ export function useBillMutations({
       installmentsPaid: item.installmentsPaid ?? null,
       variableRecentAmounts: item.variableRecentAmounts ?? null,
       customDates: item.customDates ?? null,
+      vehicleId: item.vehicleId ?? null,
+      vehicleRenewalType: item.vehicleId ? (item.vehicleRenewalType ?? null) : null,
       ...(editing && item.status ? { status: item.status } : {}),
       ...(!editing && options.linkCandidateIds?.length ? { linkCandidateIds: options.linkCandidateIds } : {}),
     };
@@ -406,7 +423,10 @@ export function useBillMutations({
   };
 }
 
-export function useSignedInPage(saveFocus: SaveFocus = "trigger") {
+export function useSignedInPage(
+  saveFocus: SaveFocus = "trigger",
+  addContext?: { vehicleId?: string },
+) {
   const shell = useAppShell();
   const initialAccount = getVerifiedAccount();
   const initialCache = initialAccount
@@ -453,6 +473,7 @@ export function useSignedInPage(saveFocus: SaveFocus = "trigger") {
     },
     accountId: account?.id,
     initialBills: initialCache?.bills,
+    addContext,
   });
   const { setBills, setBusy, setError } = mutations;
 

@@ -46,6 +46,112 @@ import {
 import { api, type ApiSubscriptionRow } from "../lib/tracker-api";
 import { BillLogo, billDate, billMoney } from "./bill-dashboard";
 import { ActionLabel } from "./loading-ui";
+import { useVehicles } from "./use-vehicles";
+import { VEHICLE_RENEWAL_LABELS, VEHICLE_RENEWAL_TYPES, type VehicleRenewalType } from "../lib/vehicles";
+
+type VehicleChoice = { relatedTo: "none" | "vehicle"; vehicleId: string; renewalType: VehicleRenewalType | "" };
+
+/**
+ * Optional vehicle for a reviewed item (C-10). Nothing is linked unless the user picks it here;
+ * the merchant name or a plate on the receipt never chooses a vehicle.
+ */
+function ReviewVehiclePicker({
+  idBase,
+  value,
+  onChange,
+  showType,
+  error,
+}: {
+  idBase: string;
+  value: VehicleChoice;
+  onChange: (value: VehicleChoice) => void;
+  showType: boolean;
+  error?: string;
+}) {
+  const { vehicles, loading, error: loadError, refresh } = useVehicles(value.relatedTo === "vehicle");
+  const active = (vehicles ?? []).filter((v) => v.archivedAt === null);
+  return (
+    <section className="pulse-card pulse-review-vehicle" aria-label="Related to">
+      <div className="pulse-review-row-2">
+        <label className="pulse-field" htmlFor={`${idBase}-related`}>
+          <span id={`${idBase}-related-label`}>Related to (optional)</span>
+          <select
+            id={`${idBase}-related`}
+            aria-labelledby={`${idBase}-related-label`}
+            className="pulse-input"
+            value={value.relatedTo}
+            onChange={(e) =>
+              onChange(
+                e.target.value === "vehicle"
+                  ? { ...value, relatedTo: "vehicle" }
+                  : { relatedTo: "none", vehicleId: "", renewalType: "" },
+              )
+            }
+          >
+            <option value="none">None</option>
+            <option value="vehicle">Vehicle</option>
+          </select>
+        </label>
+        {value.relatedTo === "vehicle" && (
+          <label className="pulse-field" htmlFor={`${idBase}-vehicle`}>
+            <span id={`${idBase}-vehicle-label`}>Vehicle</span>
+            <select
+              id={`${idBase}-vehicle`}
+              aria-labelledby={`${idBase}-vehicle-label`}
+              className="pulse-input"
+              value={value.vehicleId}
+              disabled={loading}
+              aria-invalid={Boolean(error) || undefined}
+              onChange={(e) => onChange({ ...value, vehicleId: e.target.value })}
+            >
+              <option value="">{loading ? "Loading vehicles…" : active.length ? "Choose a vehicle" : "No vehicles yet"}</option>
+              {active.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      {value.relatedTo === "vehicle" && showType && (
+        <label className="pulse-field" htmlFor={`${idBase}-renewal-type`}>
+          <span id={`${idBase}-renewal-type-label`}>Renewal type</span>
+          <select
+            id={`${idBase}-renewal-type`}
+            aria-labelledby={`${idBase}-renewal-type-label`}
+            className="pulse-input"
+            value={value.renewalType}
+            onChange={(e) => onChange({ ...value, renewalType: e.target.value as VehicleRenewalType | "" })}
+          >
+            <option value="">Choose a type</option>
+            {VEHICLE_RENEWAL_TYPES.map((type) => (
+              <option key={type} value={type}>
+                {VEHICLE_RENEWAL_LABELS[type]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {value.relatedTo === "vehicle" && !loading && !loadError && active.length === 0 && (
+        <p className="pulse-section-sub">Add a vehicle in Bills, then come back to link this item.</p>
+      )}
+      {loadError && value.relatedTo === "vehicle" && (
+        <p className="pulse-field-error" role="alert">
+          Couldn’t load your vehicles.{" "}
+          <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={() => void refresh()}>
+            Try again
+          </button>
+        </p>
+      )}
+      {error && (
+        <p className="pulse-field-error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
 
 export const CYCLE_LABELS: Record<DiscoveryCycle, string> = {
   monthly: "Monthly",
@@ -622,6 +728,8 @@ export function CandidateReview({
   const [candidate, setCandidate] = useState<ReviewCandidate | null>(null);
   const [loadError, setLoadError] = useState("");
   const [mode, setMode] = useState<Mode>("view");
+  const [vehicleChoice, setVehicleChoice] = useState<VehicleChoice>({ relatedTo: "none", vehicleId: "", renewalType: "" });
+  const [vehicleError, setVehicleError] = useState("");
   const [form, setForm] = useState<FormState | null>(null);
   const [errors, setErrors] = useState<ConfirmationErrors>({});
   const [busy, setBusy] = useState(false);
@@ -714,6 +822,15 @@ export function CandidateReview({
     if (!candidate || !form) return;
     setMessage("");
     const fields = toFields(form);
+    if (vehicleChoice.relatedTo === "vehicle") {
+      if (!vehicleChoice.vehicleId || !vehicleChoice.renewalType) {
+        setVehicleError("Choose a vehicle and a renewal type, or set Related to None.");
+        return;
+      }
+      fields.vehicleId = vehicleChoice.vehicleId;
+      fields.vehicleRenewalType = vehicleChoice.renewalType;
+    }
+    setVehicleError("");
     const check = validateConfirmationFields(fields);
     if (!check.ok) {
       setErrors(check.errors);
@@ -731,6 +848,7 @@ export function CandidateReview({
         setDuplicates(error.matches);
         setMode("duplicate");
       } else if (error instanceof ReviewApiError && error.status === 422) {
+        if (error.fieldErrors.vehicleId) setVehicleError(error.fieldErrors.vehicleId);
         setErrors(error.fieldErrors);
         setMode("edit");
         setMessage("Some details need attention.");
@@ -759,10 +877,19 @@ export function CandidateReview({
 
   async function submitLink(targetId = linkTarget) {
     if (!candidate || !targetId) return;
+    if (vehicleChoice.relatedTo === "vehicle" && !vehicleChoice.vehicleId) {
+      setVehicleError("Choose a vehicle, or set Related to None.");
+      return;
+    }
+    setVehicleError("");
     setBusy(true);
     setMessage("");
     try {
-      const result = await reviewApi.link(candidate.id, targetId);
+      const result = await reviewApi.link(
+        candidate.id,
+        targetId,
+        vehicleChoice.relatedTo === "vehicle" ? vehicleChoice.vehicleId : undefined,
+      );
       const target = bills?.find((b) => b.id === targetId)?.name ?? candidate.match?.name ?? duplicates.find((d) => d.subscriptionId === targetId)?.name ?? "the subscription";
       finish(result, `Linked the evidence to ${target}. No new subscription was created.`);
     } catch {
@@ -907,6 +1034,19 @@ export function CandidateReview({
           )}
           <p className="pulse-section-sub">Linking attaches the receipts and emails and records their payments once. Your subscription’s price and dates stay as they are.</p>
         </section>
+      )}
+
+      {candidate.kind !== "price_change" && !resolved && mode !== "dismiss" && (
+        <ReviewVehiclePicker
+          idBase={`${fieldId}-veh`}
+          value={vehicleChoice}
+          onChange={(next) => {
+            setVehicleChoice(next);
+            setVehicleError("");
+          }}
+          showType={mode !== "link"}
+          error={vehicleError}
+        />
       )}
 
       {mode === "dismiss" && (

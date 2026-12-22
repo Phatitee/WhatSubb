@@ -2,6 +2,7 @@
 // renewal estimates and the confirmation checks that both the review UI and the API run.
 import { addDaysIso, addMonthsClamped, isValidIsoDate } from "./cycles";
 import { isValidMinorAmount } from "./bills";
+import { isUuid, isVehicleRenewalType, type VehicleRenewalType } from "./vehicles";
 
 export const DISCOVERY_CYCLES = [
   "monthly",
@@ -198,10 +199,13 @@ export interface ConfirmationFields {
   renewalDate: string | null;
   renewalDateUnknown: boolean;
   billingAccount: string | null;
+  /** Optional vehicle the user chose for this bill. Ownership is checked by the API. */
+  vehicleId: string | null;
+  vehicleRenewalType: VehicleRenewalType | null;
 }
 
 export type ConfirmationErrors = Partial<
-  Record<"name" | "amountInMinorUnits" | "currency" | "cycle" | "cycleInterval" | "renewalDate" | "billingAccount", string>
+  Record<"name" | "amountInMinorUnits" | "currency" | "cycle" | "cycleInterval" | "renewalDate" | "billingAccount" | "vehicleId" | "vehicleRenewalType", string>
 >;
 
 /**
@@ -248,10 +252,24 @@ export function validateConfirmationFields(
       billingAccount = raw.billingAccount.trim() || null;
     }
   }
+  let vehicleId: string | null = null;
+  if (raw.vehicleId !== undefined && raw.vehicleId !== null && raw.vehicleId !== "") {
+    if (!isUuid(raw.vehicleId)) errors.vehicleId = "Choose one of your vehicles.";
+    else vehicleId = raw.vehicleId;
+  }
+  let vehicleRenewalType: VehicleRenewalType | null = null;
+  if (raw.vehicleRenewalType !== undefined && raw.vehicleRenewalType !== null && raw.vehicleRenewalType !== "") {
+    if (!isVehicleRenewalType(raw.vehicleRenewalType)) errors.vehicleRenewalType = "Choose a renewal type.";
+    else if (raw.vehicleId === undefined || raw.vehicleId === null || raw.vehicleId === "")
+      errors.vehicleRenewalType = "Choose a vehicle for this renewal.";
+    else vehicleRenewalType = raw.vehicleRenewalType;
+  }
   if (Object.keys(errors).length) return { ok: false, errors };
   return {
     ok: true,
     value: {
+      vehicleId,
+      vehicleRenewalType,
       name,
       amountInMinorUnits: amount as number,
       currency: currency as Currency,

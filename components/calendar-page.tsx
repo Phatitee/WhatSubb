@@ -29,6 +29,7 @@ import {
   useSlowWait,
 } from "./loading-ui";
 import { localToday, useSignedInPage } from "./use-bill-mutations";
+import { VehicleLabel } from "./vehicle-label";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -359,6 +360,7 @@ export function CalendarPageView() {
                           </div>
                           <div className="pulse-bill-meta">
                             {billCategory(entry.bill)} · {humanEntryTiming(entry, effectiveToday)}
+                            {entry.bill.vehicleId && <VehicleLabel vehicleId={entry.bill.vehicleId} />}
                           </div>
                         </div>
                         <div className="pulse-bill-right">

@@ -552,6 +552,7 @@ function AddBillOverlay({
               <BillForm
                 key={adapter.formKey}
                 starter={adapter.starter}
+                presetVehicleId={adapter.presetVehicleId}
                 existingBills={adapter.bills}
                 editing={adapter.editing}
                 busy={adapter.busy}

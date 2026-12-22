@@ -37,6 +37,7 @@ import {
   type CustomDueDate,
 } from "../../../lib/bills";
 import { isSubscriptionStatus, maskAccount, type SubscriptionStatus } from "../../../lib/discovery";
+import { isUuid, isVehicleRenewalType, type VehicleRenewalType } from "../../../lib/vehicles";
 import { recordDeletionAudit } from "./audit";
 import { hashAccountKey, linkCandidatesToNewSubscription } from "./discovery/discovery-core";
 import { Identity } from "./identity";
@@ -48,6 +49,7 @@ import {
   validateReminderOffsets,
 } from "./reminders";
 import { API_OPTIONS, type ApiOptions, fields, transaction } from "./shared";
+import { assertLinkableVehicle } from "./vehicles";
 
 export const subscriptionColumns = `id, name, amount_in_minor_units::float8 AS "amountInMinorUnits", currency, cycle,
   category, logo, reminders_enabled AS "remindersEnabled",
@@ -59,6 +61,7 @@ export const subscriptionColumns = `id, name, amount_in_minor_units::float8 AS "
   installments_paid AS "installmentsPaid",
   variable_recent_amounts::float8[] AS "variableRecentAmounts",
   status, billing_account AS "billingAccount",
+  vehicle_id AS "vehicleId", vehicle_renewal_type AS "vehicleRenewalType",
   version`;
 
 const keys = [
@@ -80,6 +83,8 @@ const keys = [
   "customDates",
   "status",
   "billingAccount",
+  "vehicleId",
+  "vehicleRenewalType",
 ] as const;
 
 const createKeys = [...keys, "linkCandidateIds"] as const;
@@ -113,6 +118,8 @@ export type SubscriptionRow = {
   customDates?: CustomDueDate[] | null;
   status: SubscriptionStatus;
   billingAccount: string | null;
+  vehicleId: string | null;
+  vehicleRenewalType: VehicleRenewalType | null;
   version: number;
 };
 
@@ -137,6 +144,8 @@ type ValidatedSubscription = {
   status: SubscriptionStatus;
   billingAccount: string | null;
   accountKey: string | null;
+  vehicleId: string | null;
+  vehicleRenewalType: VehicleRenewalType | null;
 };
 
 function date(value: unknown) {
@@ -370,10 +379,21 @@ function validate(
     }
   }
 
+  // A bill may point at one vehicle; ownership is checked against the database by the caller.
+  const vehicleId = item.vehicleId ?? null;
+  if (vehicleId !== null && !isUuid(vehicleId)) throw new BadRequestException("Invalid vehicle");
+  const vehicleRenewalType = item.vehicleRenewalType ?? null;
+  if (vehicleRenewalType !== null && !isVehicleRenewalType(vehicleRenewalType))
+    throw new BadRequestException("Invalid vehicleRenewalType");
+  if (vehicleRenewalType !== null && vehicleId === null)
+    throw new BadRequestException("A renewal type needs a vehicle");
+
   return {
     status: rawStatus,
     billingAccount,
     accountKey,
+    vehicleId,
+    vehicleRenewalType,
     name: name.trim(),
     amountInMinorUnits,
     currency,
@@ -554,14 +574,16 @@ export class TrackerController {
     const data = validate(body);
     const now = this.identity.now();
     const created = await transaction(this.options.pool, async (db) => {
+      if (data.vehicleId) await assertLinkableVehicle(db, account.id, data.vehicleId);
       const result = await db.query<SubscriptionRow>(
         `INSERT INTO subscriptions(
           account_id,name,amount_in_minor_units,currency,cycle,
           category,logo,reminders_enabled,
           next_billing_date,next_billing_date_source,trial_end_date,
           cycle_interval,installments_total,installments_paid,variable_recent_amounts,
-          billing_anchor_day,status,billing_account,account_key
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING ${subscriptionColumns}`,
+          billing_anchor_day,status,billing_account,account_key,
+          vehicle_id,vehicle_renewal_type
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING ${subscriptionColumns}`,
         [
           account.id,
           data.name,
@@ -582,6 +604,8 @@ export class TrackerController {
           data.status,
           data.billingAccount,
           data.accountKey ?? "",
+          data.vehicleId,
+          data.vehicleRenewalType,
         ],
       );
       const row = result.rows[0];
@@ -647,6 +671,10 @@ export class TrackerController {
         }
       }
       Object.assign(merged, patch);
+      // Unlinking the vehicle also clears its renewal type.
+      if (patch.vehicleId === null && patch.vehicleRenewalType === undefined) {
+        merged.vehicleRenewalType = null;
+      }
       if (
         merged.cycle === "custom_dates" &&
         patch.customDates !== undefined &&
@@ -656,6 +684,7 @@ export class TrackerController {
       }
 
       const data = validate(merged, current);
+      if (data.vehicleId) await assertLinkableVehicle(db, account.id, data.vehicleId, current.vehicleId);
       const updated = (
         await db.query<SubscriptionRow>(
           `UPDATE subscriptions
@@ -665,6 +694,7 @@ export class TrackerController {
                cycle_interval=$13,installments_total=$14,installments_paid=$15,
                variable_recent_amounts=$16,billing_anchor_day=$17,
                status=$18,billing_account=$19,account_key=COALESCE($20, account_key),
+               vehicle_id=$21,vehicle_renewal_type=$22,
                version=version+1,updated_at=now()
            WHERE account_id=$1 AND id=$2 RETURNING ${subscriptionColumns}`,
           [
@@ -688,6 +718,8 @@ export class TrackerController {
             data.status,
             data.billingAccount,
             data.accountKey,
+            data.vehicleId,
+            data.vehicleRenewalType,
           ],
         )
       ).rows[0];
