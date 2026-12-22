@@ -98,6 +98,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881615000_subscription_discovery" },
       { name: "1795881616000_vehicles" },
       { name: "1795881617000_bill_spaces" },
+      { name: "1795881618000_bill_splits" },
     ]);
   });
 
@@ -135,8 +136,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
         dir: migrationsDirectory,
         migrationsTable: "pgmigrations",
         direction: "down",
-        // Bill spaces were added after vehicles, so both go to get back before vehicles.
-        count: 2,
+        // Bill spaces and splits were added after vehicles, so all three go to get back before them.
+        count: 3,
         singleTransaction: true,
         log: () => {},
       });
@@ -232,7 +233,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
         dir: migrationsDirectory,
         migrationsTable: "pgmigrations",
         direction: "down",
-        count: 1,
+        // Bill splits were added after spaces.
+        count: 2,
         singleTransaction: true,
         log: () => {},
       });
@@ -379,7 +381,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
           version: 1,
         },
       ]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(18);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(19);
       const { rows: offsetRows } = await upgradeClient.query(
         "SELECT days_before FROM reminder_offsets WHERE account_id = $1 ORDER BY subscription_id",
         [id],
@@ -422,7 +424,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       );
 
       await migrate("legacy_trial_test");
-      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(18);
+      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(19);
       const { rows } = await legacyClient.query(
         `SELECT name, next_billing_date::text, trial_end_date::text, billing_anchor_day
          FROM subscriptions WHERE account_id = $1`,

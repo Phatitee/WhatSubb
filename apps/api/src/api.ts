@@ -13,6 +13,8 @@ import { ReceiptOcrService } from "./receipts/receipt-service";
 import { ReceiptsController } from "./receipts/receipts-controller";
 import { RemindersController } from "./reminders-controller";
 import { SpacesController } from "./spaces";
+import { PromptPay, PromptPayController } from "./splits/promptpay";
+import { SplitsController } from "./splits/splits-controller";
 import { TrackerController } from "./tracker";
 import { VehiclesController } from "./vehicles";
 import { API_OPTIONS, type ApiOptions } from "./shared";
@@ -32,12 +34,15 @@ export async function createApi(options: ApiOptions, serveWeb = false) {
       DiscoveryController,
       VehiclesController,
       SpacesController,
+      SplitsController,
+      PromptPayController,
     ],
     providers: [
       Identity,
       LogoService,
       ReceiptOcrService,
       DiscoveryService,
+      PromptPay,
       { provide: API_OPTIONS, useValue: options },
     ],
   })

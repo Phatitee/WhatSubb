@@ -29,6 +29,8 @@ export interface ApiOptions {
   logoOptions?: LogoServiceOptions;
   receiptOcr?: ReceiptOcrOptions;
   discovery?: DiscoveryOptions;
+  /** Base64 32-byte key for PromptPay numbers. Without it QR codes are off and splits still work. */
+  promptPayEncryptionKey?: string;
 }
 export const API_OPTIONS = Symbol("ApiOptions");
 

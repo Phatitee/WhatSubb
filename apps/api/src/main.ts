@@ -6,6 +6,8 @@ import { ReceiptOcrService } from "./receipts/receipt-service";
 import { mailerFromEnv } from "./mail";
 import { receiptOptionsFromEnv } from "./receipts/config";
 import { processDueReminders } from "./reminders";
+import { promptPayKeyFromEnv } from "./splits/promptpay";
+import { runSplitPass } from "./splits/split-core";
 
 function required(name: string) {
   const value = process.env[name];
@@ -35,6 +37,7 @@ async function main() {
       google,
       receiptOcr,
       discovery: discoveryOptionsFromEnv(),
+      promptPayEncryptionKey: promptPayKeyFromEnv(),
     },
     process.env.SERVE_WEB === "1",
   );
@@ -50,7 +53,9 @@ async function main() {
       if (running) return;
       running = true;
       try {
-        await processDueReminders(pool, mailer.sendEmail, origin, new Date());
+        const now = new Date();
+        await runSplitPass(pool, now);
+        await processDueReminders(pool, mailer.sendEmail, origin, now);
       } catch (error) {
         console.error(
           "in-process reminder pass failed:",
