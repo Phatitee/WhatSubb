@@ -291,6 +291,33 @@ test.describe("Bills filter and Manage spaces", () => {
     await expect(rows).toHaveCount(4);
   });
 
+  test("H1: a deep link still finds spaces and vehicles when /me answers late", async ({ page }) => {
+    await mockApp(page, { bills: bills(), spaces: [{ ...work }], vehicles: [vehicle(1, "Civic")] });
+    const early: string[] = [];
+    let verified = false;
+    await page.route("**/api/v1/me", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      verified = true;
+      await route.fallback();
+    });
+    // The lists answer after /me, the order that used to drop them.
+    await page.route(/\/api\/v1\/(spaces|vehicles)(\?|$)/, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await route.fallback();
+    });
+    page.on("request", (request) => {
+      if (!verified && /\/api\/v1\/(spaces|vehicles)/.test(request.url())) early.push(request.url());
+    });
+    await page.goto(`/app/bills/?space=${work.id}`);
+    await expect(page.getByRole("button", { name: "Show bills: Work" })).toBeVisible();
+    await expect(page.locator(".billList article")).toHaveCount(2);
+    await expect(page.getByText("This space isn’t available any more.", { exact: false })).toHaveCount(0);
+    await page.goto("/app/bills/?space=vehicles");
+    await expect(page.getByRole("button", { name: /Civic/ }).first()).toBeVisible();
+    await expect(page.getByText("Add your first vehicle")).toHaveCount(0);
+    expect(early).toEqual([]);
+  });
+
   test("plan 9: Manage spaces creates, renames and archives; the bills stay in All Bills", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 800 });
     const state = await mockApp(page, { bills: bills(), spaces: [{ ...work }] });
