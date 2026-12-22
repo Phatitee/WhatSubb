@@ -81,7 +81,9 @@ export interface DecisionResponse {
 
 export interface NotificationItem {
   id: string;
-  kind: "upcoming_charge" | "trial_ending" | "price_change" | "monthly_summary" | "sync_summary";
+  kind:
+    | "upcoming_charge" | "trial_ending" | "price_change" | "monthly_summary" | "sync_summary"
+    | "split_ready" | "split_unpaid" | "split_amounts";
   title: string;
   body: string | null;
   subscriptionId: string | null;

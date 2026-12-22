@@ -47,6 +47,7 @@ import {
 } from "../lib/session-cache";
 import { api, type PaymentRecord, type TrackerBill } from "../lib/tracker-api";
 import { BillAttachmentsCard } from "./bill-attachments";
+import { BillSplitCard } from "./bill-split";
 import { ActionLabel, prefersReducedMotion } from "./loading-ui";
 import { VehicleLabel } from "./vehicle-label";
 import { useVehicles } from "./use-vehicles";
@@ -592,6 +593,8 @@ export function BillDetail({
             </ul>
           </div>
         )}
+
+        <BillSplitCard bill={bill} disabled={busy || paying} />
 
         <BillAttachmentsCard subscriptionId={bill.id} disabled={busy || paying} />
       </div>

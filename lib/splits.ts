@@ -3,6 +3,7 @@
 import type { Bill } from "./bills";
 import { addDaysIso, advanceDueDate, getNextDueDate, type BillingCycle } from "./cycles";
 import { rangeEntries } from "./dashboard";
+import type { SplitCollection, SplitShare } from "./splits-api";
 
 export const SPLIT_LEAD_DEFAULT = 3;
 export const SPLIT_LEAD_MAX = 30;
@@ -121,6 +122,55 @@ export function shareTotals(shares: readonly { status: ShareStatus; amountInMino
     }
   }
   return totals;
+}
+
+export type Money = { currency: "THB" | "USD"; amountInMinorUnits: number };
+
+/** What a friend is asked to pay: the baht amount once the owner entered one. */
+export function shareMoney(
+  collection: Pick<SplitCollection, "currency">,
+  share: Pick<SplitShare, "amountInMinorUnits" | "thbAmountInMinorUnits">,
+): Money {
+  return share.thbAmountInMinorUnits === null
+    ? { currency: collection.currency, amountInMinorUnits: share.amountInMinorUnits }
+    : { currency: "THB", amountInMinorUnits: share.thbAmountInMinorUnits };
+}
+
+/** One total per currency; amounts in different currencies are never added. */
+function totalsByCurrency(items: readonly { collection: SplitCollection; share: SplitShare }[]): Money[] {
+  const totals = new Map<Money["currency"], number>();
+  for (const { collection, share } of items) {
+    const money = shareMoney(collection, share);
+    totals.set(money.currency, (totals.get(money.currency) ?? 0) + money.amountInMinorUnits);
+  }
+  return [...totals].sort(([a], [b]) => a.localeCompare(b)).map(([currency, amountInMinorUnits]) => ({ currency, amountInMinorUnits }));
+}
+
+/** The figures of a split. `collections` is newest first, as the API returns it. */
+export function splitSummary(collections: readonly SplitCollection[]) {
+  const [current, ...earlier] = collections;
+  const open = (collection: SplitCollection) =>
+    collection.shares.filter((share) => share.status === "unpaid").map((share) => ({ collection, share }));
+  // Older debts stay separate lines with their own amount; they are never added to a new share.
+  const carried = earlier.flatMap(open);
+  return {
+    current: current ?? null,
+    carried,
+    carriedTotal: totalsByCurrency(carried),
+    /** The owner's own share this period. */
+    yours: current
+      ? ({
+          currency: current.thbOwnerAmountInMinorUnits === null ? current.currency : "THB",
+          amountInMinorUnits: current.thbOwnerAmountInMinorUnits ?? current.ownerAmountInMinorUnits,
+        } satisfies Money)
+      : null,
+    /** Paid back this period. */
+    collected: totalsByCurrency(
+      current ? current.shares.filter((share) => share.status === "paid").map((share) => ({ collection: current, share })) : [],
+    ),
+    /** Everything still unpaid, earlier periods included. */
+    outstanding: totalsByCurrency([...(current ? open(current) : []), ...carried]),
+  };
 }
 
 // ---------------------------------------------------------------------------

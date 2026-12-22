@@ -3,6 +3,7 @@ import { parseMinorUnits, type Bill } from "../../lib/bills";
 import {
   cleanMemberName,
   planCollections,
+  splitSummary,
   planShares,
   shareMessage,
   shareTotals,
@@ -12,6 +13,7 @@ import {
   type PlannedShare,
 } from "../../lib/splits";
 import { sharingRule } from "../../lib/sharing-rules";
+import type { SplitCollection } from "../../lib/splits-api";
 
 const bill = (extra: Partial<Bill> = {}): Bill => ({
   id: "bill",
@@ -116,6 +118,41 @@ describe("totals", () => {
     expect(shareTotals([share("unpaid"), share("unpaid"), share("unpaid")])).toEqual({ expected: 31425, collected: 0, outstanding: 31425, unpaidCount: 3 });
     expect(shareTotals([share("paid"), share("unpaid"), share("unpaid")])).toEqual({ expected: 31425, collected: 10475, outstanding: 20950, unpaidCount: 2 });
     expect(shareTotals([share("paid"), share("skipped"), share("unpaid")])).toEqual({ expected: 20950, collected: 10475, outstanding: 10475, unpaidCount: 1 });
+  });
+});
+
+describe("what the owner sees", () => {
+  const period = (dueDate: string, statuses: PlannedShare["status"][], extra: Partial<SplitCollection> = {}): SplitCollection => ({
+    id: dueDate, dueDate, currency: "THB", amountInMinorUnits: 41900, ownerAmountInMinorUnits: 10475,
+    thbAmountInMinorUnits: null, thbOwnerAmountInMinorUnits: null,
+    shares: statuses.map((status, i) => ({
+      id: `${dueDate}-${i}`, memberId: `m${i}`, name: `Friend ${i}`, amountInMinorUnits: 10475, thbAmountInMinorUnits: null, status,
+    })),
+    ...extra,
+  });
+
+  it("plan 11: an unpaid share is carried on its own and never added to the new share", () => {
+    const summary = splitSummary([
+      period("2027-02-15", ["unpaid", "unpaid", "paid"]),
+      period("2027-01-15", ["unpaid", "skipped", "paid"]),
+    ]);
+    expect(summary.current?.shares.map((share) => share.amountInMinorUnits)).toEqual([10475, 10475, 10475]);
+    expect(summary.carried.map(({ share, collection }) => [share.memberId, collection.dueDate, share.amountInMinorUnits])).toEqual([["m0", "2027-01-15", 10475]]);
+    expect(summary.carriedTotal).toEqual([{ currency: "THB", amountInMinorUnits: 10475 }]);
+    expect(summary.collected).toEqual([{ currency: "THB", amountInMinorUnits: 10475 }]);
+    expect(summary.outstanding).toEqual([{ currency: "THB", amountInMinorUnits: 31425 }]);
+    expect(summary.yours).toEqual({ currency: "THB", amountInMinorUnits: 10475 });
+  });
+
+  it("plan 15: never adds baht and dollars together", () => {
+    const usd = { currency: "USD" as const, amountInMinorUnits: 2000, ownerAmountInMinorUnits: 668 };
+    const baht = period("2027-01-15", ["unpaid"], { ...usd, thbAmountInMinorUnits: 72000, thbOwnerAmountInMinorUnits: 24000 });
+    baht.shares[0].thbAmountInMinorUnits = 24000;
+    const summary = splitSummary([period("2027-02-15", ["unpaid"], usd), baht]);
+    expect(summary.outstanding).toEqual([
+      { currency: "THB", amountInMinorUnits: 24000 },
+      { currency: "USD", amountInMinorUnits: 10475 },
+    ]);
   });
 });
 
