@@ -278,6 +278,7 @@ test.describe("Notification Center and Pending Review", () => {
   });
 
   test("M3: linking sends the renewal type and asks before moving a bill", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
     await installReviewApi(page, { pending: 1 });
     const civic = { id: "30000000-0000-4000-8000-000000000001", name: "Civic", registration: null, makeModel: null, archivedAt: null, version: 1 };
     const target = "10000000-0000-4000-8000-000000000007";
@@ -309,6 +310,7 @@ test.describe("Notification Center and Pending Review", () => {
     await expect(move).toContainText("StreamBox is in Home");
     expect(links).toEqual([{ subscriptionId: target, vehicleId: civic.id, vehicleRenewalType: "annual_tax" }]);
     await expect(move.getByRole("button", { name: "Keep in Home and link" })).toBeVisible();
+    expect(await center.evaluate((el) => [...el.querySelectorAll("*")].some((n) => n.getBoundingClientRect().right > el.getBoundingClientRect().right + 1))).toBe(false);
     await move.getByRole("button", { name: "Move to Civic and link" }).click();
     await expect(center.getByText("Linked the evidence to StreamBox.", { exact: false })).toBeVisible();
     expect(links[1]).toEqual({ subscriptionId: target, vehicleId: civic.id, vehicleRenewalType: "annual_tax", moveBill: true });
