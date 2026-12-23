@@ -4715,6 +4715,7 @@
 .pulse-bulk-list .pulse-badge { margin-left: 6px; }
 .pulse-center-status { margin: 0 0 8px; font-size: 13px; color: var(--ink); }
 .pulse-center-status:empty { margin: 0; }
+.pulse-review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* ============================================================================
    Add a bill overlay (shared by the header Add bill button and the dock's +)
