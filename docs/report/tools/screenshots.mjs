@@ -148,6 +148,31 @@ await page.setViewportSize({ width: 390, height: 844 });
 await go("/app/");
 await shot("15-mobile-schedule");
 
+// splitting a bill with friends: made-up names and an e-wallet ID of zeros, so the QR pays nobody
+await page.setViewportSize({ width: 1280, height: 1000 });
+await go("/app/bills/");
+await page.getByText("Netflix").first().click();
+const split = page.getByRole("region", { name: "Split with friends" });
+await split.getByRole("button", { name: "Split this bill" }).click();
+for (const [i, name] of ["Nok", "Ploy", "Ton"].entries()) {
+  if (i) await page.getByRole("button", { name: "Add friend" }).click();
+  await page.getByLabel(`Friend ${i + 1} name`).fill(name);
+}
+await shot("19-split-setup");
+await page.getByRole("button", { name: "Save split" }).click();
+await split.getByRole("button", { name: "Show QR for Nok" }).click();
+await page.getByLabel("E-wallet ID").check();
+await page.getByLabel("15-digit e-wallet ID").fill("000000000000000");
+await page.getByLabel("Name shown beside the QR").fill("Demo User");
+await page.getByRole("button", { name: "Save", exact: true }).click();
+const qr = page.getByRole("dialog", { name: "QR for Nok" });
+await qr.getByRole("img").waitFor();
+await shot("21-split-qr");
+await qr.getByRole("button", { name: "Close" }).click();
+await split.getByRole("button", { name: "Mark Nok as paid" }).click();
+await split.scrollIntoViewIfNeeded();
+await shot("20-split-card");
+
 await context.clearCookies();
 await page.setViewportSize({ width: 1280, height: 800 });
 await go("/login/");

@@ -27,11 +27,58 @@
   pending_display_name text
   pending_token_digest text
 
+[bill_collection_shares]
+  id uuid not null PK
+  account_id uuid not null
+  collection_id uuid not null FK
+  member_id uuid not null FK
+  amount_in_minor_units bigint not null
+  thb_amount_in_minor_units bigint
+  status text not null
+  settled_at timestamp with time zone
+
+[bill_collections]
+  id uuid not null PK
+  account_id uuid not null
+  split_id uuid not null FK
+  due_date date not null
+  currency text not null
+  amount_in_minor_units bigint not null
+  owner_amount_in_minor_units bigint not null
+  thb_amount_in_minor_units bigint
+  thb_owner_amount_in_minor_units bigint
+  version integer not null
+  created_at timestamp with time zone not null
+  updated_at timestamp with time zone not null
+
 [bill_spaces]
   id uuid not null PK
   account_id uuid not null FK
   name text not null
   archived_at timestamp with time zone
+  version integer not null
+  created_at timestamp with time zone not null
+  updated_at timestamp with time zone not null
+
+[bill_split_members]
+  id uuid not null PK
+  account_id uuid not null
+  split_id uuid not null FK
+  name text
+  amount_in_minor_units bigint
+  position smallint not null
+  removed_at timestamp with time zone
+  created_at timestamp with time zone not null
+
+[bill_splits]
+  id uuid not null PK
+  account_id uuid not null
+  subscription_id uuid not null FK
+  mode text not null
+  lead_days smallint not null
+  owner_amount_in_minor_units bigint
+  starts_on date not null
+  ended_at timestamp with time zone
   version integer not null
   created_at timestamp with time zone not null
   updated_at timestamp with time zone not null
@@ -389,6 +436,15 @@
   created_at timestamp with time zone not null
   evidence_key text
 
+[promptpay_profiles]
+  account_id uuid not null PK FK
+  kind text not null
+  id_ciphertext text not null
+  id_last4 text not null
+  display_name text not null
+  created_at timestamp with time zone not null
+  updated_at timestamp with time zone not null
+
 [receipt_addresses]
   id uuid not null PK
   account_id uuid not null FK
@@ -548,11 +604,47 @@ auth_codes: CHECK (((pending_password_hash IS NULL) OR (pending_password_hash ~~
 auth_codes: UNIQUE (pending_token_digest)
 auth_codes: PRIMARY KEY (id)
 auth_codes: CHECK ((purpose = ANY (ARRAY['verify_email'::text, 'reset_password'::text])))
+bill_collection_shares: FOREIGN KEY (account_id, collection_id) REFERENCES bill_collections(account_id, id) ON DELETE CASCADE
+bill_collection_shares: UNIQUE (account_id, id)
+bill_collection_shares: FOREIGN KEY (account_id, member_id) REFERENCES bill_split_members(account_id, id) DEFERRABLE INITIALLY DEFERRED
+bill_collection_shares: CHECK (((amount_in_minor_units >= 1) AND (amount_in_minor_units <= '9999999900'::bigint)))
+bill_collection_shares: UNIQUE (collection_id, member_id)
+bill_collection_shares: PRIMARY KEY (id)
+bill_collection_shares: CHECK (((status = 'unpaid'::text) = (settled_at IS NULL)))
+bill_collection_shares: CHECK ((status = ANY (ARRAY['unpaid'::text, 'paid'::text, 'skipped'::text])))
+bill_collection_shares: CHECK (((thb_amount_in_minor_units >= 1) AND (thb_amount_in_minor_units <= '9999999900'::bigint)))
+bill_collections: UNIQUE (account_id, id)
+bill_collections: FOREIGN KEY (account_id, split_id) REFERENCES bill_splits(account_id, id) ON DELETE CASCADE
+bill_collections: CHECK (((amount_in_minor_units >= 1) AND (amount_in_minor_units <= '9999999900'::bigint)))
+bill_collections: CHECK ((currency = ANY (ARRAY['THB'::text, 'USD'::text])))
+bill_collections: UNIQUE (split_id, due_date)
+bill_collections: CHECK ((owner_amount_in_minor_units >= 0))
+bill_collections: CHECK ((owner_amount_in_minor_units <= amount_in_minor_units))
+bill_collections: PRIMARY KEY (id)
+bill_collections: CHECK (((thb_amount_in_minor_units >= 1) AND (thb_amount_in_minor_units <= '9999999900'::bigint)))
+bill_collections: CHECK ((thb_owner_amount_in_minor_units >= 0))
+bill_collections: CHECK ((((thb_amount_in_minor_units IS NULL) = (thb_owner_amount_in_minor_units IS NULL)) AND ((thb_amount_in_minor_units IS NULL) OR (currency <> 'THB'::text))))
+bill_collections: CHECK ((version > 0))
 bill_spaces: FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
 bill_spaces: UNIQUE (account_id, id)
 bill_spaces: CHECK (((name = btrim(name)) AND ((length(name) >= 1) AND (length(name) <= 60))))
 bill_spaces: PRIMARY KEY (id)
 bill_spaces: CHECK ((version > 0))
+bill_split_members: UNIQUE (account_id, id)
+bill_split_members: FOREIGN KEY (account_id, split_id) REFERENCES bill_splits(account_id, id) ON DELETE CASCADE
+bill_split_members: CHECK (((amount_in_minor_units >= 1) AND (amount_in_minor_units <= '9999999900'::bigint)))
+bill_split_members: CHECK (((name = btrim(name)) AND ((length(name) >= 1) AND (length(name) <= 40))))
+bill_split_members: PRIMARY KEY (id)
+bill_split_members: CHECK (((name IS NULL) = (removed_at IS NOT NULL)))
+bill_splits: UNIQUE (account_id, id)
+bill_splits: FOREIGN KEY (account_id, subscription_id) REFERENCES subscriptions(account_id, id) ON DELETE CASCADE
+bill_splits: CHECK (((mode = 'custom'::text) = (owner_amount_in_minor_units IS NOT NULL)))
+bill_splits: CHECK (((lead_days >= 0) AND (lead_days <= 30)))
+bill_splits: CHECK ((mode = ANY (ARRAY['equal'::text, 'custom'::text])))
+bill_splits: UNIQUE (account_id, subscription_id)
+bill_splits: CHECK (((owner_amount_in_minor_units >= 0) AND (owner_amount_in_minor_units <= '9999999900'::bigint)))
+bill_splits: PRIMARY KEY (id)
+bill_splits: CHECK ((version > 0))
 candidate_decisions: FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
 candidate_decisions: CHECK ((action = ANY (ARRAY['create'::text, 'update'::text, 'skip'::text])))
 candidate_decisions: FOREIGN KEY (account_id, candidate_id) REFERENCES receipt_candidates(account_id, id) ON DELETE CASCADE
@@ -768,7 +860,7 @@ notifications: CHECK (((body IS NULL) OR (length(body) <= 600)))
 notifications: FOREIGN KEY (account_id, candidate_id) REFERENCES subscription_candidates(account_id, id) ON DELETE SET NULL (candidate_id)
 notifications: CHECK (((length(dedupe_key) >= 1) AND (length(dedupe_key) <= 200)))
 notifications: UNIQUE (account_id, dedupe_key)
-notifications: CHECK ((kind = ANY (ARRAY['upcoming_charge'::text, 'trial_ending'::text, 'price_change'::text, 'monthly_summary'::text, 'sync_summary'::text])))
+notifications: CHECK ((kind = ANY (ARRAY['upcoming_charge'::text, 'trial_ending'::text, 'price_change'::text, 'monthly_summary'::text, 'sync_summary'::text, 'split_ready'::text, 'split_unpaid'::text, 'split_amounts'::text])))
 notifications: PRIMARY KEY (id)
 notifications: FOREIGN KEY (account_id, subscription_id) REFERENCES subscriptions(account_id, id) ON DELETE CASCADE
 notifications: CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 160)))
@@ -782,6 +874,12 @@ payments: CHECK (((idempotency_key IS NULL) OR ((length(btrim(idempotency_key)) 
 payments: PRIMARY KEY (id)
 payments: CHECK ((((previous_next_billing_date IS NULL) AND (previous_next_billing_date_source IS NULL)) OR ((previous_next_billing_date IS NOT NULL) AND (previous_next_billing_date_source = ANY (ARRAY['user-confirmed'::text, 'estimated'::text])))))
 payments: CHECK (((previous_installments_paid IS NULL) OR (previous_installments_paid >= 0)))
+promptpay_profiles: FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+promptpay_profiles: CHECK (((display_name = btrim(display_name)) AND ((length(display_name) >= 1) AND (length(display_name) <= 60))))
+promptpay_profiles: CHECK (((id_ciphertext ~~ 'v1.%'::text) AND (length(id_ciphertext) <= 512)))
+promptpay_profiles: CHECK ((id_last4 ~ '^[0-9]{4}$'::text))
+promptpay_profiles: CHECK ((kind = ANY (ARRAY['phone'::text, 'ewallet'::text])))
+promptpay_profiles: PRIMARY KEY (account_id)
 receipt_addresses: FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
 receipt_addresses: UNIQUE (account_id, id)
 receipt_addresses: PRIMARY KEY (id)
@@ -808,7 +906,7 @@ reminder_jobs: CHECK (((length(btrim(idempotency_key)) >= 1) AND (length(btrim(i
 reminder_jobs: UNIQUE (idempotency_key)
 reminder_jobs: PRIMARY KEY (id)
 reminder_jobs: CHECK ((status = ANY (ARRAY['pending'::text, 'dispatching'::text, 'sent'::text, 'cancelled'::text, 'failed'::text, 'unknown'::text])))
-reminder_jobs: CHECK ((target_kind = ANY (ARRAY['due_date'::text, 'trial_end'::text])))
+reminder_jobs: CHECK ((target_kind = ANY (ARRAY['due_date'::text, 'trial_end'::text, 'split_unpaid'::text])))
 reminder_offsets: UNIQUE (account_id, subscription_id, days_before)
 reminder_offsets: FOREIGN KEY (account_id, subscription_id) REFERENCES subscriptions(account_id, id) ON DELETE CASCADE
 reminder_offsets: CHECK (((days_before >= 0) AND (days_before <= 365)))
@@ -884,9 +982,20 @@ CREATE UNIQUE INDEX accounts_google_sub_unique ON public.accounts USING btree (g
 CREATE UNIQUE INDEX accounts_pkey ON public.accounts USING btree (id)
 CREATE UNIQUE INDEX auth_codes_pending_token_digest_key ON public.auth_codes USING btree (pending_token_digest)
 CREATE UNIQUE INDEX auth_codes_pkey ON public.auth_codes USING btree (id)
+CREATE UNIQUE INDEX bill_collection_shares_account_id_id_key ON public.bill_collection_shares USING btree (account_id, id)
+CREATE UNIQUE INDEX bill_collection_shares_one_per_member ON public.bill_collection_shares USING btree (collection_id, member_id)
+CREATE UNIQUE INDEX bill_collection_shares_pkey ON public.bill_collection_shares USING btree (id)
+CREATE UNIQUE INDEX bill_collections_account_id_id_key ON public.bill_collections USING btree (account_id, id)
+CREATE UNIQUE INDEX bill_collections_one_per_period ON public.bill_collections USING btree (split_id, due_date)
+CREATE UNIQUE INDEX bill_collections_pkey ON public.bill_collections USING btree (id)
 CREATE UNIQUE INDEX bill_spaces_account_id_id_key ON public.bill_spaces USING btree (account_id, id)
 CREATE UNIQUE INDEX bill_spaces_active_name_unique ON public.bill_spaces USING btree (account_id, lower(name)) WHERE (archived_at IS NULL)
 CREATE UNIQUE INDEX bill_spaces_pkey ON public.bill_spaces USING btree (id)
+CREATE UNIQUE INDEX bill_split_members_account_id_id_key ON public.bill_split_members USING btree (account_id, id)
+CREATE UNIQUE INDEX bill_split_members_pkey ON public.bill_split_members USING btree (id)
+CREATE UNIQUE INDEX bill_splits_account_id_id_key ON public.bill_splits USING btree (account_id, id)
+CREATE UNIQUE INDEX bill_splits_one_per_bill ON public.bill_splits USING btree (account_id, subscription_id)
+CREATE UNIQUE INDEX bill_splits_pkey ON public.bill_splits USING btree (id)
 CREATE UNIQUE INDEX candidate_decisions_pkey ON public.candidate_decisions USING btree (id)
 CREATE UNIQUE INDEX deletion_audit_logs_pkey ON public.deletion_audit_logs USING btree (id)
 CREATE UNIQUE INDEX detection_sources_account_id_id_key ON public.detection_sources USING btree (account_id, id)
@@ -941,6 +1050,7 @@ CREATE UNIQUE INDEX payments_evidence_unique ON public.payments USING btree (acc
 CREATE UNIQUE INDEX payments_idempotency_unique ON public.payments USING btree (account_id, subscription_id, idempotency_key) WHERE (idempotency_key IS NOT NULL)
 CREATE UNIQUE INDEX payments_occurrence_unique ON public.payments USING btree (account_id, subscription_id, scheduled_due_date) WHERE (scheduled_due_date IS NOT NULL)
 CREATE UNIQUE INDEX payments_pkey ON public.payments USING btree (id)
+CREATE UNIQUE INDEX promptpay_profiles_pkey ON public.promptpay_profiles USING btree (account_id)
 CREATE UNIQUE INDEX receipt_addresses_account_id_id_key ON public.receipt_addresses USING btree (account_id, id)
 CREATE UNIQUE INDEX receipt_addresses_one_active_per_account ON public.receipt_addresses USING btree (account_id) WHERE (active = true)
 CREATE UNIQUE INDEX receipt_addresses_pkey ON public.receipt_addresses USING btree (id)

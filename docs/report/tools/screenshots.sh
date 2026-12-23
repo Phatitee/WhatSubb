@@ -23,6 +23,8 @@ export MAIL_FROM=noreply@whatsubb.local MAIL_OUTBOX_DIR="$tmp/outbox"
 export RECEIPT_STORAGE_DRIVER=local RECEIPT_STORAGE_DIR="$tmp/receipts" RECEIPT_OCR_PROVIDER=fake
 export INBOUND_EMAIL_DOMAIN=inbound.example.com INBOUND_WEBHOOK_SECRET=local-synthetic-secret
 export FEED_PROVIDER=fixture
+PROMPTPAY_ENCRYPTION_KEY="$(head -c 32 /dev/zero | base64)"
+export PROMPTPAY_ENCRYPTION_KEY
 cd "$repo"
 npm run build >"$tmp/build.log" 2>&1 || { tail -30 "$tmp/build.log"; exit 1; }
 npm run db:migrate >/dev/null
