@@ -835,6 +835,8 @@ test("UX-28 one target per day, keyboard month boundaries and detail focus retur
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
+  // Phones move focus to the day heading one frame later; a key sent sooner lands there instead.
+  if (page.viewportSize()!.width < 960) await expect(page.locator("aside h2")).toBeFocused();
   const row = page.locator("aside .pulse-bill-card").filter({ hasText: "Netflix" });
   await row.press("Enter");
   await expect(page.getByRole("dialog")).toBeVisible();
