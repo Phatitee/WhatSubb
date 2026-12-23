@@ -1,0 +1,26 @@
+@startuml seq-uc14
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+participant "ที่เก็บไฟล์" as S
+alt ลบข้อมูลทั้งหมด
+  U -> W : พิมพ์ DELETE DATA และยืนยัน
+  W -> A : DELETE /me/data
+  A -> S : ลบไฟล์เอกสาร
+  A -> D : ลบบิล ประวัติ รถ กลุ่มบิล และคำตอบใน Feed
+  A --> W : 204 บัญชีและเซสชันยังอยู่
+else ลบบัญชี
+  U -> W : พิมพ์ DELETE ACCOUNT และยืนยัน
+  W -> A : DELETE /me
+  A -> S : ลบไฟล์เอกสาร
+  A -> D : ลบบัญชี ข้อมูล และทุกเซสชัน
+  A --> W : 204
+  W --> U : ไปหน้าเข้าสู่ระบบ
+end
+opt เกิดข้อผิดพลาด
+  W --> U : แจ้งว่าลบไม่สำเร็จ ให้ลองใหม่
+end
+@enduml

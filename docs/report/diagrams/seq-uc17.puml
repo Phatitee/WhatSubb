@@ -1,0 +1,35 @@
+@startuml seq-uc17
+!include style.iuml
+autonumber
+participant "ตัวตั้งเวลา" as T
+control "งาน Feed รายวัน" as J
+database "PostgreSQL" as D
+participant "บริการค้นหา" as S
+participant "เว็บไซต์สาธารณะ" as P
+participant "บริการโมเดลภาษา" as L
+actor "ผู้ดูแลระบบ" as M
+T -> J : เริ่มงาน (06:00 เวลาไทย)
+loop แต่ละบริการ
+  J -> D : จองงานของวันและบริการ
+  alt จองได้
+    J -> S : ค้นลิงก์ด้วยชื่อบริการเท่านั้น
+    J -> P : อ่านหน้าเว็บ
+    alt หน้าเว็บเปลี่ยนจากครั้งก่อน
+      J -> L : ดึงข้อเท็จจริงพร้อมข้อความอ้างอิง
+      L --> J : รายการที่พบ
+      alt หลักฐานครบและไม่ขัดกัน
+        J -> D : เผยแพร่ข่าวหรือข้อเสนอ
+      else หลักฐานไม่ครบหรือขัดกัน
+        J -> D : สถานะ needs_review
+      end
+    else เนื้อหาเดิม
+      J -> D : ปรับเวลาตรวจล่าสุด
+    end
+    J -> D : ผลงาน succeeded, partial หรือ failed
+  else ทำเสร็จแล้ว หรือมีงานอื่นทำอยู่
+    J -> J : ข้าม
+  end
+end
+== ตรวจรายการที่พักไว้ ==
+M -> D : npm run feed:review (approve หรือ reject)
+@enduml

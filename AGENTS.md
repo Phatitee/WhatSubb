@@ -22,6 +22,7 @@ WhatSubb is a web app only; there is no separate mobile app. "Mobile" means the 
 | Cross-device behavior | [Phase 2 Architecture](outputs/archive/whatsubb-phase-2-architecture.md) for account/API behavior. Do not add a mobile app framework. |
 | Gmail, AI, external price sources or policy | [Phase 4 requirements and policy notes](outputs/archive/whatsubb-phase-4-notes.md) and [Architecture](outputs/archive/whatsubb-phase-4-architecture.md) |
 | Cucumber, release checks, CI or incident recovery | [Quality and release plan](outputs/whatsubb-quality-testing-plan.md), the relevant requirement IDs, and [workflow](.github/workflows/quality.yml) |
+| Thai project report, its diagrams or screenshots | [Report rules](docs/report/AGENTS.md) |
 | Roadmap, BRD handoff or presentation | [WhatSubb Roadmap](outputs/whatsubb-roadmap.md) and [document index](outputs/whatsubb-phase-documents.md) |
 
 ## Verify and record

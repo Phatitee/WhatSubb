@@ -1,0 +1,34 @@
+@startuml seq-uc02
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+participant "Google" as G
+alt เข้าสู่ระบบด้วยอีเมลและรหัสผ่าน
+  U -> W : กรอกอีเมลและรหัสผ่าน
+  W -> A : POST /auth/login
+  A -> D : ตรวจรหัสผ่านและสร้างเซสชัน
+  alt ถูกต้อง
+    A --> W : 204
+  else รหัสผ่านไม่ถูกต้อง
+    A --> W : 401 Incorrect email or password
+  else อีเมลยังไม่ยืนยัน
+    A --> W : 403 และส่งรหัสยืนยันใหม่
+  else พยายามเกินจำนวนที่กำหนด
+    A --> W : 429
+  end
+else เข้าสู่ระบบด้วย Google
+  U -> W : กด Continue with Google
+  W -> A : GET /auth/google
+  A --> G : เปลี่ยนเส้นทางไปขออนุญาต
+  G --> A : GET /auth/google/callback
+  A -> D : ผูกหรือสร้างบัญชี และสร้างเซสชัน
+  A --> W : เปลี่ยนเส้นทางไป /app/
+end
+U -> W : กด Sign out
+W -> A : POST /auth/logout
+A -> D : ลบเซสชันปัจจุบัน
+A --> W : 204
+@enduml

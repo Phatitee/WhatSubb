@@ -1,0 +1,22 @@
+@startuml seq-uc05
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+U -> W : เลือกแก้ไขบิล และบันทึก
+W -> A : PATCH /subscriptions/:id (If-Match)
+alt เวอร์ชันตรงกัน
+  A -> D : ปรับข้อมูลและจัดคิวการเตือนใหม่
+  A --> W : 200
+else บิลถูกแก้จากอุปกรณ์อื่น
+  A --> W : 412
+  W --> U : ให้โหลดข้อมูลล่าสุด
+end
+U -> W : กด Delete และยืนยัน
+W -> A : DELETE /subscriptions/:id (If-Match)
+A -> D : ลบบิล ประวัติการชำระ และการเตือน\nบันทึกประวัติการลบ
+A --> W : 204
+W --> U : Bill deleted.
+@enduml

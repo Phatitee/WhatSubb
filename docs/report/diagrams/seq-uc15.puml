@@ -1,0 +1,32 @@
+@startuml seq-uc15
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+U -> W : เปิดหน้า Feed เลือกแท็บและตัวกรอง
+W -> A : GET /feed
+A -> D : อ่านบิล คำตอบ และข้อมูลที่เผยแพร่แล้ว
+A -> A : จับคู่บริการ ตรวจสิทธิ์ และจัดลำดับ
+A --> W : 200 การ์ด (ไม่ค้นเว็บขณะเปิดหน้า)
+W --> U : แสดงการ์ด
+U -> W : เปิดการ์ด
+W -> A : GET /feed/items/:id
+alt ข้อมูลยังอยู่
+  A --> W : 200 รายละเอียดและแหล่งที่มา
+  opt ระบบถามข้อมูลเพิ่ม
+    U -> W : ตอบคำถาม
+    W -> A : PATCH /feed/preferences\nหรือ PUT /feed/plans/:subscriptionId
+    A -> D : บันทึกคำตอบแยกจากบิล
+  end
+else แหล่งข้อมูลถูกถอน หรือบิลเปลี่ยนแล้ว
+  A --> W : 404
+  W --> U : แจ้งว่าการ์ดนี้ไม่มีแล้ว
+end
+opt บันทึกหรือซ่อนการ์ด
+  W -> A : PUT /feed/items/:id/saved หรือ /hidden
+  A -> D : บันทึกสถานะการ์ดของบัญชี
+  A --> W : 204
+end
+@enduml

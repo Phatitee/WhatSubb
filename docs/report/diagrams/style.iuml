@@ -1,0 +1,10 @@
+' Shared look for every diagram. render.sh mounts the fonts in ../fonts.
+skinparam dpi 160
+skinparam defaultFontName Sarabun
+skinparam defaultFontSize 14
+skinparam shadowing false
+skinparam monochrome true
+skinparam backgroundColor white
+skinparam padding 2
+skinparam maxMessageSize 220
+skinparam wrapWidth 260
