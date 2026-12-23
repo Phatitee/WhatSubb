@@ -60,7 +60,9 @@ export async function shareQrFile(qr: ShareQr): Promise<File> {
   line(`พร้อมเพย์ของ ${qr.displayName}`, top + side + 62, 800, 46);
   line("ตรวจชื่อผู้รับและยอดเงินก่อนโอน", top + side + 122, 600, 34, "#4d594f");
 
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (!blob) throw new Error("The QR image could not be made");
-  return new File([blob], `promptpay-qr-${qr.dueDate}.png`, { type: "image/png" });
+  // Not toBlob: Chromium encodes that in idle time, so a busy page waits seconds for the picture.
+  const [header, data] = canvas.toDataURL("image/png").split(",");
+  if (header !== "data:image/png;base64") throw new Error("The QR image could not be made");
+  const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
+  return new File([bytes], `promptpay-qr-${qr.dueDate}.png`, { type: "image/png" });
 }

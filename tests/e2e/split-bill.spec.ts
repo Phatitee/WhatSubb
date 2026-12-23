@@ -69,6 +69,19 @@ async function expectNoSideways(page: Page) {
   for (const figure of figures) expect(figure).toEqual({ over: 0, lines: 1 });
 }
 
+// Chromium's toBlob encodes in idle time, so a busy page can hold it back for seconds.
+test("the QR picture does not wait for the browser to be idle", async ({ page }) => {
+  await page.addInitScript(() => {
+    HTMLCanvasElement.prototype.toBlob = () => {}; // Idle time never comes.
+  });
+  await openBill(page, 1280, { settings: THREE, promptPay: PROFILE, collections: [collection("2027-01-15", [["Nok", "unpaid"]])] });
+  await card(page).getByRole("button", { name: "Show QR for Nok" }).click();
+  const image = page.getByRole("dialog", { name: "QR for Nok" }).getByRole("img");
+  await expect(image).toBeVisible();
+  const bytes = await image.evaluate(async (img: HTMLImageElement) => [...new Uint8Array(await (await fetch(img.src)).arrayBuffer())]);
+  expect(scanPng(Buffer.from(bytes))).toBeTruthy();
+});
+
 for (const width of [375, 1280]) {
   test(`plan 1, 5, 6, 7, 20: splits, sends a QR and tracks a payment at ${width} px`, async ({ page }) => {
     await fakeShareSheet(page);
