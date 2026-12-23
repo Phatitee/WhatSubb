@@ -95,7 +95,7 @@ async function sync(world: DiscoveryWorld) {
   await drain(world);
 }
 
-function deliver(world: DiscoveryWorld, subject: string, from: string, receivedAt: string, text: string) {
+function deliver(world: DiscoveryWorld, subject: string, from: string, receivedAt: string, text: string, label = "INBOX") {
   world.historyId += 1;
   world.gmail.messages.push({
     id: `mail-${world.historyId}`,
@@ -104,6 +104,7 @@ function deliver(world: DiscoveryWorld, subject: string, from: string, receivedA
     subject,
     receivedAt,
     text,
+    labelIds: [label],
   });
 }
 
@@ -123,6 +124,7 @@ function deliverReceipts(world: DiscoveryWorld, table: DataTable) {
         ...(row.cycle ? [`Billing cycle: ${row.cycle}`] : []),
         `Total: THB ${row.amount}`,
       ].join("\n"),
+      row.folder?.toUpperCase(),
     );
   }
 }

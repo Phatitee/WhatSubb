@@ -41,6 +41,7 @@ import {
   GmailAuthError,
   GmailConfigError,
   GmailHistoryExpiredError,
+  isSpamOrTrash,
   type GmailClient,
 } from "./gmail";
 
@@ -505,6 +506,8 @@ export class DiscoveryService {
     const processIds = async (ids: string[]) => {
       for (const id of ids) {
         const message = await client.getMessage(token, id);
+        // Checked on the fetched message: history also lists new Spam, and labels change.
+        if (isSpamOrTrash(message.labelIds)) continue;
         const items = parseEmailEvidence(message);
         await transaction(this.pool, async (db) => {
           for (const item of items) {
