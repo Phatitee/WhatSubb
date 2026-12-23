@@ -31,6 +31,12 @@ export class GmailScopeMissingError extends GmailAuthError {
 
 export class GmailHistoryExpiredError extends Error {}
 
+/** A message with the Gmail labels it has at the moment it is fetched. */
+export type GmailMessage = EmailMessageInput & { labelIds: string[] };
+
+/** Discovery never reads mail the user or Gmail has put in Spam or Trash. */
+export const isSpamOrTrash = (labelIds: string[]) => labelIds.includes("SPAM") || labelIds.includes("TRASH");
+
 /** Google's OAuth error codes that point at the server's client setup. */
 const CONFIG_OAUTH_ERRORS = new Set(["invalid_client", "unauthorized_client", "redirect_uri_mismatch"]);
 
@@ -65,7 +71,7 @@ export interface GmailClient {
   /** Ids of messages added since a history checkpoint. */
   listHistory(refreshToken: string, input: { startHistoryId: string; pageToken: string | null }): Promise<{ ids: string[]; nextPageToken: string | null; historyId: string }>;
   currentHistoryId(refreshToken: string): Promise<string>;
-  getMessage(refreshToken: string, id: string): Promise<EmailMessageInput>;
+  getMessage(refreshToken: string, id: string): Promise<GmailMessage>;
   revoke(refreshToken: string): Promise<void>;
 }
 
@@ -199,7 +205,7 @@ export class GoogleGmailClient implements GmailClient {
   }
 
   async listMessages(refreshToken: string, input: { query: string; pageToken: string | null }) {
-    const params = new URLSearchParams({ q: input.query, maxResults: "100" });
+    const params = new URLSearchParams({ q: input.query, maxResults: "100", includeSpamTrash: "false" });
     if (input.pageToken) params.set("pageToken", input.pageToken);
     const data = await this.get<{ messages?: { id: string }[]; nextPageToken?: string }>(refreshToken, `messages?${params}`);
     return { ids: (data.messages ?? []).map((m) => m.id), nextPageToken: data.nextPageToken ?? null };
@@ -221,15 +227,18 @@ export class GoogleGmailClient implements GmailClient {
     return profile.historyId;
   }
 
-  async getMessage(refreshToken: string, id: string): Promise<EmailMessageInput> {
-    const data = await this.get<{ id: string; internalDate?: string; payload?: GmailPayloadPart }>(
+  async getMessage(refreshToken: string, id: string): Promise<GmailMessage> {
+    const data = await this.get<{ id: string; labelIds?: string[]; internalDate?: string; payload?: GmailPayloadPart }>(
       refreshToken,
       `messages/${encodeURIComponent(id)}?format=full`,
     );
     const headers = data.payload?.headers ?? [];
     const header = (name: string) => headers.find((h) => h.name.toLowerCase() === name)?.value ?? "";
-    const text = collectText(data.payload);
+    const labelIds = data.labelIds ?? [];
+    // Spam and Trash bodies are not even decoded.
+    const text = collectText(isSpamOrTrash(labelIds) ? undefined : data.payload);
     return {
+      labelIds,
       id: data.id,
       from: header("from"),
       subject: header("subject"),
@@ -249,6 +258,8 @@ export class GoogleGmailClient implements GmailClient {
 
 export interface FixtureMessage extends EmailMessageInput {
   historyId: number;
+  /** Gmail's labels; a message without any is in the inbox. */
+  labelIds?: string[];
 }
 
 /**
@@ -291,7 +302,7 @@ export class FixtureGmailClient implements GmailClient {
     const after = input.query.match(/after:(\d{4})\/(\d{2})\/(\d{2})/);
     const since = after ? `${after[1]}-${after[2]}-${after[3]}` : "0000-00-00";
     const ids = [...this.messages]
-      .filter((m) => m.receivedAt.slice(0, 10) >= since)
+      .filter((m) => m.receivedAt.slice(0, 10) >= since && !isSpamOrTrash(m.labelIds ?? []))
       .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
       .map((m) => m.id);
     const start = input.pageToken ? Number(input.pageToken) : 0;
@@ -312,7 +323,7 @@ export class FixtureGmailClient implements GmailClient {
     return String(this.messages.reduce((max, m) => Math.max(max, m.historyId), 1));
   }
 
-  async getMessage(token: string, id: string): Promise<EmailMessageInput> {
+  async getMessage(token: string, id: string): Promise<GmailMessage> {
     this.assertToken(token);
     this.reads += 1;
     if (this.failAfterReads !== null && this.reads > this.failAfterReads) {
@@ -320,8 +331,8 @@ export class FixtureGmailClient implements GmailClient {
     }
     const message = this.messages.find((m) => m.id === id);
     if (!message) throw new Error("Missing fixture message");
-    const { historyId: _ignored, ...rest } = message;
-    return rest;
+    const { historyId: _ignored, labelIds = ["INBOX"], ...rest } = message;
+    return { ...rest, labelIds };
   }
 
   async revoke(token: string): Promise<void> {

@@ -137,3 +137,13 @@ Feature: ค้นหา subscription อัตโนมัติจากอี
       | MusicHub | me@example.test | 2026-12-12 | 129.00 | Monthly |
     Then the user is asked to reconnect Gmail
     And the items waiting for review are "StreamBox"
+
+  @TRK-08 @C-31
+  Scenario: อีเมลในสแปมและถังขยะไม่กลายเป็นรายการ
+    Given a user with Gmail connected
+    When Gmail receives these receipts on "2026-12-20":
+      | merchant  | account         | paidOn     | amount | cycle   | folder |
+      | SpamBox   | me@example.test | 2026-12-19 | 99.00  | Monthly | spam   |
+      | TrashBox  | me@example.test | 2026-12-19 | 89.00  | Monthly | trash  |
+      | StreamBox | me@example.test | 2026-12-19 | 149.00 | Monthly | inbox  |
+    Then the items waiting for review are "StreamBox"

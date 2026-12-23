@@ -6,7 +6,7 @@ import {
 } from "@testcontainers/postgresql";
 import { runner } from "node-pg-migrate";
 import { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildSyntheticDocumentBytes } from "../../../../eval/receipts/fixtures";
 import { createApi } from "../../src/api";
 import { DiscoveryService } from "../../src/discovery/discovery-service";
@@ -740,5 +740,69 @@ describe("Subscription discovery and confirmation", () => {
   it("requires sign-in for the review queue", async () => {
     const res = await fetch(base.replace("/api/v1", "") + "/api/v1/review/summary");
     expect(res.status).toBe(401);
+  });
+
+  const spamReceipt = (id: string, merchant: string, labelIds: string[]): FixtureMessage => ({
+    ...receiptEmail({ id, merchant, paidOn: "2026-12-10", amount: "99.00", cycle: "Monthly" }),
+    labelIds,
+  });
+  const names = async (cookie: string) => (await pending(cookie)).map((c) => c.serviceName).sort();
+  const sync = async (cookie: string, mailbox: string, body: object = {}) => {
+    await json(await call(`/email-accounts/${mailbox}/sync`, "POST", body, { cookie }), 202);
+    await drain();
+  };
+  const job = async (mailbox: string) =>
+    (await pool.query(
+      `SELECT j.state, j.page_token, j.messages_scanned, a.history_checkpoint
+       FROM email_sync_jobs j JOIN email_accounts a ON a.id = j.email_account_id
+       WHERE j.email_account_id = $1 ORDER BY j.seq DESC LIMIT 1`,
+      [mailbox],
+    )).rows[0];
+
+  it("skips new Spam and Trash in a later sync, keeping pages, checkpoint and earlier items", async () => {
+    const cookie = await signup("spam-history@example.test");
+    gmail.messages = [spamReceipt("s-first", "KeptCloud", ["INBOX"])];
+    const mailbox = await connectGmail(cookie);
+    gmail.messages.push(
+      spamReceipt("s-spam", "SpamCloud", ["SPAM"]),
+      spamReceipt("s-trash", "TrashCloud", ["TRASH"]),
+      spamReceipt("s-inbox", "InboxCloud", ["INBOX"]),
+    );
+    // Deleting mail that already made an item must not remove that item.
+    gmail.messages[0].labelIds = ["TRASH"];
+    await sync(cookie, mailbox);
+    expect(await names(cookie)).toEqual(["InboxCloud", "KeptCloud"]);
+    const last = historyCounter;
+    expect(await job(mailbox)).toEqual({ state: "succeeded", page_token: null, messages_scanned: 1, history_checkpoint: String(last) });
+    const stored = await pool.query("SELECT count(*)::int AS n FROM detection_sources WHERE external_message_id IN ('s-spam','s-trash')");
+    expect(stored.rows[0].n).toBe(0);
+  });
+
+  it("checks the labels the message has when fetched, not when it was listed", async () => {
+    const cookie = await signup("spam-moved@example.test");
+    gmail.messages = [spamReceipt("m-moved", "MovedCloud", ["INBOX"]), spamReceipt("m-stays", "StaysCloud", ["INBOX"])];
+    const read = gmail.getMessage.bind(gmail);
+    const spy = vi.spyOn(gmail, "getMessage").mockImplementation((token, id) => {
+      if (id === "m-moved") gmail.messages[0].labelIds = ["SPAM"];
+      return read(token, id);
+    });
+    try {
+      await connectGmail(cookie);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await names(cookie)).toEqual(["StaysCloud"]);
+  });
+
+  it("does not pick up mail that leaves Spam until a wider search runs", async () => {
+    const cookie = await signup("spam-rescued@example.test");
+    const mailbox = await connectGmail(cookie);
+    gmail.messages.push(spamReceipt("r-1", "RescuedCloud", ["SPAM"]));
+    await sync(cookie, mailbox);
+    gmail.messages[0].labelIds = ["INBOX"];
+    await sync(cookie, mailbox);
+    expect(await names(cookie)).toEqual([]);
+    await sync(cookie, mailbox, { rangeDays: 365 });
+    expect(await names(cookie)).toEqual(["RescuedCloud"]);
   });
 });

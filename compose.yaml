@@ -1,0 +1,25 @@
+# Local PostgreSQL 16 for development only. Start it with `npm run local:db`.
+# The user name and password are local defaults, not secrets. Do not reuse them anywhere else.
+name: whatsubb
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: whatsubb
+      POSTGRES_PASSWORD: whatsubb
+      POSTGRES_DB: whatsubb
+    ports:
+      # Bound to this computer only. Set WHATSUBB_DB_PORT in .env if 5432 is taken,
+      # and change the port in DATABASE_URL to match.
+      - "127.0.0.1:${WHATSUBB_DB_PORT:-5432}:5432"
+    volumes:
+      - whatsubb-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U whatsubb -d whatsubb"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  whatsubb-db:

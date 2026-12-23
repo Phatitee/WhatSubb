@@ -210,3 +210,6 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 
 <a id="combine-feed-2026-12-23"></a>
 **23 ธันวาคม 2026 · รวม `develop` ที่ `083e46b` (Feed) เข้า `feature/whatsubb-combine`** เปลี่ยน migration ของการหารบิลเป็น `1795881619000` และเพิ่มการทดสอบอัปเกรดจาก schema ของ `develop` กับถอยกลับ [feed-privacy.test.ts](../apps/api/test/integration/feed-privacy.test.ts) ตรวจว่าหมายเลขพร้อมเพย์ ชื่อเพื่อน และยอดของแต่ละคนไม่ไปถึงคำค้น prompt คำตอบ ตาราง หรือ log ของ Feed และการลบข้อมูลล้างทั้งสองฟีเจอร์ ผลในเครื่อง: `test:types`, `build`, `test:unit` 328, `test:bdd` 51 ฉาก, `test:integration` 159, `test:account` 5, `test:e2e` ผ่าน 258 ข้าม 80 ไม่มีข้อที่ล้ม, `bill-spaces.spec.ts` กับ `vehicle-bills.spec.ts` ด้วย `--repeat-each=5` ผ่าน 140 ข้าม 140
+
+<a id="gmail-skip-spam-2026-12-23"></a>
+**23 ธันวาคม 2026 · Gmail ไม่อ่านอีเมลในสแปมและถังขยะ (C-31)** เดิม sync รอบถัดไปใช้ `history.list` ซึ่งรวมอีเมลใหม่ในสแปมด้วย ตอนนี้ตรวจป้าย `SPAM`/`TRASH` ของอีเมลที่ดึงมาทุกเส้นทางก่อนแยกข้อความ และการค้นรอบแรกระบุ `includeSpamTrash=false` รายการที่ผู้ใช้มีอยู่แล้วไม่ถูกลบ อีเมลที่ย้ายออกจากสแปมภายหลังยังไม่ถูกเก็บใน sync รอบปกติ จะพบเมื่อขยายช่วงค้นจาก 90 เป็น 365 วันหรือเชื่อม Gmail ใหม่ ผ่าน: types, build, unit 333, BDD 52 scenarios และ integration ของ discovery กับ migrations (ไม่ได้ทดสอบกับ Gmail จริง)
