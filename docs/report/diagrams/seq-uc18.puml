@@ -1,0 +1,46 @@
+@startuml seq-uc18
+!include style.iuml
+autonumber
+actor "เจ้าของบิล" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+participant "โปรแกรมส่ง\nอีเมลเตือน" as R
+U -> W : ใส่ชื่อเพื่อน วิธีหาร และวันเริ่มเก็บเงิน
+W -> A : PUT /subscriptions/:id/split (If-Match)
+alt ข้อมูลถูกต้องและรุ่นตรงกัน
+  A -> D : บันทึกการหาร และสร้างรอบเมื่อถึงวันเริ่มเก็บเงิน
+  A --> W : 200
+else ชื่อหรือยอดไม่ถูกต้อง
+  A --> W : 400
+else ถูกแก้จากอุปกรณ์อื่น
+  A --> W : 412
+end
+== เมื่อถึงวันเริ่มเก็บเงินของแต่ละรอบ ==
+R -> D : สร้างรอบเก็บเงิน และแจ้งเตือนในแอป
+== เก็บเงินจากเพื่อน ==
+U -> W : กด QR ของเพื่อน
+opt ยังไม่มีหมายเลข PromptPay
+  U -> W : กรอกหมายเลขและชื่อผู้รับ
+  W -> A : PUT /promptpay
+  A -> D : เข้ารหัสแล้วบันทึก
+  A --> W : 200 เลข 4 หลักท้าย
+end
+W -> A : GET /subscriptions/:id/split/shares/:id/qr
+alt ถอดรหัสหมายเลขได้
+  A -> D : อ่านยอดและหมายเลขที่เข้ารหัส
+  A --> W : ข้อความ Thai QR พร้อมยอด
+  W --> U : ภาพ QR และข้อความสำหรับส่งต่อ
+else คีย์เข้ารหัสเปลี่ยนแล้ว
+  A --> W : 409 promptpay_unreadable
+  W --> U : ให้กรอกหมายเลขใหม่
+end
+U -> W : ยืนยันว่าได้รับเงินแล้ว (Mark paid)
+W -> A : POST /subscriptions/:id/split/shares/:id/status
+A -> D : บันทึกสถานะ paid
+A --> W : 200 ยอดที่เก็บแล้วและยอดค้าง
+== วันถัดจากวันครบกำหนด ==
+opt ยังมียอดค้าง
+  R --> U : อีเมลแจ้งเจ้าของบิล (ผ่านบริการส่งอีเมล)
+end
+@enduml

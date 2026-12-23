@@ -276,4 +276,43 @@ test.describe("Notification Center and Pending Review", () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     expect(overflow).toBe(false);
   });
+
+  test("M3: linking sends the renewal type and asks before moving a bill", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    await installReviewApi(page, { pending: 1 });
+    const civic = { id: "30000000-0000-4000-8000-000000000001", name: "Civic", registration: null, makeModel: null, archivedAt: null, version: 1 };
+    const target = "10000000-0000-4000-8000-000000000007";
+    const links: Record<string, unknown>[] = [];
+    await page.route("**/api/v1/vehicles*", (route) => route.fulfill({ json: [civic] }));
+    await page.route("**/api/v1/review/candidates/*/confirm", (route) =>
+      route.fulfill({
+        status: 409,
+        json: { error: "possible_duplicate", matches: [{ subscriptionId: target, name: "StreamBox", status: "active", amountInMinorUnits: 14900, currency: "THB", cycle: "monthly", billingAccount: null }] },
+      }),
+    );
+    await page.route("**/api/v1/review/candidates/*/link", async (route) => {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      links.push(body);
+      if (body.vehicleId && !body.moveBill) return route.fulfill({ status: 409, json: { error: "bill_would_move", currentPlace: "Home" } });
+      return route.fulfill({ json: { candidate: card("40000000-0000-4000-8000-000000000001", "StreamBox", 14900, { state: "linked" }), alreadyResolved: false, subscriptionId: target } });
+    });
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Review now" }).click();
+    const center = page.getByRole("dialog", { name: "Notification Center" });
+    await center.getByRole("button", { name: /StreamBox/ }).click();
+    await center.getByRole("combobox", { name: "Related to" }).selectOption("vehicle");
+    await center.getByLabel("Vehicle", { exact: true }).selectOption(civic.id);
+    await center.getByLabel("Renewal type").selectOption("annual_tax");
+    await center.getByRole("button", { name: "Confirm", exact: true }).click();
+    await center.getByRole("button", { name: "Link to this" }).click();
+
+    const move = center.getByRole("alert", { name: "Move this bill?" });
+    await expect(move).toContainText("StreamBox is in Home");
+    expect(links).toEqual([{ subscriptionId: target, vehicleId: civic.id, vehicleRenewalType: "annual_tax" }]);
+    await expect(move.getByRole("button", { name: "Keep in Home and link" })).toBeVisible();
+    expect(await center.evaluate((el) => [...el.querySelectorAll("*")].some((n) => n.getBoundingClientRect().right > el.getBoundingClientRect().right + 1))).toBe(false);
+    await move.getByRole("button", { name: "Move to Civic and link" }).click();
+    await expect(center.getByText("Linked the evidence to StreamBox.", { exact: false })).toBeVisible();
+    expect(links[1]).toEqual({ subscriptionId: target, vehicleId: civic.id, vehicleRenewalType: "annual_tax", moveBill: true });
+  });
 });

@@ -4,9 +4,11 @@ import type {
   ReceiptMetrics,
 } from "./receipts-api";
 import type { AccountProfile, TrackerBill } from "./tracker-api";
+import type { FeedPage } from "./feed-view";
 
 const STORAGE_KEY = "whatsubb.accountCache.v1";
 const RECEIPT_STORAGE_KEY = "whatsubb.receiptCache.v1";
+const FEED_STORAGE_KEY = "whatsubb.feedCache.v1";
 const FORECAST_MONTH_KEY = "whatsubb.forecast.selectedMonth";
 const SCROLL_PREFIX = "whatsubb.scroll.";
 
@@ -26,6 +28,10 @@ export type CachedReceiptState = {
   updatedAt: number;
 };
 
+/** One list of the Feed page, with every card loaded so far and where the reader was. */
+export type CachedFeedList = { page: FeedPage; updatedAt: number; scrollY: number };
+type CachedFeed = { accountId: string; lists: Record<string, CachedFeedList> };
+
 // In-memory only: holds the account verified via GET /api/v1/me during the
 // current browser JS runtime so client-side SPA tab switches never wipe <main>
 // to a blank frame waiting for a redundant /me roundtrip. Never persisted to
@@ -34,6 +40,7 @@ export type CachedReceiptState = {
 let verifiedAccountMemory: AccountProfile | null = null;
 let memoryCache: CachedAccountBills | null = null;
 let receiptMemoryCache: CachedReceiptState | null = null;
+let feedMemoryCache: CachedFeed | null = null;
 
 function safeSessionStorage(): Storage | null {
   try {
@@ -44,6 +51,20 @@ function safeSessionStorage(): Storage | null {
   }
 }
 
+const accountListeners = new Set<() => void>();
+
+/** Called when the verified account becomes known, switches or is cleared. */
+export function onVerifiedAccountChange(listener: () => void): () => void {
+  accountListeners.add(listener);
+  return () => void accountListeners.delete(listener);
+}
+
+function replaceVerifiedAccount(account: AccountProfile | null): void {
+  const changed = (verifiedAccountMemory?.id ?? null) !== (account?.id ?? null);
+  verifiedAccountMemory = account;
+  if (changed) for (const listener of accountListeners) listener();
+}
+
 export function getVerifiedAccount(): AccountProfile | null {
   return verifiedAccountMemory;
 }
@@ -52,11 +73,11 @@ export function setVerifiedAccount(account: AccountProfile): void {
   if (verifiedAccountMemory && verifiedAccountMemory.id !== account.id) {
     clearAccountCache();
   }
-  verifiedAccountMemory = account;
+  replaceVerifiedAccount(account);
 }
 
 export function clearVerifiedAccount(): void {
-  verifiedAccountMemory = null;
+  replaceVerifiedAccount(null);
 }
 
 export function getCachedAccountBills(accountId: string): CachedAccountBills | null {
@@ -176,14 +197,54 @@ export function setCachedReceiptState(
   return next;
 }
 
+function feedCache(accountId: string): CachedFeed {
+  if (feedMemoryCache?.accountId === accountId) return feedMemoryCache;
+  let stored: Partial<CachedFeed> | null = null;
+  try {
+    stored = JSON.parse(safeSessionStorage()?.getItem(FEED_STORAGE_KEY) ?? "null");
+  } catch {
+    // A damaged entry counts as no entry.
+  }
+  // Another account's list is dropped here and overwritten by the next write.
+  const own = stored?.accountId === accountId && stored.lists && typeof stored.lists === "object";
+  feedMemoryCache = { accountId, lists: own ? stored!.lists! : {} };
+  return feedMemoryCache;
+}
+
+export function getCachedFeedList(accountId: string, key: string): CachedFeedList | null {
+  return accountId ? (feedCache(accountId).lists[key] ?? null) : null;
+}
+
+/** Keeps a list for this account, or forgets it when `list` is null. */
+export function setCachedFeedList(accountId: string, key: string, list: CachedFeedList | null): void {
+  if (!accountId) return;
+  const cache = feedCache(accountId);
+  if (list) cache.lists[key] = list;
+  else delete cache.lists[key];
+  try {
+    safeSessionStorage()?.setItem(FEED_STORAGE_KEY, JSON.stringify(cache));
+  } catch {
+    // Ignore quota errors in restricted browsers.
+  }
+}
+
+/** Makes the lists load again the next time they are shown, while keeping them readable. */
+export function expireCachedFeed(accountId: string, except?: string): void {
+  for (const [key, list] of Object.entries(feedCache(accountId).lists)) {
+    if (key !== except) setCachedFeedList(accountId, key, { ...list, updatedAt: 0 });
+  }
+}
+
 export function clearAccountCache(): void {
-  verifiedAccountMemory = null;
+  replaceVerifiedAccount(null);
   memoryCache = null;
   receiptMemoryCache = null;
+  feedMemoryCache = null;
   const storage = safeSessionStorage();
   if (storage) {
     try {
       storage.removeItem(STORAGE_KEY);
+      storage.removeItem(FEED_STORAGE_KEY);
       storage.removeItem(RECEIPT_STORAGE_KEY);
       storage.removeItem(FORECAST_MONTH_KEY);
     } catch {

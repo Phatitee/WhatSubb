@@ -8,6 +8,13 @@ import {
   type EmailSyncJob,
   type IgnoreRule,
 } from "../lib/review-api";
+import {
+  GMAIL_TESTING_NOTE,
+  gmailAccessEndedText,
+  gmailOutcomeMessage,
+  readGmailOutcome,
+  type GmailConnectOutcome,
+} from "../lib/gmail-connect";
 import { ActionLabel } from "./loading-ui";
 
 function jobLabel(job: EmailSyncJob | null): string {
@@ -30,6 +37,8 @@ function jobLabel(job: EmailSyncJob | null): string {
  */
 export function EmailSyncSection() {
   const [available, setAvailable] = useState<boolean | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [outcome, setOutcome] = useState<GmailConnectOutcome | null>(null);
   const [accounts, setAccounts] = useState<EmailAccount[]>([]);
   const [rules, setRules] = useState<IgnoreRule[]>([]);
   const [range, setRange] = useState<90 | 365>(90);
@@ -41,6 +50,7 @@ export function EmailSyncSection() {
     try {
       const [result, ruleList] = await Promise.all([reviewApi.emailAccounts(), reviewApi.ignoreRules()]);
       setAvailable(result.gmailAvailable);
+      setTesting(result.gmailTesting === true);
       setAccounts(result.accounts);
       setRules(ruleList);
       setError("");
@@ -53,12 +63,17 @@ export function EmailSyncSection() {
 
   useEffect(() => {
     void load();
-    const params = new URLSearchParams(window.location.search);
-    const outcome = params.get("gmail");
-    if (outcome === "connected") setMessage("Gmail connected. The first search runs in the background.");
-    if (outcome === "failed") setError("Gmail couldn’t be connected. Check that you allowed read access, then try again.");
-    if (outcome === "cancelled") setMessage("Gmail was not connected.");
+    // Google sends the browser back with ?gmail=<outcome>. Read it once, then drop it from the
+    // address so a reload doesn't repeat the message.
+    const url = new URL(window.location.href);
+    const returned = readGmailOutcome(url.searchParams.get("gmail"));
+    if (!returned) return;
+    setOutcome(returned);
+    url.searchParams.delete("gmail");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   }, [load]);
+
+  const outcomeMessage = outcome ? gmailOutcomeMessage(outcome, testing) : null;
 
   // Follow a running sync so the status and the bell update when it finishes.
   const running = accounts.some((a) => a.latestJob && (a.latestJob.state === "queued" || a.latestJob.state === "running"));
@@ -76,6 +91,7 @@ export function EmailSyncSection() {
   async function connect() {
     setBusy("connect");
     setError("");
+    setOutcome(null);
     try {
       const { authorizationUrl } = await reviewApi.connectGmail(range);
       window.location.assign(authorizationUrl);
@@ -137,12 +153,31 @@ export function EmailSyncSection() {
         WhatSubb asks for read-only access and searches for receipts and invoices. Nothing is tracked until you confirm it in
         Pending Review. Email text is read once and not kept.
       </p>
+      {outcomeMessage && (
+        <div
+          role={outcomeMessage.tone === "alert" ? "alert" : "status"}
+          className={`pulse-banner ${outcomeMessage.tone === "alert" ? "pulse-banner-alert" : "pulse-banner-notice"} pulse-gmail-outcome`}
+        >
+          <p>{outcomeMessage.text}</p>
+          {outcomeMessage.retry && available && (
+            <button
+              type="button"
+              className="pulse-btn pulse-btn-sm pulse-btn-dark"
+              disabled={busy === "connect"}
+              onClick={() => void connect()}
+            >
+              <ActionLabel idle="Try again" busy="Opening Google…" isBusy={busy === "connect"} />
+            </button>
+          )}
+        </div>
+      )}
       {message && <p role="status" className="pulse-banner pulse-banner-notice">{message}</p>}
       {error && <p role="alert" className="pulse-banner pulse-banner-alert">{error}</p>}
 
       {available === false && (
         <p className="pulse-section-sub">Gmail sync isn’t set up on this server yet. You can still scan receipts or add subscriptions yourself.</p>
       )}
+      {available && testing && <p className="pulse-section-sub pulse-gmail-testing">{GMAIL_TESTING_NOTE}</p>}
 
       {accounts.map((account) => (
         <div key={account.id} className="pulse-sync-row">
@@ -152,8 +187,8 @@ export function EmailSyncSection() {
               {account.status === "connected"
                 ? `Connected · Searched ${account.syncedRangeDays >= 365 ? "12 months" : `${account.syncedRangeDays || 90} days`}`
                 : account.status === "revoked"
-                  ? "Access was revoked or expired. Reconnect Gmail, then retry."
-                  : "Disconnected. Syncing is off."}
+                  ? gmailAccessEndedText(testing)
+                  : "Disconnected. Syncing is off. Reconnect to search this mailbox again."}
             </small>
             <small aria-live="polite">{jobLabel(account.latestJob)}</small>
           </div>

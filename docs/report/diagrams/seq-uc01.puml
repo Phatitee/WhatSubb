@@ -1,0 +1,24 @@
+@startuml seq-uc01
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+participant "บริการส่งอีเมล" as M
+U -> W : กรอกชื่อ อีเมล รหัสผ่าน ยอมรับข้อกำหนด
+W -> A : POST /auth/signup
+A -> D : สร้างบัญชีที่ยังไม่ยืนยัน และรหัส
+A -> M : ส่งรหัส 6 หลัก
+A --> W : 202 พร้อมคุกกี้รอยืนยัน
+U -> W : กรอกรหัสยืนยัน
+W -> A : POST /auth/verify-email
+alt รหัสถูกต้องและยังไม่หมดอายุ
+  A -> D : ยืนยันอีเมล และสร้างเซสชัน
+  A --> W : 204
+  W --> U : เปิดหน้า /app/
+else รหัสผิด ใช้แล้ว หรือหมดอายุ
+  A --> W : 401
+  W --> U : แจ้งให้ตรวจรหัสหรือขอใหม่
+end
+@enduml

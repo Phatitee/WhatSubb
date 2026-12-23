@@ -85,6 +85,42 @@ export function formatReminderEmail(input: ReminderEmailInput): EmailMessage {
   };
 }
 
+export interface SplitReminderEmailInput {
+  to: string;
+  billName: string;
+  dueDate: string;
+  unpaidCount: number;
+  outstandingInMinorUnits: number;
+  currency: "THB" | "USD";
+  origin: string;
+  idempotencyKey: string;
+}
+
+/**
+ * Tells the owner that friends have not paid. It goes to the owner only, and leaves out friends'
+ * names (removing a friend must remove the name everywhere) and the PromptPay number.
+ */
+export function formatSplitReminderEmail(input: SplitReminderEmailInput): EmailMessage {
+  const amount = formatMinorUnits(input.outstandingInMinorUnits, input.currency);
+  const appUrl = new URL("/app/bills/", new URL(input.origin).origin).toString();
+  const shares = input.unpaidCount === 1 ? "1 share is" : `${input.unpaidCount} shares are`;
+  const headline = `${shares} still unpaid for ${input.billName}`;
+  const detail = `Charge date: ${input.dueDate}`;
+  const next = "Open the bill to send the QR again or mark a share as paid. WhatSubb does not message your friends.";
+  return {
+    to: input.to,
+    subject: `WhatSubb reminder: ${headline}`,
+    text: [headline, `Outstanding: ${amount}`, detail, next, appUrl].join("\n"),
+    html: [
+      `<p><strong>${escapeHtml(headline)}</strong></p>`,
+      `<p>Outstanding: ${escapeHtml(amount)}<br>${escapeHtml(detail)}</p>`,
+      `<p>${escapeHtml(next)}</p>`,
+      `<p><a href="${escapeHtml(appUrl)}">Open WhatSubb</a></p>`,
+    ].join("\n"),
+    idempotencyKey: input.idempotencyKey,
+  };
+}
+
 function subjectFor(purpose?: CodePurpose) {
   if (purpose === "verify_email") return "WhatSubb verification code";
   if (purpose === "reset_password") return "WhatSubb password reset code";

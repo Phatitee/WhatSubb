@@ -16,6 +16,25 @@ import type { Request, Response } from "express";
 import { Identity } from "../identity";
 import { fields } from "../shared";
 import { DiscoveryService } from "./discovery-service";
+import type { GmailConnectOutcome } from "../../../../lib/gmail-connect";
+import { GmailConfigError, GmailScopeMissingError } from "./gmail";
+
+/**
+ * Where the Gmail callback sends the browser. The outcome names only what WhatSubb knows: Google
+ * answers "access_denied" for a Cancel and for an account that is not an invited tester alike.
+ */
+export function gmailOutcomeLocation(outcome: GmailConnectOutcome): string {
+  return `/app/account/?gmail=${outcome}#email-sync`;
+}
+
+export function gmailOutcomeForError(error: unknown): GmailConnectOutcome {
+  if (error instanceof GmailScopeMissingError) return "scope_missing";
+  if (error instanceof GmailConfigError) return "setup";
+  const status = (error as { getStatus?: () => number })?.getStatus?.();
+  if (status === 400) return "expired";
+  if (status === 503) return "unavailable";
+  return "failed";
+}
 
 @Controller()
 export class DiscoveryController {
@@ -62,8 +81,8 @@ export class DiscoveryController {
   @HttpCode(200)
   async link(@Req() req: Request, @Param("id", ParseUUIDPipe) id: string, @Body() input: unknown) {
     const account = await this.identity.account(req);
-    const body = fields(input, ["subscriptionId"]);
-    return this.discovery.link(account.id, id, body.subscriptionId);
+    const { subscriptionId, ...place } = fields(input, ["subscriptionId", "vehicleId", "vehicleRenewalType", "moveBill"]);
+    return this.discovery.link(account.id, id, subscriptionId, place);
   }
 
   @Post("review/candidates/:id/dismiss")
@@ -78,7 +97,7 @@ export class DiscoveryController {
   @HttpCode(200)
   async duplicates(@Req() req: Request, @Body() input: unknown) {
     const account = await this.identity.account(req);
-    const body = fields(input, ["name", "currency", "billingAccount", "excludeSubscriptionId"]);
+    const body = fields(input, ["name", "currency", "billingAccount", "excludeSubscriptionId", "vehicleId"]);
     return this.discovery.duplicates(account.id, body);
   }
 
@@ -120,6 +139,7 @@ export class DiscoveryController {
     const account = await this.identity.account(req);
     return {
       gmailAvailable: this.discovery.gmailAvailable(),
+      gmailTesting: this.discovery.gmailTesting(),
       accounts: await this.discovery.listEmailAccounts(account.id),
     };
   }
@@ -147,15 +167,21 @@ export class DiscoveryController {
       res.redirect(302, "/login/?next=/app/account/%23email-sync");
       return;
     }
-    if (error || !state || !code) {
-      res.redirect(302, "/app/account/?gmail=cancelled#email-sync");
+    if (error) {
+      // access_denied covers both Cancel and an account Google does not allow while the app is
+      // in Testing; other codes come from Google's own checks.
+      res.redirect(302, gmailOutcomeLocation(error === "access_denied" ? "denied" : "failed"));
+      return;
+    }
+    if (!state || !code) {
+      res.redirect(302, gmailOutcomeLocation("cancelled"));
       return;
     }
     try {
       await this.discovery.completeGmailConnect(accountId, state, code);
-      res.redirect(302, "/app/account/?gmail=connected#email-sync");
-    } catch {
-      res.redirect(302, "/app/account/?gmail=failed#email-sync");
+      res.redirect(302, gmailOutcomeLocation("connected"));
+    } catch (failure) {
+      res.redirect(302, gmailOutcomeLocation(gmailOutcomeForError(failure)));
     }
   }
 

@@ -421,10 +421,11 @@ test("[C-04] stores trial end date separately from first charge date and shows t
   await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Streaming Trial");
   await page.getByLabel("Amount per bill").fill("349");
+  await page.getByText("More options").click();
   await page.getByLabel("Trial end date").fill("2028-02-15");
   await page.getByLabel("Next billing date").fill("2028-02-10");
   await page.getByRole("button", { name: "Save bill" }).click();
-  await expect(page.getByRole("main").getByRole("alert")).toContainText("Trial end date cannot be after the next billing date.");
+  await expect(page.getByRole("dialog", { name: "Add manually" }).getByRole("alert")).toContainText("Trial end date cannot be after the next billing date.");
 
   await page.getByLabel("Trial end date").fill("2028-02-08");
   await page.getByLabel("Next billing date").fill("2028-02-10");
@@ -500,6 +501,7 @@ test("[C-05, C-08, Logos] filters by category on /app/bills/, saves a tier-2 dom
   // Add Netflix in Subscriptions
   await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Netflix");
+  await page.getByText("More options").click();
   await page.getByLabel("Category").selectOption("subscription");
   await page.getByLabel("Amount per bill").fill("349");
   await page.getByLabel("Next billing date").fill("2028-01-31");
@@ -508,10 +510,10 @@ test("[C-05, C-08, Logos] filters by category on /app/bills/, saves a tier-2 dom
   // Add Electricity in Home & utilities with a tier-2 website domain logo
   await openManualAddBill(page);
   await page.getByLabel("Bill name").fill("Electricity");
+  await page.getByText("More options").click();
   await page.getByLabel("Category").selectOption("home_utilities");
   await page.getByLabel("Amount per bill").fill("1500");
   await page.getByLabel("Next billing date").fill("2028-02-05");
-  await page.getByText("Change logo").click();
   await page.getByLabel("Logo source").selectOption("domain");
   await page.getByLabel("Provider website domain").fill("mea.or.th");
   await page.getByRole("button", { name: "Save bill" }).click();
@@ -545,9 +547,9 @@ test("[C-05, C-08, Logos] filters by category on /app/bills/, saves a tier-2 dom
   await page.getByLabel("Search bills").fill("");
   await expect(page.locator(".billList article")).toHaveCount(2);
 
-  // Calendar tab opens the dedicated full calendar route
+  // Month opens the dedicated full calendar route
   await page.goto("/app/");
-  await page.getByRole("region", { name: "Upcoming schedule" }).getByRole("link", { name: "Open full calendar" }).click();
+  await page.getByRole("navigation", { name: "Schedule view" }).getByRole("link", { name: "Month" }).click();
   await expect(page).toHaveURL(/\/app\/calendar\//);
   await expect(page.getByRole("heading", { name: "Bill calendar" })).toBeVisible();
 });
@@ -633,7 +635,7 @@ test("UX-03 week paging moves the selected day across New Year and back", async 
   const next = agenda.getByLabel("Next week");
   await next.click();
   await expect(agenda).toContainText("Nothing due on 25 December 2026");
-  await expect(agenda).toContainText("21 Dec – 27 Dec");
+  await expect(agenda).toContainText("21–27 Dec");
   await next.click();
   await expect(agenda).toContainText("Showing 1 January 2027");
   await agenda.getByLabel("Previous week").dblclick();

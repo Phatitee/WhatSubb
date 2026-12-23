@@ -37,6 +37,8 @@ import {
   type CustomDueDate,
 } from "../../../lib/bills";
 import { isSubscriptionStatus, maskAccount, type SubscriptionStatus } from "../../../lib/discovery";
+import { HOME_SPACE } from "../../../lib/spaces";
+import { isUuid, isVehicleRenewalType, type VehicleRenewalType } from "../../../lib/vehicles";
 import { recordDeletionAudit } from "./audit";
 import { hashAccountKey, linkCandidatesToNewSubscription } from "./discovery/discovery-core";
 import { Identity } from "./identity";
@@ -48,6 +50,8 @@ import {
   validateReminderOffsets,
 } from "./reminders";
 import { API_OPTIONS, type ApiOptions, fields, transaction } from "./shared";
+import { assertLinkableSpace } from "./spaces";
+import { assertLinkableVehicle } from "./vehicles";
 
 export const subscriptionColumns = `id, name, amount_in_minor_units::float8 AS "amountInMinorUnits", currency, cycle,
   category, logo, reminders_enabled AS "remindersEnabled",
@@ -59,6 +63,8 @@ export const subscriptionColumns = `id, name, amount_in_minor_units::float8 AS "
   installments_paid AS "installmentsPaid",
   variable_recent_amounts::float8[] AS "variableRecentAmounts",
   status, billing_account AS "billingAccount",
+  vehicle_id AS "vehicleId", vehicle_renewal_type AS "vehicleRenewalType",
+  COALESCE(built_in_space, space_id::text) AS space,
   version`;
 
 const keys = [
@@ -80,6 +86,9 @@ const keys = [
   "customDates",
   "status",
   "billingAccount",
+  "vehicleId",
+  "vehicleRenewalType",
+  "space",
 ] as const;
 
 const createKeys = [...keys, "linkCandidateIds"] as const;
@@ -91,6 +100,11 @@ const cycleSpecificKeys = [
   "variableRecentAmounts",
   "customDates",
 ] as const;
+
+/** Home is a fixed value and the user's own spaces are rows, so each has its own column. */
+function spaceColumnsFor(space: string | null): { spaceId: string | null; builtIn: string | null } {
+  return space === HOME_SPACE ? { spaceId: null, builtIn: HOME_SPACE } : { spaceId: space, builtIn: null };
+}
 
 export type SubscriptionRow = {
   id: string;
@@ -113,6 +127,10 @@ export type SubscriptionRow = {
   customDates?: CustomDueDate[] | null;
   status: SubscriptionStatus;
   billingAccount: string | null;
+  vehicleId: string | null;
+  vehicleRenewalType: VehicleRenewalType | null;
+  /** "home", the id of one of the user's spaces, or null. */
+  space: string | null;
   version: number;
 };
 
@@ -137,6 +155,10 @@ type ValidatedSubscription = {
   status: SubscriptionStatus;
   billingAccount: string | null;
   accountKey: string | null;
+  vehicleId: string | null;
+  vehicleRenewalType: VehicleRenewalType | null;
+  /** "home", the id of one of the user's spaces, or null. */
+  space: string | null;
 };
 
 function date(value: unknown) {
@@ -370,10 +392,27 @@ function validate(
     }
   }
 
+  // A bill may point at one vehicle; ownership is checked against the database by the caller.
+  const vehicleId = item.vehicleId ?? null;
+  if (vehicleId !== null && !isUuid(vehicleId)) throw new BadRequestException("Invalid vehicle");
+  const vehicleRenewalType = item.vehicleRenewalType ?? null;
+  if (vehicleRenewalType !== null && !isVehicleRenewalType(vehicleRenewalType))
+    throw new BadRequestException("Invalid vehicleRenewalType");
+  if (vehicleRenewalType !== null && vehicleId === null)
+    throw new BadRequestException("A renewal type needs a vehicle");
+  // Or in Home, or in one of the user's spaces, but only in one place at a time.
+  const space = item.space ?? null;
+  if (space !== null && space !== HOME_SPACE && !isUuid(space)) throw new BadRequestException("Invalid space");
+  if (space !== null && vehicleId !== null)
+    throw new BadRequestException("A bill can belong to a vehicle or a space, not both");
+
   return {
     status: rawStatus,
     billingAccount,
     accountKey,
+    vehicleId,
+    vehicleRenewalType,
+    space,
     name: name.trim(),
     amountInMinorUnits,
     currency,
@@ -438,6 +477,15 @@ async function attachRelated(
     customDates:
       row.cycle === "custom_dates" ? (bySubscription.get(row.id) ?? []) : null,
   }));
+}
+
+/** Every bill of the account, oldest first, with custom dates and reminder offsets. */
+export async function listOwnedSubscriptions(db: Pool | PoolClient, account: string): Promise<SubscriptionRow[]> {
+  const { rows } = await db.query<SubscriptionRow>(
+    `SELECT ${subscriptionColumns} FROM subscriptions WHERE account_id=$1 ORDER BY created_at,id`,
+    [account],
+  );
+  return attachRelated(db, account, rows);
 }
 
 export async function hydrateSubscriptionRow(
@@ -534,11 +582,7 @@ export class TrackerController {
       );
       return attachRelated(this.options.pool, account.id, rows);
     }
-    const { rows } = await this.options.pool.query<SubscriptionRow>(
-      `SELECT ${subscriptionColumns} FROM subscriptions WHERE account_id=$1 ORDER BY created_at,id`,
-      [account.id],
-    );
-    return attachRelated(this.options.pool, account.id, rows);
+    return listOwnedSubscriptions(this.options.pool, account.id);
   }
 
   @Post()
@@ -554,14 +598,18 @@ export class TrackerController {
     const data = validate(body);
     const now = this.identity.now();
     const created = await transaction(this.options.pool, async (db) => {
+      if (data.vehicleId) await assertLinkableVehicle(db, account.id, data.vehicleId);
+      const place = spaceColumnsFor(data.space);
+      if (place.spaceId) await assertLinkableSpace(db, account.id, place.spaceId);
       const result = await db.query<SubscriptionRow>(
         `INSERT INTO subscriptions(
           account_id,name,amount_in_minor_units,currency,cycle,
           category,logo,reminders_enabled,
           next_billing_date,next_billing_date_source,trial_end_date,
           cycle_interval,installments_total,installments_paid,variable_recent_amounts,
-          billing_anchor_day,status,billing_account,account_key
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING ${subscriptionColumns}`,
+          billing_anchor_day,status,billing_account,account_key,
+          vehicle_id,vehicle_renewal_type,space_id,built_in_space
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) RETURNING ${subscriptionColumns}`,
         [
           account.id,
           data.name,
@@ -582,6 +630,10 @@ export class TrackerController {
           data.status,
           data.billingAccount,
           data.accountKey ?? "",
+          data.vehicleId,
+          data.vehicleRenewalType,
+          place.spaceId,
+          place.builtIn,
         ],
       );
       const row = result.rows[0];
@@ -647,6 +699,10 @@ export class TrackerController {
         }
       }
       Object.assign(merged, patch);
+      // Unlinking the vehicle also clears its renewal type.
+      if (patch.vehicleId === null && patch.vehicleRenewalType === undefined) {
+        merged.vehicleRenewalType = null;
+      }
       if (
         merged.cycle === "custom_dates" &&
         patch.customDates !== undefined &&
@@ -656,6 +712,9 @@ export class TrackerController {
       }
 
       const data = validate(merged, current);
+      if (data.vehicleId) await assertLinkableVehicle(db, account.id, data.vehicleId, current.vehicleId);
+      const place = spaceColumnsFor(data.space);
+      if (place.spaceId) await assertLinkableSpace(db, account.id, place.spaceId);
       const updated = (
         await db.query<SubscriptionRow>(
           `UPDATE subscriptions
@@ -665,6 +724,8 @@ export class TrackerController {
                cycle_interval=$13,installments_total=$14,installments_paid=$15,
                variable_recent_amounts=$16,billing_anchor_day=$17,
                status=$18,billing_account=$19,account_key=COALESCE($20, account_key),
+               vehicle_id=$21,vehicle_renewal_type=$22,
+               space_id=$23,built_in_space=$24,
                version=version+1,updated_at=now()
            WHERE account_id=$1 AND id=$2 RETURNING ${subscriptionColumns}`,
           [
@@ -688,6 +749,10 @@ export class TrackerController {
             data.status,
             data.billingAccount,
             data.accountKey,
+            data.vehicleId,
+            data.vehicleRenewalType,
+            place.spaceId,
+            place.builtIn,
           ],
         )
       ).rows[0];

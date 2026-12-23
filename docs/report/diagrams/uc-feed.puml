@@ -1,0 +1,25 @@
+@startuml uc-feed
+!include style.iuml
+left to right direction
+
+actor "ผู้ใช้" as user
+actor "ตัวตั้งเวลา" as timer
+actor "ผู้ดูแลระบบ" as admin
+rectangle "WhatSubb" {
+  usecase "UC-15 ดูข่าวและข้อเสนอใน Feed" as uc15
+  usecase "UC-16 เปรียบเทียบทางเลือกก่อนตัดสินใจ" as uc16
+  usecase "UC-17 รวบรวมข้อมูล Feed รายวัน" as uc17
+}
+actor "เว็บไซต์สาธารณะ" as web
+actor "บริการค้นหา" as search
+actor "บริการโมเดลภาษา" as llm
+
+user -- uc15
+user -- uc16
+uc16 .> uc15 : <<extend>>
+timer -- uc17
+admin -- uc17
+uc17 -- web
+uc17 -- search
+uc17 -- llm
+@enduml

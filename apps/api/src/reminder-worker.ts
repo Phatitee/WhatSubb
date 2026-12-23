@@ -1,6 +1,7 @@
 import { Pool } from "pg";
 import { mailerFromEnv } from "./mail";
 import { processDueReminders } from "./reminders";
+import { runSplitPass } from "./splits/split-core";
 
 function required(name: string): string {
   const value = process.env[name];
@@ -13,11 +14,15 @@ async function runOnce(
   sendEmail: ReturnType<typeof mailerFromEnv>["sendEmail"],
   origin: string,
 ) {
-  const summary = await processDueReminders(pool, sendEmail, origin, new Date());
+  const now = new Date();
+  // Collections first, so a reminder for one that is due goes out in the same pass.
+  const splits = await runSplitPass(pool, now);
+  const summary = await processDueReminders(pool, sendEmail, origin, now);
   console.info(
     JSON.stringify({
       event: "reminder_worker_pass",
       ...summary,
+      splits,
       at: new Date().toISOString(),
     }),
   );

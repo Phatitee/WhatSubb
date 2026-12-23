@@ -96,7 +96,182 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881613000_receipt_ocr" },
       { name: "1795881614000_receipt_fk_set_null_column" },
       { name: "1795881615000_subscription_discovery" },
+      { name: "1795881616000_vehicles" },
+      { name: "1795881617000_bill_spaces" },
+      { name: "1795881618000_feed" },
+      { name: "1795881619000_bill_splits" },
     ]);
+  });
+
+  it("C-10: adds vehicles to an upgraded database without changing existing bills, and rolls back cleanly", async () => {
+    const upgradeClient = new Client({ connectionString: postgres.getConnectionUri() });
+    await upgradeClient.connect();
+    try {
+      await migrate("vehicles_upgrade", 16);
+      await upgradeClient.query("SET search_path TO vehicles_upgrade");
+      const { rows: [{ id: account }] } = await upgradeClient.query<{ id: string }>(
+        "INSERT INTO accounts (email) VALUES ('vehicle-upgrade@example.test') RETURNING id",
+      );
+      for (const name of ["Music", "Car insurance"]) {
+        await upgradeClient.query(
+          `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle, category)
+           VALUES ($1, $2, 13900, 'THB', 'annual', 'vehicle')`,
+          [account, name],
+        );
+      }
+      await migrate("vehicles_upgrade");
+      const { rows } = await upgradeClient.query(
+        "SELECT name, category, vehicle_id, vehicle_renewal_type FROM subscriptions WHERE account_id = $1 ORDER BY name",
+        [account],
+      );
+      expect(rows).toEqual([
+        { name: "Car insurance", category: "vehicle", vehicle_id: null, vehicle_renewal_type: null },
+        { name: "Music", category: "vehicle", vehicle_id: null, vehicle_renewal_type: null },
+      ]);
+      expect((await upgradeClient.query("SELECT count(*)::int AS n FROM vehicles")).rows[0].n).toBe(0);
+
+      await runner({
+        databaseUrl: postgres.getConnectionUri(),
+        schema: "vehicles_upgrade",
+        migrationsSchema: "vehicles_upgrade",
+        dir: migrationsDirectory,
+        migrationsTable: "pgmigrations",
+        direction: "down",
+        // Bill spaces, Feed and bill splits were added after vehicles, so all four go to get back before them.
+        count: 4,
+        singleTransaction: true,
+        log: () => {},
+      });
+      const columns = await upgradeClient.query(
+        `SELECT column_name FROM information_schema.columns
+         WHERE table_schema = 'vehicles_upgrade' AND table_name = 'subscriptions' AND column_name LIKE 'vehicle%'`,
+      );
+      expect(columns.rows).toEqual([]);
+      expect((await upgradeClient.query("SELECT to_regclass('vehicles_upgrade.vehicles') AS t")).rows[0].t).toBeNull();
+      expect((await upgradeClient.query("SELECT count(*)::int AS n FROM subscriptions")).rows[0].n).toBe(2);
+      await migrate("vehicles_upgrade");
+    } finally {
+      await upgradeClient.query("DROP SCHEMA IF EXISTS vehicles_upgrade CASCADE");
+      await upgradeClient.end();
+    }
+  });
+
+  it("C-10, AC10: a bill can only point at a vehicle of the same account", async () => {
+    const a = await addAccount("vehicle-owner-a@example.test");
+    const b = await addAccount("vehicle-owner-b@example.test");
+    const { rows: [{ id: vehicleA }] } = await client.query<{ id: string }>(
+      "INSERT INTO vehicles (account_id, name) VALUES ($1, 'Civic') RETURNING id",
+      [a],
+    );
+    const billB = await addSubscription(b, "Tax");
+    await expect(
+      client.query("UPDATE subscriptions SET vehicle_id = $1 WHERE id = $2", [vehicleA, billB]),
+    ).rejects.toMatchObject({ code: "23503" });
+    await expect(
+      client.query("UPDATE subscriptions SET vehicle_renewal_type = 'annual_tax' WHERE id = $1", [billB]),
+    ).rejects.toMatchObject({ code: "23514" });
+    await expect(
+      client.query("INSERT INTO vehicles (account_id, name) VALUES ($1, 'CIVIC')", [a]),
+    ).rejects.toMatchObject({ code: "23505" });
+    // An archived vehicle frees its name for a new one.
+    await client.query("UPDATE vehicles SET archived_at = now() WHERE id = $1", [vehicleA]);
+    await client.query("INSERT INTO vehicles (account_id, name) VALUES ($1, 'Civic')", [a]);
+    // Deleting the account removes its vehicles with its bills.
+    const billA = await addSubscription(a, "Civic tax");
+    await client.query("UPDATE subscriptions SET vehicle_id = $1, vehicle_renewal_type = 'annual_tax' WHERE id = $2", [vehicleA, billA]);
+    await client.query("DELETE FROM accounts WHERE id = $1", [a]);
+    expect((await client.query("SELECT count(*)::int AS n FROM vehicles WHERE account_id = $1", [a])).rows[0].n).toBe(0);
+  });
+
+  it("adds bill spaces to an upgraded database without changing bills or payments, and rolls back cleanly", async () => {
+    const upgradeClient = new Client({ connectionString: postgres.getConnectionUri() });
+    await upgradeClient.connect();
+    const snapshot = async () => ({
+      bills: (await upgradeClient.query(
+        "SELECT name, amount_in_minor_units, category, vehicle_id, vehicle_renewal_type, version FROM subscriptions ORDER BY name",
+      )).rows,
+      payments: (await upgradeClient.query("SELECT amount_in_minor_units, paid_on::text FROM payments")).rows,
+    });
+    try {
+      await migrate("spaces_upgrade", 17);
+      await upgradeClient.query("SET search_path TO spaces_upgrade");
+      const { rows: [{ id: account }] } = await upgradeClient.query<{ id: string }>(
+        "INSERT INTO accounts (email) VALUES ('space-upgrade@example.test') RETURNING id",
+      );
+      const { rows: [{ id: car }] } = await upgradeClient.query<{ id: string }>(
+        "INSERT INTO vehicles (account_id, name) VALUES ($1, 'Civic') RETURNING id",
+        [account],
+      );
+      const { rows: [{ id: rent }] } = await upgradeClient.query<{ id: string }>(
+        `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle, category)
+         VALUES ($1, 'Rent', 1200000, 'THB', 'monthly', 'home_utilities') RETURNING id`,
+        [account],
+      );
+      await upgradeClient.query(
+        `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle, category, vehicle_id, vehicle_renewal_type)
+         VALUES ($1, 'Vehicle tax', 115500, 'THB', 'annual', 'vehicle', $2, 'annual_tax')`,
+        [account, car],
+      );
+      await upgradeClient.query(
+        `INSERT INTO payments (account_id, subscription_id, paid_on, amount_in_minor_units, currency)
+         VALUES ($1, $2, '2027-01-05', 1200000, 'THB')`,
+        [account, rent],
+      );
+      const before = await snapshot();
+
+      await migrate("spaces_upgrade");
+      expect(await snapshot()).toEqual(before);
+      // Nothing is put in Home or in a space on the user's behalf.
+      expect((await upgradeClient.query("SELECT DISTINCT space_id, built_in_space FROM subscriptions")).rows)
+        .toEqual([{ space_id: null, built_in_space: null }]);
+      expect((await upgradeClient.query("SELECT count(*)::int AS n FROM bill_spaces")).rows[0].n).toBe(0);
+      await upgradeClient.query("UPDATE subscriptions SET built_in_space = 'home' WHERE id = $1", [rent]);
+
+      await runner({
+        databaseUrl: postgres.getConnectionUri(),
+        schema: "spaces_upgrade",
+        migrationsSchema: "spaces_upgrade",
+        dir: migrationsDirectory,
+        migrationsTable: "pgmigrations",
+        direction: "down",
+        // Feed and bill splits were added after bill spaces, so all three go.
+        count: 3,
+        singleTransaction: true,
+        log: () => {},
+      });
+      expect((await upgradeClient.query("SELECT to_regclass('spaces_upgrade.bill_spaces') AS t")).rows[0].t).toBeNull();
+      expect(await snapshot()).toEqual(before);
+      await migrate("spaces_upgrade");
+      expect(await snapshot()).toEqual(before);
+    } finally {
+      await upgradeClient.query("DROP SCHEMA IF EXISTS spaces_upgrade CASCADE");
+      await upgradeClient.end();
+    }
+  });
+
+  it("a bill belongs to one place at most, and only to a space of its own account", async () => {
+    const a = await addAccount("space-owner-a@example.test");
+    const b = await addAccount("space-owner-b@example.test");
+    const space = async (account: string, name: string) =>
+      (await client.query<{ id: string }>("INSERT INTO bill_spaces (account_id, name) VALUES ($1, $2) RETURNING id", [account, name])).rows[0].id;
+    const work = await space(a, "Work");
+    const bill = await addSubscription(a, "Office rent");
+    const foreign = await addSubscription(b, "Foreign");
+    await expect(client.query("UPDATE subscriptions SET space_id = $1 WHERE id = $2", [work, foreign])).rejects.toMatchObject({ code: "23503" });
+    await client.query("UPDATE subscriptions SET space_id = $1 WHERE id = $2", [work, bill]);
+    await expect(client.query("UPDATE subscriptions SET built_in_space = 'home' WHERE id = $1", [bill])).rejects.toMatchObject({ code: "23514" });
+    await expect(client.query("UPDATE subscriptions SET space_id = NULL, built_in_space = 'garage' WHERE id = $1", [bill])).rejects.toMatchObject({ code: "23514" });
+    const { rows: [{ id: car }] } = await client.query<{ id: string }>("INSERT INTO vehicles (account_id, name) VALUES ($1, 'Civic') RETURNING id", [a]);
+    await expect(client.query("UPDATE subscriptions SET vehicle_id = $1 WHERE id = $2", [car, bill])).rejects.toMatchObject({ code: "23514" });
+    // One active space per name, whatever its case. An archived name can be used again.
+    await expect(space(a, "WORK")).rejects.toMatchObject({ code: "23505" });
+    await client.query("UPDATE bill_spaces SET archived_at = now() WHERE id = $1", [work]);
+    await space(a, "work");
+    await space(b, "Work");
+    for (const bad of ["", " Work", "x".repeat(61)]) await expect(space(b, bad)).rejects.toMatchObject({ code: "23514" });
+    // Deleting an account removes its bills and spaces together.
+    await client.query("DELETE FROM accounts WHERE id = $1", [a]);
+    expect((await client.query("SELECT count(*)::int AS n FROM bill_spaces WHERE account_id = $1", [a])).rows[0].n).toBe(0);
   });
 
   it("moves receipt review items into the discovery queue without losing decisions", async () => {
@@ -207,7 +382,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
           version: 1,
         },
       ]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(16);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(20);
       const { rows: offsetRows } = await upgradeClient.query(
         "SELECT days_before FROM reminder_offsets WHERE account_id = $1 ORDER BY subscription_id",
         [id],
@@ -250,7 +425,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       );
 
       await migrate("legacy_trial_test");
-      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(16);
+      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(20);
       const { rows } = await legacyClient.query(
         `SELECT name, next_billing_date::text, trial_end_date::text, billing_anchor_day
          FROM subscriptions WHERE account_id = $1`,
@@ -481,6 +656,110 @@ describe("Phase 2 PostgreSQL migrations", () => {
       await restored.end();
     }
   }, 30_000);
+
+  it("Feed: adds its tables to an upgraded database and removes them without touching bills or payments", async () => {
+    const feedClient = new Client({ connectionString: postgres.getConnectionUri() });
+    await feedClient.connect();
+    try {
+      await migrate("feed_upgrade", 18);
+      await feedClient.query("SET search_path TO feed_upgrade");
+      const { rows: [{ id: account }] } = await feedClient.query<{ id: string }>(
+        "INSERT INTO accounts (email) VALUES ('feed-upgrade@example.test') RETURNING id",
+      );
+      const { rows: [{ id: bill }] } = await feedClient.query<{ id: string }>(
+        `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle) VALUES ($1, 'Music', 13900, 'THB', 'monthly') RETURNING id`,
+        [account],
+      );
+      await feedClient.query(
+        "INSERT INTO payments (account_id, subscription_id, scheduled_due_date, paid_on, amount_in_minor_units, currency) VALUES ($1, $2, '2026-12-05', '2026-12-05', 13900, 'THB')",
+        [account, bill],
+      );
+      const snapshot = async () => ({
+        bills: (await feedClient.query("SELECT * FROM subscriptions")).rows,
+        payments: (await feedClient.query("SELECT * FROM payments")).rows,
+      });
+      const feedTables = async () => (await feedClient.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'feed_upgrade' AND table_name LIKE 'feed\\_%'",
+      )).rows[0].n;
+      const before = await snapshot();
+      await migrate("feed_upgrade");
+      expect(await snapshot()).toEqual(before);
+      expect(await feedTables()).toBe(9);
+
+      // A confirmed plan belongs to a bill of the same account and goes with the bill.
+      const { rows: [{ id: other }] } = await feedClient.query<{ id: string }>(
+        "INSERT INTO accounts (email) VALUES ('feed-other@example.test') RETURNING id",
+      );
+      const confirm = (owner: string) => feedClient.query(
+        "INSERT INTO feed_plan_matches (account_id, subscription_id, service_key, plan_name, confirmed_at) VALUES ($1, $2, 'music', 'Solo', now())",
+        [owner, bill],
+      );
+      await expect(confirm(other)).rejects.toMatchObject({ code: "23503" });
+      await confirm(account);
+      await runner({
+        databaseUrl: postgres.getConnectionUri(), schema: "feed_upgrade", migrationsSchema: "feed_upgrade", dir: migrationsDirectory,
+        // Bill splits were added after Feed, so both go.
+        migrationsTable: "pgmigrations", direction: "down", count: 2, singleTransaction: true, log: () => {},
+      });
+      expect(await feedTables()).toBe(0);
+      expect(await snapshot()).toEqual(before);
+    } finally {
+      await feedClient.query("DROP SCHEMA IF EXISTS feed_upgrade CASCADE");
+      await feedClient.end();
+    }
+  });
+
+  it("adds bill splits on top of develop's schema without changing bills, payments or Feed, and rolls back cleanly", async () => {
+    const upgradeClient = new Client({ connectionString: postgres.getConnectionUri() });
+    await upgradeClient.connect();
+    const snapshot = async () => ({
+      bills: (await upgradeClient.query("SELECT * FROM subscriptions")).rows,
+      payments: (await upgradeClient.query("SELECT * FROM payments")).rows,
+      feed: (await upgradeClient.query("SELECT * FROM feed_preferences")).rows,
+    });
+    const splitTables = async () => (await upgradeClient.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'splits_upgrade'
+       AND table_name IN ('promptpay_profiles', 'bill_splits', 'bill_split_members', 'bill_collections', 'bill_collection_shares')`,
+    )).rows[0].n;
+    try {
+      // develop ends with Feed.
+      await migrate("splits_upgrade", 19);
+      await upgradeClient.query("SET search_path TO splits_upgrade");
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations ORDER BY id DESC LIMIT 1")).rows)
+        .toEqual([{ name: "1795881618000_feed" }]);
+      const { rows: [{ id: account }] } = await upgradeClient.query<{ id: string }>(
+        "INSERT INTO accounts (email) VALUES ('split-upgrade@example.test') RETURNING id",
+      );
+      const { rows: [{ id: bill }] } = await upgradeClient.query<{ id: string }>(
+        `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle)
+         VALUES ($1, 'Music', 13900, 'THB', 'monthly') RETURNING id`,
+        [account],
+      );
+      await upgradeClient.query(
+        `INSERT INTO payments (account_id, subscription_id, paid_on, amount_in_minor_units, currency)
+         VALUES ($1, $2, '2027-01-05', 13900, 'THB')`,
+        [account, bill],
+      );
+      await upgradeClient.query("INSERT INTO feed_preferences (account_id, student) VALUES ($1, true)", [account]);
+      const before = await snapshot();
+
+      await migrate("splits_upgrade");
+      expect(await splitTables()).toBe(5);
+      expect(await snapshot()).toEqual(before);
+
+      await runner({
+        databaseUrl: postgres.getConnectionUri(), schema: "splits_upgrade", migrationsSchema: "splits_upgrade", dir: migrationsDirectory,
+        migrationsTable: "pgmigrations", direction: "down", count: 1, singleTransaction: true, log: () => {},
+      });
+      expect(await splitTables()).toBe(0);
+      expect(await snapshot()).toEqual(before);
+      await migrate("splits_upgrade");
+      expect(await snapshot()).toEqual(before);
+    } finally {
+      await upgradeClient.query("DROP SCHEMA IF EXISTS splits_upgrade CASCADE");
+      await upgradeClient.end();
+    }
+  });
 
   it("enforces password hash prefix, display name, and unique google_sub constraints", async () => {
     const account = await addAccount("auth-constraints@example.test");

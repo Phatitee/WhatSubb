@@ -22,6 +22,7 @@ import {
   type CustomDueDate,
   type Fraction,
 } from "./cycles";
+import { isVehicleRenewalType, type VehicleRenewalType } from "./vehicles";
 
 export {
   BILLING_CYCLES,
@@ -147,6 +148,11 @@ export type Bill = {
   /** Absent for local bills. Only ACTIVE bills count toward totals, forecasts and reminders. */
   status?: "active" | "paused" | "cancelled" | "expired";
   billingAccount?: string | null;
+  /** C-10: the vehicle this bill belongs to, if any. Absent for ordinary bills. */
+  vehicleId?: string;
+  vehicleRenewalType?: VehicleRenewalType;
+  /** "home" or the id of one of the user's spaces. Absent for an ordinary or a vehicle bill. */
+  space?: string;
 };
 
 /** Only ACTIVE subscriptions count toward recurring totals, Upcoming Bills and forecasts. */
@@ -174,6 +180,15 @@ export function isValidMinorAmount(value: unknown): value is number {
     value >= 1 &&
     value <= maxMinorAmount
   );
+}
+
+/** Reads typed money as minor units without floating point. Zero is allowed; callers check limits. */
+export function parseMinorUnits(raw: string): number | null {
+  const typed = raw.trim();
+  if (!/^(\d+|\d{1,3}(,\d{3})+)(\.\d{1,2})?$/.test(typed)) return null;
+  const [whole, fraction = ""] = typed.replace(/,/g, "").split(".");
+  const minor = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  return Number.isSafeInteger(minor) ? minor : null;
 }
 
 export function isValidBillingDate(value: string) {
@@ -239,6 +254,23 @@ export function isValidStoredBill(
   }
 
   if (bill.category !== undefined && !isBillCategory(bill.category)) {
+    return false;
+  }
+
+  if (bill.vehicleId !== undefined && (typeof bill.vehicleId !== "string" || !bill.vehicleId)) {
+    return false;
+  }
+  if (
+    bill.vehicleRenewalType !== undefined &&
+    (!isVehicleRenewalType(bill.vehicleRenewalType) || bill.vehicleId === undefined)
+  ) {
+    return false;
+  }
+
+  if (
+    bill.space !== undefined &&
+    (typeof bill.space !== "string" || !bill.space || bill.vehicleId !== undefined)
+  ) {
     return false;
   }
 

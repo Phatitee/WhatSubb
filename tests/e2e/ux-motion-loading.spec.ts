@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openManualAddBill } from "./add-bill";
+import { openAddChooser, openManualAddBill } from "./add-bill";
 
 const ACCOUNT_A = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -371,7 +371,10 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     await page.getByRole("button", { name: "Spotify Premium" }).click();
     await expect(page.getByLabel("Bill name")).toHaveValue("Spotify Premium");
     await expect(page.getByLabel("Bill name")).toHaveClass(/pulse-field-autofilled/);
+    // A changed draft asks before it is discarded
+    page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByLabel("Bill name")).toHaveCount(0);
 
     // L05: Calendar keeps 7-column grid visible even while subscriptions are slow
     await page.evaluate(() => sessionStorage.clear());
@@ -419,6 +422,9 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
         contentType: "application/json",
         body: JSON.stringify({ decisionsCount: 0, confirmedCount: 0, skippedCount: 0, totalFieldsReviewed: 0, editedFieldsCount: 0, fixRate: null, byField: {} }),
       });
+    });
+    await page.route("**/api/v1/receipt-ocr/consent", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ocrConsentAccepted: true }) });
     });
     await page.route("**/api/v1/documents*", async (route) => {
       if (failDocs) {
@@ -491,19 +497,22 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     });
 
     await page.goto("/app/account/");
-    // L06: Account profile & reminders are immediately usable even when receipt inbox fails
+    // L06: Account profile & reminders are immediately usable even when the receipt list fails
     await expect(page.getByLabel("Account timezone")).toBeEnabled();
-    await expect(page.getByText("Couldn’t load your received documents.")).toBeVisible();
+    await openAddChooser(page);
+    await page.getByRole("button", { name: /^Scan receipt/ }).click();
+    const scan = page.getByRole("dialog", { name: "Scan receipt" });
+    await expect(scan.getByText("Couldn’t load your earlier receipts.")).toBeVisible();
 
-    // Retry inbox -> loads ready & failed rows (L08: Retry + Enter manually on failed row)
+    // Retry the list -> loads ready & failed rows (L08: Retry + Enter manually on failed row)
     failDocs = false;
-    await page.getByRole("button", { name: "Retry" }).click();
-    await expect(page.getByRole("button", { name: "Retry blurry.jpg" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Enter manually" })).toBeVisible();
+    await scan.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(scan.getByRole("button", { name: "Retry blurry.jpg" })).toBeVisible();
+    await expect(scan.getByRole("button", { name: "Enter manually" })).toBeVisible();
 
     // M12: Opening Review & save automatically focuses the first uncertain field
-    await page.getByRole("button", { name: "Review & save" }).click();
-    const dialog = page.getByRole("dialog", { name: "Review scanned receipt" });
+    await scan.getByRole("button", { name: "Review & save" }).click();
+    const dialog = page.getByRole("dialog", { name: "Review receipt" });
     await expect(dialog.getByLabel("Service")).toBeFocused();
   });
 
@@ -614,8 +623,8 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
 
     // 1. Direct URL load at 1440x900: no phantom slide (data-animate unset) & exact alignment
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/app/calendar/");
-    await expect(page.getByRole("heading", { name: "Bill calendar" })).toBeVisible();
+    await page.goto("/app/bills/");
+    await expect(page.getByRole("heading", { name: "Your bills" })).toBeVisible();
     await expect(page.locator(".pulse-desktop-tabs .pulse-nav-indicator")).not.toHaveAttribute("data-animate", "true");
     await assertIndicatorAligned(".pulse-desktop-tabs", ".pulse-tab");
 
@@ -633,7 +642,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
 
     // Rapid switching ends cleanly on final selection without unmounting nav
     await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Bills" }).click();
-    await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Calendar" }).click();
+    await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Feed" }).click();
     await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Account" }).click();
     await expect(page).toHaveURL(/\/app\/account\/$/);
     await expect(page.locator('.pulse-desktop-tabs .pulse-tab[aria-current="page"]')).toHaveText("Account");
@@ -648,7 +657,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
 
     // 3. Browser Back / Forward keeps indicator synchronized
     await page.goBack();
-    await expect(page).toHaveURL(/\/app\/calendar\/$/);
+    await expect(page).toHaveURL(/\/app\/feed\/$/);
     await assertIndicatorAligned(".pulse-desktop-tabs", ".pulse-tab");
     await page.goForward();
     await expect(page).toHaveURL(/\/app\/account\/$/);
@@ -847,7 +856,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     cdp.on("Page.screencastFrame", onDesktopFrame);
     await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
 
-    for (const tab of ["Bills", "Calendar", "Account", "Schedule", "Bills", "Calendar", "Schedule"]) {
+    for (const tab of ["Bills", "Feed", "Account", "Schedule", "Bills", "Feed", "Schedule"]) {
       await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: tab }).click();
       await page.waitForTimeout(240);
     }
@@ -911,10 +920,13 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     await page.keyboard.press("Tab");
     await expect(desktopAccountBtn).toBeFocused();
 
+    // Add bill on Account opens the same overlay in place instead of leaving the page
     await desktopAddBtn.click();
-    await expect(page).toHaveURL(/\/app\/bills\/$/);
+    await page.getByRole("button", { name: /^Add manually/ }).click();
+    await expect(page).toHaveURL(/\/app\/account\/$/);
     await expect(page.getByLabel("Bill name")).toBeVisible();
     await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByLabel("Bill name")).toHaveCount(0);
     await page.locator(".pulse-desktop-tabs .pulse-tab", { hasText: "Schedule" }).click();
     await expect(page.getByRole("region", { name: "Monthly average" })).toContainText("฿1,738.00");
 
@@ -933,12 +945,12 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     expect(
       Math.abs(mobileAddBeforeScroll.x + mobileAddBeforeScroll.width / 2 - (mobileDockBox.x + mobileDockBox.width / 2)),
     ).toBeLessThanOrEqual(2);
-    // Tab order follows the dock: Schedule, Bills, Add bill, Calendar, Account
+    // Tab order follows the dock: Schedule, Bills, Add bill, Feed, Account
     await mobileDock.getByRole("link", { name: "Bills" }).focus();
     await page.keyboard.press("Tab");
     await expect(mobileAddBtn).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(mobileDock.getByRole("link", { name: "Calendar" })).toBeFocused();
+    await expect(mobileDock.getByRole("link", { name: "Feed" })).toBeFocused();
     await page.evaluate(() => window.scrollTo(0, 500));
     await page.waitForTimeout(80);
     const mobileAddAfterScroll = (await mobileAddBtn.boundingBox())!;
@@ -959,7 +971,7 @@ test.describe("UX Motion, Loading, Skeletons & Hierarchy (C01, L01-L10, M01-M12)
     cdp.on("Page.screencastFrame", onMobileFrame);
     await cdp.send("Page.startScreencast", { format: "png", everyNthFrame: 1 });
 
-    for (const tab of ["Bills", "Calendar", "Account", "Schedule"]) {
+    for (const tab of ["Bills", "Feed", "Account", "Schedule"]) {
       await page.locator(".pulse-mobile-nav .pulse-mobile-tab", { hasText: tab }).click();
       await page.waitForTimeout(240);
     }

@@ -6,13 +6,19 @@ import { NestFactory } from "@nestjs/core";
 import express, { type Request, type Response, type NextFunction } from "express";
 import { DiscoveryController } from "./discovery/discovery-controller";
 import { DiscoveryService } from "./discovery/discovery-service";
+import { FeedController } from "./feed/feed-controller";
+import { FeedService } from "./feed/feed-service";
 import { Identity, IdentityController } from "./identity";
 import { LogoService, LogosController } from "./logos";
 import { PaymentsController } from "./payments";
 import { ReceiptOcrService } from "./receipts/receipt-service";
 import { ReceiptsController } from "./receipts/receipts-controller";
 import { RemindersController } from "./reminders-controller";
+import { SpacesController } from "./spaces";
+import { PromptPay, PromptPayController } from "./splits/promptpay";
+import { SplitsController } from "./splits/splits-controller";
 import { TrackerController } from "./tracker";
+import { VehiclesController } from "./vehicles";
 import { API_OPTIONS, type ApiOptions } from "./shared";
 
 type RawBodyRequest = Request & { rawBody?: Buffer };
@@ -28,12 +34,19 @@ export async function createApi(options: ApiOptions, serveWeb = false) {
       LogosController,
       ReceiptsController,
       DiscoveryController,
+      VehiclesController,
+      SpacesController,
+      SplitsController,
+      PromptPayController,
+      FeedController,
     ],
     providers: [
       Identity,
       LogoService,
       ReceiptOcrService,
       DiscoveryService,
+      PromptPay,
+      FeedService,
       { provide: API_OPTIONS, useValue: options },
     ],
   })

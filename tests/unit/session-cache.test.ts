@@ -5,6 +5,7 @@ import {
   getCachedAccountBills,
   getCachedReceiptState,
   getVerifiedAccount,
+  onVerifiedAccountChange,
   setCachedAccountBills,
   setCachedReceiptState,
   setVerifiedAccount,
@@ -96,5 +97,26 @@ describe("session-cache account isolation (L02, L09)", () => {
 
     clearAccountCache();
     expect(getVerifiedAccount()).toBeNull();
+  });
+});
+
+describe("verified account changes (H1: shared lists wait for /me)", () => {
+  const profile = (id: string) => ({
+    id, email: `${id}@example.test`, name: id, emailVerified: true, timezone: "Asia/Bangkok", remindersEnabled: true,
+  });
+
+  it("tells subscribers when the account becomes known, switches or is cleared", () => {
+    clearAccountCache();
+    const seen: (string | null)[] = [];
+    const stop = onVerifiedAccountChange(() => seen.push(getVerifiedAccount()?.id ?? null));
+    setVerifiedAccount(profile("a"));
+    setVerifiedAccount(profile("a"));
+    setVerifiedAccount(profile("b"));
+    clearAccountCache();
+    clearAccountCache();
+    stop();
+    setVerifiedAccount(profile("c"));
+    expect(seen).toEqual(["a", null, "b", null]);
+    clearAccountCache();
   });
 });

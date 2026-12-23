@@ -15,7 +15,6 @@ import {
 } from "../lib/tracker-api";
 import { useRegisterAppHeader } from "./app-shell";
 import { BillDashboard, BillLogo, billDate } from "./bill-dashboard";
-import { BillForm, type Starter } from "./bill-form";
 import {
   InlineRetryCard,
   ScheduleSkeleton,
@@ -26,6 +25,7 @@ import { localToday, useBillMutations } from "./use-bill-mutations";
 import { ReviewBanner } from "./review-center";
 import { BILLS_CHANGED_EVENT } from "../lib/review-api";
 import { isActiveBill } from "../lib/bills";
+import { ViewSwitch } from "./view-switch";
 
 export function Tracker({
   account,
@@ -40,7 +40,6 @@ export function Tracker({
   logoutBusy: boolean;
   accountMessage: string;
 }) {
-  const [starter, setStarter] = useState<Starter>();
   const initialCache = getCachedAccountBills(account.id);
   const [ready, setReady] = useState(() => Boolean(initialCache));
   const [loading, setLoading] = useState(() => !initialCache);
@@ -59,12 +58,11 @@ export function Tracker({
     bills,
     setBills,
     editing,
-    setEditing,
     formOpen,
-    setFormOpen,
     busy,
     stale,
-    setStale,
+    loadLatest,
+    reloadRef,
     notice,
     savedBill,
     error,
@@ -72,10 +70,8 @@ export function Tracker({
     paidBanner,
     setPaidToastPaused,
     lastSavedBillId,
-    nameInput,
     addButton,
     openForm,
-    submitBill,
     markPaid,
     undoPayment,
     remove,
@@ -166,6 +162,13 @@ export function Tracker({
   );
 
   useEffect(() => {
+    reloadRef.current = () => void fetchBills({ isRetry: true });
+    return () => {
+      reloadRef.current = null;
+    };
+  }, [fetchBills, reloadRef]);
+
+  useEffect(() => {
     void fetchBills();
     return () => {
       requestSeqRef.current++;
@@ -182,10 +185,7 @@ export function Tracker({
 
   const updatedLabel = lastUpdatedAt ? formatUpdatedTime(lastUpdatedAt) : "";
   const handleAdd = useCallback(
-    (trigger: HTMLButtonElement) => {
-      setStarter(undefined);
-      openForm(null, trigger);
-    },
+    (trigger: HTMLButtonElement) => openForm(null, trigger),
     [openForm],
   );
 
@@ -208,6 +208,7 @@ export function Tracker({
       >
         <div className="pulse-page-head">
           <h1>My bills</h1>
+          <ViewSwitch view="week" />
           {(showUpdatingPill || updatedLabel) && ready && (
             <div className="pulse-refresh-meta">
               {showUpdatingPill && (
@@ -234,25 +235,6 @@ export function Tracker({
 
         <ReviewBanner />
 
-        {formOpen && (
-          <BillForm
-            starter={starter}
-            key={editing?.id ?? "new"}
-            existingBills={bills}
-            editing={editing}
-            busy={busy}
-            stale={stale}
-            error={error}
-            nameInput={nameInput}
-            onError={setError}
-            onCancel={() => {
-              setFormOpen(false);
-              setError("");
-            }}
-            onSubmit={submitBill}
-          />
-        )}
-
         {error && !formOpen && (
           <p role="alert" className="pulse-banner pulse-banner-alert">
             {error}
@@ -264,12 +246,7 @@ export function Tracker({
             <button
               type="button"
               className="pulse-btn pulse-btn-surface"
-              onClick={() => {
-                setFormOpen(false);
-                setEditing(null);
-                setStale(false);
-                void fetchBills({ isRetry: true });
-              }}
+              onClick={loadLatest}
             >
               Load latest bills
             </button>
@@ -293,19 +270,19 @@ export function Tracker({
         )}
 
         {ready && today && bills.length === 0 ? (
-          <section hidden={formOpen} className="pulse-card-dark pulse-first-bill">
+          <section className="pulse-card-dark pulse-first-bill">
             <h2>Start your schedule</h2>
             <p>Enter a name and amount for a monthly bill. You can change the currency and cycle or add a due date later.</p>
             <button type="button" className="pulse-btn pulse-btn-accent pulse-btn-full"
               disabled={busy || stale}
-              onClick={event => { setStarter(undefined); openForm(null, event.currentTarget); }}>
+              onClick={event => openForm(null, event.currentTarget)}>
               Add your first bill
             </button>
             <div className="pulse-template-row">
               {(["Netflix", "Electricity (MEA)", undefined] as const).map(choice => (
                 <button key={choice ?? "custom"} type="button" className="pulse-tpl-chip"
                   disabled={busy || stale}
-                  onClick={event => { setStarter(choice); openForm(null, event.currentTarget); }}>
+                  onClick={event => openForm(null, event.currentTarget, choice)}>
                   {choice && <BillLogo name={choice} size="xs" />}
                   {choice === "Electricity (MEA)" ? "Electricity" : choice ?? "Custom"}
                 </button>

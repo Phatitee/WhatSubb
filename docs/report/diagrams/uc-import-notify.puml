@@ -1,0 +1,33 @@
+@startuml uc-import-notify
+!include style.iuml
+left to right direction
+
+actor "ผู้ใช้" as user
+actor "ตัวตั้งเวลา" as timer
+rectangle "WhatSubb" {
+  usecase "UC-12 ตรวจสอบรายการรอยืนยัน" as uc12
+  usecase "UC-09 แนบและสแกนใบเสร็จ" as uc09
+  usecase "UC-10 ส่งต่อใบเสร็จทางอีเมล" as uc10
+  usecase "UC-11 ค้นหาค่าบริการจาก Gmail" as uc11
+  usecase "UC-08 แจ้งเตือนก่อนครบกำหนด" as uc08
+}
+actor "บริการ OCR" as ocr
+actor "ระบบรับอีเมลขาเข้า" as relay
+actor "Google" as google
+actor "บริการส่งอีเมล" as mail
+
+user -- uc09
+user -- uc10
+user -- uc11
+user -- uc08
+timer -- uc08
+uc09 -- ocr
+uc10 -- ocr
+uc10 -- relay
+uc11 -- google
+uc08 -- mail
+uc09 ..> uc12 : <<include>>
+uc10 ..> uc12 : <<include>>
+uc11 ..> uc12 : <<include>>
+user -- uc12
+@enduml

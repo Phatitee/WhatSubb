@@ -46,6 +46,110 @@ import {
 import { api, type ApiSubscriptionRow } from "../lib/tracker-api";
 import { BillLogo, billDate, billMoney } from "./bill-dashboard";
 import { ActionLabel } from "./loading-ui";
+import { reloadVehicles, useVehicles } from "./use-vehicles";
+import { VEHICLE_RENEWAL_LABELS, VEHICLE_RENEWAL_TYPES, type VehicleRenewalType } from "../lib/vehicles";
+
+type VehicleChoice = { relatedTo: "none" | "vehicle"; vehicleId: string; renewalType: VehicleRenewalType | "" };
+
+/**
+ * Optional vehicle for a reviewed item (C-10). Nothing is linked unless the user picks it here;
+ * the merchant name or a plate on the receipt never chooses a vehicle.
+ */
+function ReviewVehiclePicker({
+  idBase,
+  value,
+  onChange,
+  error,
+}: {
+  idBase: string;
+  value: VehicleChoice;
+  onChange: (value: VehicleChoice) => void;
+  error?: string;
+}) {
+  const { vehicles, loading, error: loadError, refresh } = useVehicles(value.relatedTo === "vehicle");
+  const active = (vehicles ?? []).filter((v) => v.archivedAt === null);
+  return (
+    <section className="pulse-card pulse-review-vehicle" aria-label="Related to">
+      <div className="pulse-review-row-2">
+        <label className="pulse-field" htmlFor={`${idBase}-related`}>
+          <span id={`${idBase}-related-label`}>Related to (optional)</span>
+          <select
+            id={`${idBase}-related`}
+            aria-labelledby={`${idBase}-related-label`}
+            className="pulse-input"
+            value={value.relatedTo}
+            onChange={(e) =>
+              onChange(
+                e.target.value === "vehicle"
+                  ? { ...value, relatedTo: "vehicle" }
+                  : { relatedTo: "none", vehicleId: "", renewalType: "" },
+              )
+            }
+          >
+            <option value="none">None</option>
+            <option value="vehicle">Vehicle</option>
+          </select>
+        </label>
+        {value.relatedTo === "vehicle" && (
+          <label className="pulse-field" htmlFor={`${idBase}-vehicle`}>
+            <span id={`${idBase}-vehicle-label`}>Vehicle</span>
+            <select
+              id={`${idBase}-vehicle`}
+              aria-labelledby={`${idBase}-vehicle-label`}
+              className="pulse-input"
+              value={value.vehicleId}
+              disabled={loading}
+              aria-invalid={Boolean(error) || undefined}
+              onChange={(e) => onChange({ ...value, vehicleId: e.target.value })}
+            >
+              <option value="">{loading ? "Loading vehicles…" : active.length ? "Choose a vehicle" : "No vehicles yet"}</option>
+              {active.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      {value.relatedTo === "vehicle" && (
+        <label className="pulse-field" htmlFor={`${idBase}-renewal-type`}>
+          <span id={`${idBase}-renewal-type-label`}>Renewal type</span>
+          <select
+            id={`${idBase}-renewal-type`}
+            aria-labelledby={`${idBase}-renewal-type-label`}
+            className="pulse-input"
+            value={value.renewalType}
+            onChange={(e) => onChange({ ...value, renewalType: e.target.value as VehicleRenewalType | "" })}
+          >
+            <option value="">Choose a type</option>
+            {VEHICLE_RENEWAL_TYPES.map((type) => (
+              <option key={type} value={type}>
+                {VEHICLE_RENEWAL_LABELS[type]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {value.relatedTo === "vehicle" && !loading && !loadError && active.length === 0 && (
+        <p className="pulse-section-sub">Add a vehicle in Bills, then come back to link this item.</p>
+      )}
+      {loadError && value.relatedTo === "vehicle" && (
+        <p className="pulse-field-error" role="alert">
+          Couldn’t load your vehicles.{" "}
+          <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={() => void refresh()}>
+            Try again
+          </button>
+        </p>
+      )}
+      {error && (
+        <p className="pulse-field-error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
 
 export const CYCLE_LABELS: Record<DiscoveryCycle, string> = {
   monthly: "Monthly",
@@ -610,15 +714,20 @@ export function CandidateReview({
   onBack,
   onDone,
   backLabel = "Back to list",
+  showBack = true,
 }: {
   candidateId: string;
   onBack: () => void;
   onDone: (message: string) => void;
   backLabel?: string;
+  /** False where the surrounding overlay already has its own Back button. */
+  showBack?: boolean;
 }) {
   const [candidate, setCandidate] = useState<ReviewCandidate | null>(null);
   const [loadError, setLoadError] = useState("");
   const [mode, setMode] = useState<Mode>("view");
+  const [vehicleChoice, setVehicleChoice] = useState<VehicleChoice>({ relatedTo: "none", vehicleId: "", renewalType: "" });
+  const [vehicleError, setVehicleError] = useState("");
   const [form, setForm] = useState<FormState | null>(null);
   const [errors, setErrors] = useState<ConfirmationErrors>({});
   const [busy, setBusy] = useState(false);
@@ -629,6 +738,10 @@ export function CandidateReview({
   const [duplicates, setDuplicates] = useState<PossibleDuplicate[]>([]);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const fieldId = useId();
+  /** Set when linking would move the target bill; the user then says whether to move it. */
+  const [move, setMove] = useState<{ targetId: string; currentPlace: string } | null>(null);
+  const { vehicles } = useVehicles(vehicleChoice.relatedTo === "vehicle");
+  const chosenVehicle = vehicles?.find((v) => v.id === vehicleChoice.vehicleId)?.name ?? "the vehicle";
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -707,10 +820,26 @@ export function CandidateReview({
     }
   }
 
+  /** The server refused the chosen vehicle: unchoose it and fetch the current list. */
+  function dropVehicle(message: string) {
+    setVehicleChoice((choice) => ({ ...choice, vehicleId: "" }));
+    setVehicleError(message);
+    reloadVehicles();
+  }
+
   async function submitConfirm(allowDuplicate = false) {
     if (!candidate || !form) return;
     setMessage("");
     const fields = toFields(form);
+    if (vehicleChoice.relatedTo === "vehicle") {
+      if (!vehicleChoice.vehicleId || !vehicleChoice.renewalType) {
+        setVehicleError("Choose a vehicle and a renewal type, or set Related to None.");
+        return;
+      }
+      fields.vehicleId = vehicleChoice.vehicleId;
+      fields.vehicleRenewalType = vehicleChoice.renewalType;
+    }
+    setVehicleError("");
     const check = validateConfirmationFields(fields);
     if (!check.ok) {
       setErrors(check.errors);
@@ -728,6 +857,7 @@ export function CandidateReview({
         setDuplicates(error.matches);
         setMode("duplicate");
       } else if (error instanceof ReviewApiError && error.status === 422) {
+        if (error.fieldErrors.vehicleId) dropVehicle(error.fieldErrors.vehicleId);
         setErrors(error.fieldErrors);
         setMode("edit");
         setMessage("Some details need attention.");
@@ -754,16 +884,39 @@ export function CandidateReview({
     }
   }
 
-  async function submitLink(targetId = linkTarget) {
+  const targetName = (targetId: string) =>
+    bills?.find((b) => b.id === targetId)?.name ??
+    duplicates.find((d) => d.subscriptionId === targetId)?.name ??
+    candidate?.match?.name ??
+    "the subscription";
+
+  /** `onMove` answers the question asked when the chosen vehicle would move the bill. */
+  async function submitLink(targetId = linkTarget, onMove?: "move" | "keep") {
     if (!candidate || !targetId) return;
+    let vehicle: Parameters<typeof reviewApi.link>[2];
+    if (vehicleChoice.relatedTo === "vehicle" && onMove !== "keep") {
+      const { vehicleId, renewalType } = vehicleChoice;
+      if (!vehicleId || !renewalType) {
+        setVehicleError("Choose a vehicle and a renewal type, or set Related to None.");
+        return;
+      }
+      vehicle = { vehicleId, vehicleRenewalType: renewalType, ...(onMove === "move" ? { moveBill: true } : {}) };
+    }
+    setVehicleError("");
     setBusy(true);
     setMessage("");
     try {
-      const result = await reviewApi.link(candidate.id, targetId);
-      const target = bills?.find((b) => b.id === targetId)?.name ?? candidate.match?.name ?? duplicates.find((d) => d.subscriptionId === targetId)?.name ?? "the subscription";
+      const result = await reviewApi.link(candidate.id, targetId, vehicle);
+      const target = targetName(targetId);
       finish(result, `Linked the evidence to ${target}. No new subscription was created.`);
-    } catch {
-      setMessage("Couldn’t link this item. Try again.");
+    } catch (error) {
+      if (error instanceof ReviewApiError && error.code === "bill_would_move") {
+        setMove({ targetId, currentPlace: error.currentPlace ?? "its current place" });
+      } else if (error instanceof ReviewApiError && error.code === "vehicle_unavailable") {
+        dropVehicle("That vehicle is no longer available. Choose another vehicle.");
+      } else {
+        setMessage("Couldn’t link this item. Try again.");
+      }
     } finally {
       setBusy(false);
     }
@@ -789,11 +942,13 @@ export function CandidateReview({
 
   return (
     <div className="pulse-candidate">
-      <div className="pulse-dialog-bar">
-        <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onBack}>
-          <ArrowLeftIcon size={15} aria-hidden="true" /> {backLabel}
-        </button>
-      </div>
+      {showBack && (
+        <div className="pulse-dialog-bar">
+          <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onBack}>
+            <ArrowLeftIcon size={15} aria-hidden="true" /> {backLabel}
+          </button>
+        </div>
+      )}
 
       <header className="pulse-detail-hero">
         <BillLogo name={candidate.serviceName ?? candidate.initials} size="lg" />
@@ -883,7 +1038,7 @@ export function CandidateReview({
         <section className="pulse-card" aria-label="Link to an existing subscription">
           <label className="pulse-field" htmlFor={`${fieldId}-target`}>
             <span>Your subscription</span>
-            <select id={`${fieldId}-target`} className="pulse-input" value={linkTarget} onChange={(e) => setLinkTarget(e.target.value)}>
+            <select id={`${fieldId}-target`} className="pulse-input" value={linkTarget} onChange={(e) => { setLinkTarget(e.target.value); setMove(null); }}>
               {(bills ?? []).map((b) => <option key={b.id} value={b.id}>{b.name} · {billMoney(b.amountInMinorUnits, b.currency)}</option>)}
             </select>
           </label>
@@ -902,6 +1057,19 @@ export function CandidateReview({
           )}
           <p className="pulse-section-sub">Linking attaches the receipts and emails and records their payments once. Your subscription’s price and dates stay as they are.</p>
         </section>
+      )}
+
+      {candidate.kind !== "price_change" && !resolved && mode !== "dismiss" && (
+        <ReviewVehiclePicker
+          idBase={`${fieldId}-veh`}
+          value={vehicleChoice}
+          onChange={(next) => {
+            setVehicleChoice(next);
+            setVehicleError("");
+            setMove(null);
+          }}
+          error={vehicleError}
+        />
       )}
 
       {mode === "dismiss" && (
@@ -958,6 +1126,18 @@ export function CandidateReview({
             ))}
           </ul>
         </details>
+      )}
+
+      {move && !resolved && (
+        <section className="pulse-card" role="alert" aria-label="Move this bill?">
+          <p className="pulse-detail-lead">
+            {targetName(move.targetId)} is in {move.currentPlace}. Linking it to {chosenVehicle} moves it out of {move.currentPlace}.
+          </p>
+          <div className="pulse-candidate-actions">
+            <button type="button" className="pulse-btn pulse-btn-dark" disabled={busy} onClick={() => void submitLink(move.targetId, "move")}>Move to {chosenVehicle} and link</button>
+            <button type="button" className="pulse-btn pulse-btn-surface" disabled={busy} onClick={() => void submitLink(move.targetId, "keep")}>Keep in {move.currentPlace} and link</button>
+          </div>
+        </section>
       )}
 
       <p role="status" className={message ? "pulse-banner pulse-banner-alert" : "sr"}>{message}</p>

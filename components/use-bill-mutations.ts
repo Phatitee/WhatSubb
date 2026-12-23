@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_BILL_CATEGORY,
   getNextDueDate,
@@ -26,7 +26,13 @@ import {
 } from "../lib/tracker-api";
 import type { MarkPaidInput, MarkPaidOutcome } from "./bill-dashboard";
 import { useAppShell } from "./app-shell";
-import { announceReviewChange } from "../lib/review-api";
+import { announceReviewChange, BILLS_CHANGED_EVENT } from "../lib/review-api";
+import { currentLocation, loginUrl } from "../lib/app-actions";
+import { spacePayload } from "../lib/bill-draft";
+import { useAddFlow, useRegisterManualForm, type BillPreset, type ManualFormAdapter } from "./add-flow-context";
+import type { Starter } from "./bill-form";
+import { reloadSpaces } from "./use-spaces";
+import { reloadVehicles } from "./use-vehicles";
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
@@ -60,13 +66,23 @@ export function useBillMutations({
   saveFocus = "trigger",
   accountId,
   initialBills,
+  shellOverlay = true,
+  addContext,
 }: {
   saveFocus?: SaveFocus;
   today: string;
   onExpired: () => void;
   accountId?: string;
   initialBills?: TrackerBill[];
+  /** Show this page's form in the shared Add a bill overlay. The shell's own copy passes false. */
+  shellOverlay?: boolean;
+  /** What the page is showing, so + starts a bill in that context (e.g. the open vehicle). */
+  addContext?: BillPreset;
 }) {
+  const flow = useAddFlow();
+  const showManual = shellOverlay ? flow?.showManual : undefined;
+  const [starter, setStarter] = useState<Starter | undefined>();
+  const [preset, setPreset] = useState<BillPreset | undefined>();
   const [bills, setBills] = useState<TrackerBill[]>(() => initialBills ?? []);
   const [editing, setEditing] = useState<TrackerBill | null>(null);
   const [formOpen, setFormOpen] = useState(false);
@@ -81,7 +97,7 @@ export function useBillMutations({
   const [error, setError] = useState("");
   const nameInput = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
-  const formTrigger = useRef<HTMLButtonElement | null>(null);
+  const formTrigger = useRef<HTMLElement | null>(null);
   const inFlightRef = useRef(false);
 
   const syncCache = useCallback(
@@ -94,17 +110,18 @@ export function useBillMutations({
   );
 
   useEffect(() => {
-    if (formOpen) {
-      nameInput.current?.focus();
-    } else if (formTrigger.current && !busy) {
+    // The overlay focuses the form once, when it opens. Doing it here as well would pull the
+    // user back to the first field every time a save starts or ends.
+    if (!formOpen && formTrigger.current && !busy) {
       const target = formTrigger.current.isConnected
         ? formTrigger.current
         : addButton.current;
       if (!savedBill && target) {
-        if (target.disabled) {
-          requestAnimationFrame(() => target.focus());
+        // Closing the overlay leaves the page where it was.
+        if ((target as HTMLButtonElement).disabled) {
+          requestAnimationFrame(() => target.focus({ preventScroll: true }));
         } else {
-          target.focus();
+          target.focus({ preventScroll: true });
         }
       }
       formTrigger.current = null;
@@ -132,14 +149,76 @@ export function useBillMutations({
     return () => window.clearTimeout(timer);
   }, [paidBanner, paidToastPaused]);
 
-  const openForm = useCallback((bill: TrackerBill | null, trigger: HTMLButtonElement) => {
-    setSavedBill(null);
-    formTrigger.current = trigger;
-    setEditing(bill);
-    setFormOpen(true);
+  const openForm = useCallback(
+    (
+      bill: TrackerBill | null,
+      trigger: HTMLElement | null,
+      nextStarter?: Starter,
+      nextPreset?: BillPreset,
+    ) => {
+      setSavedBill(null);
+      formTrigger.current = trigger;
+      setEditing(bill);
+      setStarter(bill ? undefined : nextStarter);
+      setPreset(bill ? undefined : nextPreset);
+      setFormOpen(true);
+      setError("");
+      setNotice("");
+      showManual?.(trigger, bill ? "edit" : "add");
+    },
+    [showManual],
+  );
+
+  const closeForm = useCallback(() => {
+    setFormOpen(false);
     setError("");
-    setNotice("");
   }, []);
+
+  // The overlay calls the latest submit, while its own props stay stable between renders.
+  const submitRef = useRef<(item: Bill, options?: { linkCandidateIds?: string[] }) => Promise<void>>(
+    async () => {},
+  );
+  const stableSubmit = useCallback(
+    (item: Bill, options?: { linkCandidateIds?: string[] }) => submitRef.current(item, options),
+    [],
+  );
+  const startAdd = useCallback(
+    (opener: HTMLElement) => openForm(null, opener, undefined, addContext),
+    [openForm, addContext],
+  );
+  // The page sets how it reloads its bills; the overlay and the page's own button share it.
+  const reloadRef = useRef<(() => void) | null>(null);
+  const loadLatest = useCallback(() => {
+    setFormOpen(false);
+    setEditing(null);
+    setStale(false);
+    reloadRef.current?.();
+  }, []);
+  const [owner] = useState(() => Symbol("bill-form"));
+  const adapter = useMemo<ManualFormAdapter | null>(
+    () =>
+      shellOverlay
+        ? {
+            open: formOpen,
+            formKey: `${editing?.id ?? "new"}:${starter ?? ""}:${preset?.choice ?? ""}:${preset?.vehicleId ?? ""}`,
+            editing,
+            starter,
+            preset,
+            bills,
+            busy,
+            stale,
+            error,
+            nameInput,
+            onError: setError,
+            onCancel: closeForm,
+            onSubmit: stableSubmit,
+            onStartAdd: startAdd,
+            onLoadLatest: loadLatest,
+          }
+        : null,
+    [shellOverlay, formOpen, editing, starter, preset, bills, busy, stale, error, closeForm, stableSubmit, startAdd, loadLatest],
+  );
+  useRegisterManualForm(owner, adapter);
 
   async function mutate(action: () => Promise<void>) {
     if (inFlightRef.current) return;
@@ -159,6 +238,12 @@ export function useBillMutations({
       if (e instanceof ApiError && (e.status === 412 || e.status === 404)) {
         setStale(true);
         setError("This bill changed on another device. Load the latest bills before editing.");
+      } else if (e instanceof ApiError && e.code === "space_unavailable") {
+        setError("That space is no longer available. Choose another bill type and save again.");
+        reloadSpaces();
+      } else if (e instanceof ApiError && e.code === "vehicle_unavailable") {
+        setError("That vehicle is no longer available. Choose another vehicle or bill type and save again.");
+        reloadVehicles();
       } else {
         setError("Couldn’t save. Check your connection and try again.");
       }
@@ -167,6 +252,8 @@ export function useBillMutations({
       setBusy(false);
     }
   }
+
+  submitRef.current = submitBill;
 
   async function submitBill(item: Bill, options: { linkCandidateIds?: string[] } = {}) {
     const payload = {
@@ -190,6 +277,9 @@ export function useBillMutations({
       installmentsPaid: item.installmentsPaid ?? null,
       variableRecentAmounts: item.variableRecentAmounts ?? null,
       customDates: item.customDates ?? null,
+      vehicleId: item.vehicleId ?? null,
+      vehicleRenewalType: item.vehicleId ? (item.vehicleRenewalType ?? null) : null,
+      ...spacePayload(item.space, editing?.space),
       ...(editing && item.status ? { status: item.status } : {}),
       ...(!editing && options.linkCandidateIds?.length ? { linkCandidateIds: options.linkCandidateIds } : {}),
     };
@@ -316,11 +406,15 @@ export function useBillMutations({
     setEditing,
     formOpen,
     setFormOpen,
+    closeForm,
+    starter,
     busy,
     setBusy,
     payingBillId,
     stale,
     setStale,
+    reloadRef,
+    loadLatest,
     notice,
     savedBill,
     error,
@@ -338,7 +432,10 @@ export function useBillMutations({
   };
 }
 
-export function useSignedInPage(saveFocus: SaveFocus = "trigger") {
+export function useSignedInPage(
+  saveFocus: SaveFocus = "trigger",
+  addContext?: BillPreset,
+) {
   const shell = useAppShell();
   const initialAccount = getVerifiedAccount();
   const initialCache = initialAccount
@@ -366,13 +463,13 @@ export function useSignedInPage(saveFocus: SaveFocus = "trigger") {
   const signingOutRef = useRef(false);
 
   const redirectToLogin = useCallback(
-    (reason?: string) => {
+    (reason?: string, keepDestination = true) => {
       revisionRef.current++;
       clearAccountCache();
       shell?.clearAccount();
       accountIdRef.current = null;
       setAccount(null);
-      window.location.replace(reason ? `/login/?reason=${reason}` : "/login/");
+      window.location.replace(loginUrl(reason, keepDestination ? currentLocation() : null));
     },
     [shell],
   );
@@ -385,6 +482,7 @@ export function useSignedInPage(saveFocus: SaveFocus = "trigger") {
     },
     accountId: account?.id,
     initialBills: initialCache?.bills,
+    addContext,
   });
   const { setBills, setBusy, setError } = mutations;
 
@@ -532,6 +630,23 @@ export function useSignedInPage(saveFocus: SaveFocus = "trigger") {
     };
   }, [loadAll, setBills, shell]);
 
+  const { reloadRef } = mutations;
+  useEffect(() => {
+    reloadRef.current = () => void loadAll();
+    return () => {
+      reloadRef.current = null;
+    };
+  }, [loadAll, reloadRef]);
+
+  // A save from another view, a scan or a review decision can add or change bills.
+  useEffect(() => {
+    const reload = () => {
+      if (accountIdRef.current) void loadAll(accountIdRef.current ? getVerifiedAccount() : null);
+    };
+    window.addEventListener(BILLS_CHANGED_EVENT, reload);
+    return () => window.removeEventListener(BILLS_CHANGED_EVENT, reload);
+  }, [loadAll]);
+
   const logout = useCallback(async () => {
     signingOutRef.current = true;
     setBusy(true);
@@ -540,9 +655,9 @@ export function useSignedInPage(saveFocus: SaveFocus = "trigger") {
       clearAccountCache();
       shell?.clearAccount();
       channel.current?.postMessage("changed");
-      redirectToLogin();
+      redirectToLogin(undefined, false);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) redirectToLogin();
+      if (e instanceof ApiError && e.status === 401) redirectToLogin(undefined, false);
       else {
         signingOutRef.current = false;
         setError("Couldn’t sign out. Try again.");

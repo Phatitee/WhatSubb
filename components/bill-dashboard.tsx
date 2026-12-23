@@ -1,6 +1,7 @@
 "use client";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   ArrowCounterClockwiseIcon,
   ArrowLeftIcon,
@@ -21,9 +22,10 @@ import {
   money,
   monthlyAverageMinorUnits,
   monthlyTotalMinorUnitsByCurrency,
+  parseMinorUnits,
   type Bill,
 } from "../lib/bills";
-import { isEstimatedBill, shiftCalendarDays, shiftCalendarMonths } from "../lib/cycles";
+import { isEstimatedBill, isValidIsoDate, shiftCalendarDays, shiftCalendarMonths } from "../lib/cycles";
 import {
   agendaEntries,
   agendaTotalsByCurrency,
@@ -35,8 +37,8 @@ import {
   humanReceiptLead,
   monthStart,
   rangeEntries,
-  weekDays,
-  weekStart,
+  scheduleRangeLabel,
+  scheduleStripDays,
   type BillOccurrence,
 } from "../lib/dashboard";
 import {
@@ -45,7 +47,10 @@ import {
 } from "../lib/session-cache";
 import { api, type PaymentRecord, type TrackerBill } from "../lib/tracker-api";
 import { BillAttachmentsCard } from "./bill-attachments";
+import { BillSplitCard } from "./bill-split";
 import { ActionLabel, prefersReducedMotion } from "./loading-ui";
+import { VehicleLabel } from "./vehicle-label";
+import { useVehicles } from "./use-vehicles";
 
 const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const currencies = ["THB", "USD"] as const;
@@ -190,11 +195,8 @@ export type MarkPaidOutcome = {
 export type ReceiptSelection = { entry: BillOccurrence<TrackerBill>; trigger: HTMLButtonElement };
 export type OpenReceipt = (entry: BillOccurrence<TrackerBill>, trigger: HTMLButtonElement) => void;
 
-function parseAmountInput(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
-  const [whole, frac = ""] = trimmed.split(".");
-  const minor = Number(whole) * 100 + Number(frac.padEnd(2, "0"));
+export function parseAmountInput(raw: string): number | null {
+  const minor = parseMinorUnits(raw);
   return isValidMinorAmount(minor) ? minor : null;
 }
 
@@ -416,6 +418,7 @@ export function BillDetail({
               </h2>
               <p className="pulse-page-sub" style={{ marginTop: 2 }}>
                 {billCategory(bill)} · {cycleLabel(bill)}
+                {bill.vehicleId && <VehicleLabel vehicleId={bill.vehicleId} />}
               </p>
             </div>
           </div>
@@ -591,6 +594,8 @@ export function BillDetail({
           </div>
         )}
 
+        <BillSplitCard bill={bill} disabled={busy || paying} />
+
         <BillAttachmentsCard subscriptionId={bill.id} disabled={busy || paying} />
       </div>
     </dialog>
@@ -621,6 +626,12 @@ export function FullMonthCalendar({
   const sheetRef = useRef<HTMLDivElement>(null);
   const focusDay = useRef(false);
   const selected = useRef<HTMLButtonElement>(null);
+  // Vehicle names make the same renewal on two cars distinguishable in a day's label.
+  const { vehicles } = useVehicles(entries.some((e) => e.bill.vehicleId));
+  const entryLabel = (e: BillOccurrence<TrackerBill>) => {
+    const vehicle = e.bill.vehicleId ? vehicles?.find((v) => v.id === e.bill.vehicleId) : undefined;
+    return vehicle ? `${e.bill.name} (${vehicle.name})` : e.bill.name;
+  };
   useEffect(() => {
     if (focusDay.current) {
       selected.current?.focus();
@@ -735,7 +746,7 @@ export function FullMonthCalendar({
                   tabIndex={isSelected ? 0 : -1}
                   disabled={outside}
                   aria-pressed={isSelected}
-                  aria-label={[billDate(date), ...(items ?? []).map(e => e.bill.name)].join(", ")}
+                  aria-label={[billDate(date), ...(items ?? []).map(entryLabel)].join(", ")}
                   className="pulse-cal-cell"
                   data-outside={outside || undefined}
                   data-today={isToday || undefined}
@@ -1036,6 +1047,28 @@ function ForecastCard({
   );
 }
 
+/** The day carried by `?date=`; anything that is not a real calendar date is ignored. */
+function readAddressDate(): string | null {
+  if (typeof window === "undefined") return null;
+  const raw = new URLSearchParams(window.location.search).get("date");
+  return raw && isValidIsoDate(raw) ? raw : null;
+}
+
+function writeAddressDate(date: string | null) {
+  const url = new URL(window.location.href);
+  if (date) url.searchParams.set("date", date);
+  else url.searchParams.delete("date");
+  // Without Next's own state object, the router notices the change and the Month link follows it.
+  window.history.replaceState(null, "", url);
+}
+
+/** How many seven-day steps bring this date into the strip that starts three days before today. */
+function stripOffsetFor(date: string | null, today: string): number {
+  if (!date) return 0;
+  const days = Math.round((utc(date).getTime() - utc(today).getTime()) / 86_400_000);
+  return Math.floor((days + 3) / 7);
+}
+
 function ScheduleColumn({
   bills,
   today,
@@ -1049,18 +1082,25 @@ function ScheduleColumn({
   lastSavedBillId?: string | null;
   onReceipt: OpenReceipt;
 }) {
-  const [weekMonday, setWeekMonday] = useState(() => weekStart(today));
+  // Offset 0 shows three days before today, today, and three days after; each arrow moves the
+  // strip by seven days. The dates follow `today`, which the page refreshes after midnight and
+  // when the app comes back, so today stays in slot four.
+  const [stripOffset, setStripOffset] = useState(() => stripOffsetFor(readAddressDate(), today));
   const [weekDirection, setWeekDirection] = useState<"next" | "previous" | undefined>();
-  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [selectedDay, setSelectedDay] = useState<string | null>(readAddressDate);
+  const addressDate = useRef(selectedDay);
+  const searchParams = useSearchParams();
   const weekStripRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const prevRowTops = useRef<Map<string, number>>(new Map());
-  const days = useMemo(() => weekDays(weekMonday), [weekMonday]);
-  const weekEndExclusive = shiftCalendarDays(weekMonday, 7);
+  const days = useMemo(() => scheduleStripDays(today, stripOffset), [today, stripOffset]);
+  const stripStart = days[0];
+  const weekEndExclusive = shiftCalendarDays(stripStart, 7);
+  const rangeLabel = scheduleRangeLabel(stripStart, days[6]);
 
   const weekEntries = useMemo(
-    () => rangeEntries(bills, weekMonday, weekEndExclusive),
-    [bills, weekMonday, weekEndExclusive],
+    () => rangeEntries(bills, stripStart, weekEndExclusive),
+    [bills, stripStart, weekEndExclusive],
   );
 
   const dotsByDay = useMemo(() => {
@@ -1073,7 +1113,6 @@ function ScheduleColumn({
     return map;
   }, [weekEntries]);
 
-  const activeDay = selectedDay ?? today;
   const visibleEntries = useMemo(() => {
     if (!selectedDay) return agenda;
     const dayItems = rangeEntries(bills, selectedDay, shiftCalendarDays(selectedDay, 1));
@@ -1085,12 +1124,29 @@ function ScheduleColumn({
     return [...overdueMatch, ...dayItems];
   }, [selectedDay, agenda, bills]);
 
+  // The chosen day lives in the address, so Month opens on it and Back returns to it.
+  useEffect(() => {
+    if (addressDate.current === selectedDay) return;
+    addressDate.current = selectedDay;
+    writeAddressDate(selectedDay);
+  }, [selectedDay]);
+
+  // The Schedule tab and browser history can change the address while this page stays open.
+  useEffect(() => {
+    const date = readAddressDate();
+    if (date === addressDate.current) return;
+    addressDate.current = date;
+    setWeekDirection(undefined);
+    setSelectedDay(date);
+    setStripOffset(stripOffsetFor(date, today));
+  }, [searchParams, today]);
+
   // M06: cancel stale week transition immediately on direction reversal
   useEffect(() => {
     const el = weekStripRef.current;
     if (!el || !weekDirection || prefersReducedMotion()) return;
     el.getAnimations().forEach((anim) => anim.cancel());
-  }, [weekMonday, weekDirection]);
+  }, [stripStart, weekDirection]);
 
   // M11: smoothly reposition affected rows over 180ms when order changes
   useLayoutEffect(() => {
@@ -1125,22 +1181,15 @@ function ScheduleColumn({
     setSelectedDay((prev) => (prev === iso ? null : iso));
   }
 
-  function pageWeek(days: number) {
-    setWeekDirection(days > 0 ? "next" : "previous");
-    setWeekMonday((monday) => shiftCalendarDays(monday, days));
-    setSelectedDay((day) => day && shiftCalendarDays(day, days));
+  function pageWeek(step: 1 | -1) {
+    setWeekDirection(step > 0 ? "next" : "previous");
+    setStripOffset((offset) => offset + step);
+    setSelectedDay((day) => day && shiftCalendarDays(day, step * 7));
   }
 
   function jumpToday() {
-    const currentMonday = weekStart(today);
-    setWeekDirection(
-      currentMonday === weekMonday
-        ? undefined
-        : currentMonday > weekMonday
-          ? "next"
-          : "previous",
-    );
-    setWeekMonday(currentMonday);
+    setWeekDirection(stripOffset === 0 ? undefined : stripOffset < 0 ? "next" : "previous");
+    setStripOffset(0);
     setSelectedDay(today);
   }
 
@@ -1149,12 +1198,13 @@ function ScheduleColumn({
       className="pulse-home-schedule"
       aria-label="Upcoming schedule"
     >
-      <div className="pulse-section-head" style={{ marginBottom: 0 }}>
-        <div>
-          <h2 className="pulse-section-title">
-            {weekMonday === weekStart(today)
-              ? "This week"
-              : `${billShortDate(weekMonday)} – ${billShortDate(days[6])}, ${days[6].slice(0, 4)}`}
+      <div className="pulse-section-head pulse-schedule-head" style={{ marginBottom: 0 }}>
+        <div className="pulse-schedule-head-title">
+          <h2 className="pulse-section-title" aria-live="polite">
+            <span aria-hidden="true">{stripOffset === 0 ? "This week" : rangeLabel.short}</span>
+            <span className="pulse-sr-only">
+              {stripOffset === 0 ? `This week, ${rangeLabel.full}` : rangeLabel.full}
+            </span>
           </h2>
         </div>
         <div className="pulse-week-controls">
@@ -1163,7 +1213,7 @@ function ScheduleColumn({
               type="button"
               className="pulse-btn-icon"
               aria-label="Previous week"
-              onClick={() => pageWeek(-7)}
+              onClick={() => pageWeek(-1)}
             >
               <CaretLeftIcon size={15} aria-hidden="true" />
             </button>
@@ -1178,26 +1228,18 @@ function ScheduleColumn({
               type="button"
               className="pulse-btn-icon"
               aria-label="Next week"
-              onClick={() => pageWeek(7)}
+              onClick={() => pageWeek(1)}
             >
               <CaretRightIcon size={15} aria-hidden="true" />
             </button>
           </div>
-          <Link
-            href={`/app/calendar/?month=${monthStart(activeDay)}`}
-            className="pulse-section-link"
-            aria-label="Open full calendar"
-          >
-            Calendar
-            <ArrowRightIcon size={14} weight="bold" aria-hidden="true" />
-          </Link>
         </div>
       </div>
 
       <div className="pulse-week-window">
         <div
           ref={weekStripRef}
-          key={weekMonday}
+          key={stripStart}
           className="pulse-week-strip"
           data-direction={weekDirection}
           role="group"
@@ -1205,7 +1247,10 @@ function ScheduleColumn({
         >
           {days.map((iso) => {
             const isToday = iso === today;
+            // aria-pressed keeps its meaning (today counts as chosen until the user picks a day);
+            // only an explicit pick shows the selection ring. The black card is today's alone.
             const isSelected = selectedDay ? iso === selectedDay : isToday;
+            const isPicked = selectedDay === iso;
             const dayItems = dotsByDay.get(iso) ?? [];
             return (
               <button
@@ -1215,6 +1260,7 @@ function ScheduleColumn({
                 aria-pressed={isSelected}
                 aria-current={isToday ? "date" : undefined}
                 data-today={isToday || undefined}
+                data-selected={isPicked || undefined}
                 aria-label={`${billDate(iso)}${dayItems.length ? `, ${dayItems.length} ${dayItems.length === 1 ? "bill" : "bills"}` : ""}`}
                 onClick={() => selectDay(iso)}
               >
@@ -1306,6 +1352,7 @@ function ScheduleColumn({
                     </div>
                     <div className="pulse-bill-meta">
                       {dayMonth.format(utc(entry.date))}<span className="pulse-agenda-category"> · {billCategory(entry.bill)}</span>
+                      {entry.bill.vehicleId && <VehicleLabel vehicleId={entry.bill.vehicleId} />}
                       {isEstimatedBill(entry.bill) ? " · Est." : ""}
                     </div>
                   </div>

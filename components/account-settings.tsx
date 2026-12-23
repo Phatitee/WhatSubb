@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { TrashIcon, WarningIcon } from "@phosphor-icons/react";
 import {
   formatMinorUnits,
@@ -23,6 +24,7 @@ import {
   type AccountProfile,
   type TrackerBill,
 } from "../lib/tracker-api";
+import { currentLocation, loginUrl } from "../lib/app-actions";
 import { userInitials } from "../lib/user-initials";
 import { useAppShell, useRegisterAppHeader } from "./app-shell";
 import { BillLogo, billDate } from "./bill-dashboard";
@@ -33,6 +35,9 @@ import {
   useSlowWait,
 } from "./loading-ui";
 import { EmailSyncSection } from "./email-sync";
+import { useAddFlow } from "./add-flow-context";
+import { InstallWhatSubbCard } from "./install-guide";
+import { PromptPayCard } from "./promptpay";
 import { ReceiptForwardingSection } from "./receipt-forwarding";
 
 const useIsomorphicLayoutEffect =
@@ -97,13 +102,13 @@ export function AccountSettings() {
   const slowBillsWait = useSlowWait(mode === "ready" && billsLoading, 5000);
 
   const redirectToLogin = useCallback(
-    (reason?: string) => {
+    (reason?: string, keepDestination = true) => {
       clearAccountCache();
       shell?.clearAccount();
       accountIdRef.current = null;
       setAccount(null);
       setBills([]);
-      window.location.replace(reason ? `/login/?reason=${reason}` : "/login/");
+      window.location.replace(loginUrl(reason, keepDestination ? currentLocation() : null));
     },
     [shell],
   );
@@ -237,9 +242,9 @@ export function AccountSettings() {
       clearAccountCache();
       shell?.clearAccount();
       channel.current?.postMessage("changed");
-      redirectToLogin();
+      redirectToLogin(undefined, false);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) redirectToLogin();
+      if (e instanceof ApiError && e.status === 401) redirectToLogin(undefined, false);
       else {
         setError("Couldn’t sign out. Try again.");
         setBusy(false);
@@ -250,6 +255,17 @@ export function AccountSettings() {
   const handleLogout = useCallback(() => {
     void logout();
   }, [logout]);
+
+  // The receipt inbox moved into Add bill › Scan receipt. Old links open the scan step here.
+  const addFlow = useAddFlow();
+  const openedLegacyInbox = useRef(false);
+  useEffect(() => {
+    if (mode !== "ready" || !addFlow?.available || openedLegacyInbox.current) return;
+    if (window.location.hash !== "#receipt-inbox") return;
+    openedLegacyInbox.current = true;
+    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    addFlow.openStep("scan", null);
+  }, [mode, addFlow]);
 
   useRegisterAppHeader({
     account: mode === "ready" ? account : null,
@@ -383,9 +399,9 @@ export function AccountSettings() {
     try {
       await api("/me", "DELETE");
       channel.current?.postMessage("changed");
-      redirectToLogin();
+      redirectToLogin(undefined, false);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) redirectToLogin();
+      if (e instanceof ApiError && e.status === 401) redirectToLogin(undefined, false);
       else {
         setError("Couldn’t delete your account. Try again.");
         setBusy(false);
@@ -501,22 +517,21 @@ export function AccountSettings() {
               </div>
             </section>
 
-            <ReceiptForwardingSection
-              accountId={account.id}
-              bills={bills}
-              onBillChanged={(savedRow) => {
-                if (!savedRow) return;
-                const mapped = accountBill(savedRow);
-                setBills((items) => {
-                  const exists = items.some((b) => b.id === mapped.id);
-                  return exists
-                    ? items.map((b) => (b.id === mapped.id ? mapped : b))
-                    : [...items, mapped];
-                });
-              }}
-            />
+            <ReceiptForwardingSection accountId={account.id} />
 
             <EmailSyncSection />
+
+            <section className="pulse-card" aria-labelledby="feed-settings-heading">
+              <div className="pulse-section-head" style={{ marginBottom: 0 }}>
+                <div>
+                  <h2 id="feed-settings-heading" className="pulse-section-title">Feed</h2>
+                  <p className="pulse-section-sub">Country, providers and other optional answers for offers.</p>
+                </div>
+                <Link href="/app/feed/?settings=1" className="pulse-btn pulse-btn-sm pulse-btn-surface">Feed settings</Link>
+              </div>
+            </section>
+
+            <InstallWhatSubbCard />
 
             <section className="pulse-card" aria-labelledby="reminders-heading">
               <h2 id="reminders-heading" className="pulse-section-title">
@@ -655,6 +670,8 @@ export function AccountSettings() {
               </div>
             </aside>
 
+            <PromptPayCard />
+
             <section className="pulse-card" aria-labelledby="deletion-heading">
               <h2 id="deletion-heading" className="pulse-section-title">
                 Data &amp; account deletion
@@ -682,8 +699,8 @@ export function AccountSettings() {
                   <div className="pulse-confirm-panel">
                     <p>
                       Permanently removes all {bills.length}{" "}
-                      {bills.length === 1 ? "bill" : "bills"}, payment history, and
-                      scheduled reminders. Your account stays open.
+                      {bills.length === 1 ? "bill" : "bills"}, payment history, splits
+                      with friends, your PromptPay number, and scheduled reminders. Your account stays open.
                     </p>
                     <label className="pulse-field">
                       <span>Type DELETE DATA to confirm</span>
