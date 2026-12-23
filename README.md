@@ -4,21 +4,65 @@ WhatSubb tracks subscriptions and recurring bills. The Schedule shows upcoming c
 
 ## Run locally
 
-Use Node.js 22 and a local PostgreSQL database. Run from the repository root.
+You need these on your computer:
+
+- **Node.js 22 or newer.** Install it from [nodejs.org](https://nodejs.org/) or with a version manager such as nvm or fnm. `node -v` should print v22 or higher.
+- **Docker Desktop** on macOS or Windows, or Docker Engine with the Compose plugin on Linux. It runs PostgreSQL 16 for you. You can use your own PostgreSQL 16 instead, as described below.
+- **Git**, to clone the repository.
+
+From the repository root, in Terminal on macOS and Linux or PowerShell on Windows, run:
 
 ```bash
 npm ci
-export DATABASE_URL=postgresql://127.0.0.1:5432/whatsubb
+npm run local
+```
+
+`npm run local` takes these steps:
+
+1. It copies `.env.example` to `.env` when `.env` does not exist yet. Change local settings in `.env`; Git ignores it.
+2. It starts PostgreSQL 16 from [`compose.yaml`](compose.yaml) when nothing answers at `DATABASE_URL`. The first run downloads the image.
+3. It applies the database migrations.
+4. It builds the web app into `out/` the first time.
+5. It starts the API on `127.0.0.1:3001`, which also serves the web app.
+
+Open [http://127.0.0.1:3001/login/](http://127.0.0.1:3001/login/) and create an account. Use `127.0.0.1`, not `localhost`, because the API accepts requests only from `WEB_ORIGIN`. The account browser tests use Chromium at this kind of address, so Chrome and Edge are known to keep the sign-in cookie there.
+
+No real email is sent. Sign-up codes, password reset codes and reminders are saved in `.data/outbox/`. Run `npm run local:mail` in a second terminal to see the newest emails with their six-digit codes. After sign-in, the app opens at `/app/`. The legacy `/tracker/` URL redirects there. Press Ctrl+C to stop the app.
+
+| Command | What it does |
+|---|---|
+| `npm run local` | Sets up and starts everything as described above |
+| `npm run local -- --rebuild` | Rebuilds the web app before starting. Use it after changing `app/`, `components/` or `lib/` |
+| `npm run local:db` | Starts only the PostgreSQL container |
+| `npm run local:mail` | Shows the five newest emails. `npm run local:mail -- 20` shows twenty |
+| `docker compose stop` | Stops the database and keeps its data |
+| `docker compose down -v` | Deletes the local database and all of its data |
+
+### Use your own PostgreSQL
+
+Create a user and a database, then set `DATABASE_URL` in `.env`, for example `postgresql://USER:PASSWORD@127.0.0.1:5432/whatsubb`. When that database answers, `npm run local` uses it and does not start Docker.
+
+### Common problems
+
+- **Docker is not available.** Open Docker Desktop and wait until it shows that the engine is running, then run `npm run local` again.
+- **Port 5432 is already used by another PostgreSQL.** Set `WHATSUBB_DB_PORT=5433` in `.env`, change the port in `DATABASE_URL` to `5433`, and run `npm run local` again.
+- **Port 3001 is already used.** Set `API_PORT` in `.env` and change the port in `WEB_ORIGIN` to match.
+- **Windows.** Run the commands in PowerShell or Windows Terminal from the repository folder. WSL 2 works too.
+
+### Run the steps yourself
+
+The helper runs the same commands you can run by hand. Set these values in your shell first. Leave `NODE_ENV` unset while you run `npm run build`, because the build fails when it is `development`.
+
+```bash
+export DATABASE_URL=postgresql://whatsubb:whatsubb@127.0.0.1:5432/whatsubb
 export WEB_ORIGIN=http://127.0.0.1:3001
 export MAIL_FROM=noreply@whatsubb.local
-export MAIL_OUTBOX_DIR=/tmp/whatsubb-outbox
+export MAIL_OUTBOX_DIR=.data/outbox
 
 npm run db:migrate
 npm run build
 SERVE_WEB=1 npm run api:start
 ```
-
-Set `DATABASE_URL` to your development database. Open [the local sign-in page](http://127.0.0.1:3001/login/) to create an account. The six-digit verification code appears in the local outbox. After sign-in, the app opens at `/app/`. The legacy `/tracker/` URL redirects there.
 
 Run `npm run dev` for the Next.js development server on port 3000. To use signed-in routes with hot reload, proxy `/api/v1/` to the API from the same origin and set `WEB_ORIGIN` to that origin. The API binds to `127.0.0.1:3001` by default. Use `API_HOST` and `API_PORT` to change the bind address. If a reverse proxy rewrites forwarding headers, set `TRUSTED_PROXY` to its IP address or CIDR.
 
