@@ -1203,7 +1203,7 @@
   border: 0;
 }
 
-/* Schedule header: heading, arrows, Today and Calendar stay on one row at a fixed height,
+/* Schedule header: heading, arrows and Today stay on one row at a fixed height,
    whatever the range label says, so the date strip below never moves. */
 .pulse-schedule-head {
   flex-wrap: nowrap;
@@ -1225,30 +1225,6 @@
 .pulse-schedule-head .pulse-week-controls {
   flex: 0 0 auto;
   flex-wrap: nowrap;
-}
-
-.pulse-schedule-calendar-link {
-  min-height: 40px;
-}
-
-.pulse-schedule-calendar-icon {
-  display: none;
-}
-
-/* Narrow phones: Calendar becomes an icon; its name stays in aria-label. */
-@media (max-width: 420px) {
-  .pulse-schedule-calendar-link {
-    justify-content: center;
-    min-width: 40px;
-    text-decoration: none;
-  }
-  .pulse-schedule-calendar-icon {
-    display: block;
-  }
-  .pulse-schedule-calendar-text,
-  .pulse-schedule-calendar-arrow {
-    display: none;
-  }
 }
 
 /* 7-Day Horizontal Week Chip Strip */
@@ -6242,4 +6218,211 @@ button.pulse-section-link {
     opacity: 0;
     transform: translateY(-4px);
   }
+}
+
+/* Splitting a bill with friends */
+.pulse-split,
+.pulse-split-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pulse-split .pulse-section-head,
+.pulse-split .pulse-section-sub,
+.pulse-split .pulse-banner,
+.pulse-split-form .pulse-banner,
+.pulse-split-lead,
+.pulse-split-rule,
+.pulse-split-preview {
+  margin: 0;
+}
+.pulse-split-gap {
+  margin-top: 12px;
+}
+.pulse-split-figures {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+}
+.pulse-split-figures dd {
+  white-space: nowrap;
+}
+@media (max-width: 519px) {
+  /* Three columns are too narrow for an amount; a row each keeps it on one line. */
+  .pulse-split-figures {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .pulse-split-figures .pulse-info-cell {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 12px;
+    padding: 10px 14px;
+  }
+  .pulse-split-figures dt {
+    font-size: 13px;
+  }
+  .pulse-split-figures dd {
+    margin: 0;
+    font-size: 15px;
+  }
+}
+.pulse-split-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.pulse-split-list,
+.pulse-split-friends {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pulse-split-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-canvas);
+}
+.pulse-split-line strong,
+.pulse-split-line small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.pulse-split-line small {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+.pulse-split-list .pulse-split-actions {
+  grid-column: 1 / -1;
+}
+/* QR, Mark paid and Skip fit on one line at 375 px. */
+.pulse-split-list .pulse-btn-sm {
+  padding-inline: 11px;
+}
+.pulse-split-list .pulse-btn-ghost {
+  padding-inline: 5px;
+}
+.pulse-split-actions,
+.pulse-split-share {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pulse-split-update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px !important;
+}
+.pulse-split-baht {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.pulse-split-baht .pulse-field {
+  width: 100%;
+}
+.pulse-split-past summary {
+  padding: 12px 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.pulse-split-past > div + div {
+  margin-top: 14px;
+}
+.pulse-split-rule {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+.pulse-split-rule a {
+  color: var(--ink-green);
+  font-weight: 700;
+  text-decoration: underline;
+}
+.pulse-split-rule a svg {
+  margin-left: 3px;
+  vertical-align: -1px;
+}
+.pulse-split-friends li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pulse-split-friends .pulse-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pulse-split-form .pulse-split-amount {
+  flex: 0 0 104px;
+  width: 104px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pulse-split-you {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  /* Lines up with the friends' amounts, which have a remove button after them. */
+  padding-right: 52px;
+  font-weight: 700;
+}
+.pulse-split-preview {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink-green);
+}
+.pulse-split-preview[data-off] {
+  color: var(--danger);
+}
+.pulse-split-suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pulse-split-days {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pulse-split-days .pulse-input {
+  width: 84px;
+}
+.pulse-split-qr {
+  display: block;
+  width: 100%;
+  max-width: 300px;
+  height: auto;
+  margin: 0 auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+.pulse-split-share .pulse-btn {
+  flex: 1 1 130px;
+  /* "Save image" is a link; the buttons beside it inherit the page font. */
+  font: inherit;
+  text-decoration: none;
+}
+.pulse-split-form textarea,
+.pulse-dialog textarea.pulse-input {
+  resize: vertical;
 }

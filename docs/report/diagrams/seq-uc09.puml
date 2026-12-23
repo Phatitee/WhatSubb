@@ -1,0 +1,37 @@
+@startuml seq-uc09
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+participant "ที่เก็บไฟล์" as S
+participant "บริการ OCR" as O
+U -> W : เลือก Scan receipt
+W -> A : GET /receipt-ocr/consent
+opt ยังไม่ยินยอม
+  U -> W : กด Allow AI reading
+  W -> A : POST /receipt-ocr/consent
+end
+U -> W : เลือกไฟล์
+W -> A : POST /documents
+alt ไฟล์ผ่านการตรวจ
+  A -> S : เก็บไฟล์ส่วนตัว
+  A -> D : บันทึกเอกสารและงานอ่าน (queued)
+  A --> W : 201
+  A -> O : อ่านเอกสาร
+  alt อ่านได้
+    A -> D : สร้างรายการรอยืนยัน สถานะ ready
+  else อ่านไม่ได้
+    A -> D : สถานะ failed
+  end
+  loop จนกว่างานจะเสร็จ
+    W -> A : GET /documents/:id
+  end
+  W --> U : การ์ดตรวจสอบ หรือปุ่ม Retry
+else ชนิดหรือขนาดไฟล์ไม่ผ่าน
+  A --> W : 400
+else ยังไม่ตั้งค่าที่เก็บไฟล์หรือ OCR
+  A --> W : 503
+end
+@enduml

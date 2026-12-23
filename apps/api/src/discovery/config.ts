@@ -1,5 +1,8 @@
 import type { DiscoveryOptions } from "./discovery-service";
+import { isValidTokenKey } from "../cipher";
 import { FixtureGmailClient, GoogleGmailClient } from "./gmail";
+
+export { isValidTokenKey } from "../cipher";
 
 export type GmailSetup = {
   options: DiscoveryOptions;
@@ -8,12 +11,6 @@ export type GmailSetup = {
   /** Settings that are present but unusable. */
   invalid: string[];
 };
-
-/** EMAIL_TOKEN_ENCRYPTION_KEY must decode to 32 bytes (openssl rand -base64 32). */
-export function isValidTokenKey(key: string): boolean {
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(key)) return false;
-  return Buffer.from(key, "base64").length === 32;
-}
 
 /**
  * Gmail sync needs Google OAuth credentials with the Gmail read-only scope and a key for

@@ -42,7 +42,7 @@ npm run test:e2e
 | Phase | สถานะ | กติกาที่ผูกกับเทสต์ |
 |---|---|---|
 | 1 | รันได้ 1 scenario | BR-03 และ BR-04 ตรวจยอดเฉลี่ยแยกสกุลและรายการที่ไม่ทราบวันบิล [Scenario](../tests/bdd/tracker.feature) · [Step definitions](../tests/bdd/tracker.steps.ts) |
-| 2 | มี Gherkin ในแผน | P2-04 ทดสอบว่ายอด Tracker เปลี่ยนหลังยืนยันใบเสร็จ เพิ่ม step definitions เมื่อมี API สำหรับตรวจและยืนยันใบเสร็จ |
+| 2 | รันได้ | C-04, C-08, C-20 และ C-21 ตรวจการบันทึกจ่ายและอีเมลเตือน [Scenario](../tests/bdd/payments-reminders.feature) · [Step definitions](../tests/bdd/payments-reminders.steps.ts) ส่วนการค้นหา subscription จากอีเมลและใบเสร็จ รวมถึงยอดคงเดิมจนกว่าผู้ใช้ยืนยัน (P2-04) ดู [Scenario](../tests/bdd/subscription-discovery.feature) · [Step definitions](../tests/bdd/subscription-discovery.steps.ts) |
 | 3 | เกณฑ์ตรวจรับใน BRD | BR3-01 และ BR3-05 ใช้ยอดจ่ายจริงคนละชุดกับผลจำลอง และการจำลองคงสถานะ Tracker กับ Reminder ตรวจ API ร่วมกับเว็บและแอปเมื่อ Dashboard พร้อม |
 | 4 | เกณฑ์ตรวจรับในร่าง | P4-02 และ P4-04 ตรวจหลักฐานก่อนบันทึกยอด และคำนวณข้อเสนอจากราคาที่ตรวจได้ แยกชุดประเมินความแม่นยำของโมเดลไว้ใน QA4-02 |
 
@@ -164,3 +164,49 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 **Migration** `1795881617000_bill_spaces.sql` เพิ่มตาราง `bill_spaces` และคอลัมน์ `subscriptions.space_id`, `subscriptions.built_in_space` แบบ nullable ไม่ย้ายบิลเดิม CHECK `subscriptions_one_place` ให้บิลอยู่ได้ที่เดียว FK `(account_id, space_id)` กันการผูกข้ามบัญชี Down migration ลบกลุ่มและการผูก บิลและการจ่ายคงอยู่
 
 **ยังไม่ได้ตรวจ** Safari บน iPhone จริง, เว็บแอปที่ติดตั้งบนหน้าจอโฮม, แป้นพิมพ์บนจอของเครื่องจริง, โปรแกรมอ่านหน้าจอจริง
+
+<a id="split-bill"></a>
+**23 ธันวาคม 2026 · หารบิลกับเพื่อน** ทำบน `feature/whatsubb-split-bill` จาก `develop` ที่ `6c013c3` ใช้คน บริการ และหมายเลขสังเคราะห์ทั้งหมด งานนี้ยังไม่มีรหัสใน Feature List
+
+| ชั้น | ไฟล์ | ผลในเครื่อง |
+|---|---|---|
+| Rules | [splits.test.ts](../tests/unit/splits.test.ts) 419 หาร 4 ได้คนละ 104.75, 100 หาร 3 เพื่อน 33.33 เจ้าของ 33.34, ยอดกำหนดเองต้องเท่าบิล, รอบเก็บเงิน, วันที่ 31, ยอดค้างแยก, ไม่บวก THB กับ USD และ [promptpay.test.ts](../tests/unit/promptpay.test.ts) payload ตรงกับตัวอย่าง 8 ชุดจากโปรเจกต์ dtinth/promptpay-qr และ kittinan/php-promptpay-qr | `npm run test:unit` ผ่าน 283 กรณี |
+| Acceptance | [split-bill.feature](../tests/bdd/split-bill.feature) | `npm run test:bdd` ผ่าน 28 ฉาก |
+| Database | [splits.test.ts](../apps/api/test/integration/splits.test.ts) รันงานซ้ำและพร้อมกันได้รอบเดียว, แยกบัญชี, เข้ารหัสหมายเลข, ไม่มี key แล้ว QR ปิด, เตือนเจ้าของครั้งเดียว, ลบเพื่อน บิล และบัญชี, rollback | `npm run test:integration` ผ่าน 131 จาก 132 กรณีที่ค่าเริ่มต้น 5 วินาที (เทสต์ migration หนึ่งข้อหมดเวลา) และผ่าน 132 กรณีเมื่อใช้ `--testTimeout=60000` |
+| Browser | [split-bill.spec.ts](../tests/e2e/split-bill.spec.ts) ที่ 375 และ 1280 px, แป้นพิมพ์ล้วน, แชร์ผ่าน share sheet จำลอง, บันทึกรูปและคัดลอกข้อความ, อ่าน QR จากรูปด้วย jsQR | 14 กรณีผ่าน ชุดเต็ม `npm run test:e2e` ผ่าน 217 ล้ม 3 ข้าม 78 |
+| Account | [split-bill.test.ts](../tests/account/split-bill.test.ts) เว็บจริงกับ API และ PostgreSQL | `npm run test:account` ผ่าน 5 กรณี |
+
+`npm run test:types` และ `npm run build` ผ่าน กรณีที่ล้ม 3 ข้อในชุดเต็มเป็นเทสต์เดิม `bill-spaces.spec.ts:259` และ `vehicle-bills.spec.ts:125` ล้มเป็นครั้งคราวบน `develop` ที่ยังไม่มีงานนี้เช่นกัน ส่วน `install-guide.spec.ts:29` เป็นการจับเวลา รันซ้ำผ่าน 6 จาก 6
+
+**Migration** `1795881619000_bill_splits.sql` (เปลี่ยนจาก `…618000` ตอนรวมกับ Feed ซึ่งใช้เลขนั้นบน `develop` แล้ว) เพิ่ม `promptpay_profiles`, `bill_splits`, `bill_split_members`, `bill_collections` และ `bill_collection_shares` และเพิ่มชนิดใน CHECK ของ `reminder_jobs` กับ `notifications` ไม่แก้ `subscriptions` และ `payments` UNIQUE `(split_id, due_date)` กันรอบซ้ำ Down migration ลบข้อมูลการหารบิลและหมายเลขพร้อมเพย์ บิลและการจ่ายคงอยู่
+
+**ยังไม่ได้ตรวจ** สแกน QR ด้วยแอปธนาคารไทยอย่างน้อย 2 แอป, แชร์เข้า LINE บน iOS และ Android จริง, Safari, โปรแกรมอ่านหน้าจอจริง
+
+<a id="combine-2026-12-23"></a>
+**23 ธันวาคม 2026 · รวมงาน 3 ชุดบน `feature/whatsubb-combine`** (แก้บั๊ก H1/M1/M2/M3, BDD การจ่าย/เตือน/ค้นพบรายการ, หารบิล) ขัดแย้งเฉพาะแถว `test:bdd` ใน README ผลในเครื่อง: `test:unit` 287, `test:bdd` 47 ฉาก, `test:types`, `build`, `test:integration` 136 (ค่าเริ่มต้น 5 วินาที), `test:account` 5 ผ่านทั้งหมด `test:e2e` ผ่าน 222 ล้ม 2 ข้าม 80 และ `bill-spaces.spec.ts` กับ `vehicle-bills.spec.ts` ด้วย `--repeat-each=5` ผ่าน 140 ข้าม 140 สองข้อที่ล้มคือ `release.spec.ts:202` (UX-40) และ `ux-motion-loading.spec.ts:683` (M04) ซึ่งล้มเป็นครั้งคราวบน `develop` ที่ `6c013c3` ด้วยอาการเดียวกัน
+
+<a id="feed"></a>
+**22 ธันวาคม 2026 · Feed, What if และเมนูใหม่ (O-07, O-08)** ทำบน `feature/O-07-O-08-feed` จาก `develop` ที่ `6c013c3` ตามแผนทดสอบ 44 แถวที่เจ้าของโปรเจกต์อนุมัติ ใช้บริการ ราคา และหน้าเว็บสมมติทั้งหมด ไม่มีเทสต์ไหนค้นเว็บหรือเรียกโมเดลจริง
+
+| ชั้น | ไฟล์ | ผลในเครื่อง |
+|---|---|---|
+| Rules (แถว 1–20) | [feed-rules.test.ts](../tests/unit/feed-rules.test.ts), [feed-scenario.test.ts](../tests/unit/feed-scenario.test.ts), [feed-extract.test.ts](../tests/unit/feed-extract.test.ts) ราคาขึ้น 419 เป็น 459, ยอด 5,508 / 4,788 / 720, bundle 69, โปรช่วงแรก 1,420, สัญญา 24 เดือน, สิทธิ์, วันหมดอายุ, THB แยกจาก USD | `npm run test:unit` ผ่าน 268 กรณี |
+| Acceptance (แถว 21–24) | [feed.feature](../tests/bdd/feed.feature) บิลขึ้นราคาจนถึงตัดสินใจ, จอลดจาก 4 เหลือ 2, bundle ที่ต้องถามผู้ให้บริการ, โปรสมาชิกใหม่ | `npm run test:bdd` ผ่าน 20 ฉาก |
+| Database และงานรายวัน (แถว 25–36) | [feed.test.ts](../apps/api/test/integration/feed.test.ts), [migrations.test.ts](../apps/api/test/integration/migrations.test.ts) แยกบัญชี, preview ไม่เขียนข้อมูล, รันซ้ำและรันซ้อน, โมเดลตอบผิดรูป, แหล่งข่าวล่ม, ราคาที่ไม่มีหลักฐาน, ข้อความสั่งในหน้าเว็บ, ข้อมูลที่ส่งออก, ลบข้อมูลบัญชี | `npm run test:integration` ผ่าน 127 กรณี |
+| Browser (แถว 37–44) | [feed.spec.ts](../tests/e2e/feed.spec.ts), [mobile-dock.spec.ts](../tests/e2e/mobile-dock.spec.ts) ที่ 320, 375, 390, 430 และ 1280 px กลับจากหน้าอ่านถึงการ์ดเดิม, ไม่มีบิล, โหลดใหม่ไม่ได้, ข้อเสนอที่หมดอายุ, แป้นพิมพ์และ Escape | `npm run test:e2e` ผ่าน 240 กรณี ข้าม 64 กรณีที่เทสต์เดิมกำหนดให้รันบนโปรเจกต์เดียว |
+| Account | [tracker.test.ts](../tests/account/tracker.test.ts) เว็บจริงกับ API และ PostgreSQL | `npm run test:account` ผ่าน 4 กรณี |
+
+`npm run test:types` และ `npm run build` ผ่าน ชุดที่ใช้ PostgreSQL รันกับ PostgreSQL 16 ในเครื่องผ่าน shim แทน Testcontainers และชุดเบราว์เซอร์ใช้ Chromium จาก npm แทนรุ่นที่ Playwright กำหนด CI จะรันด้วยเครื่องมือปกติอีกครั้ง
+
+**เทสต์เดิมที่แก้เพราะเมนูเปลี่ยน** `mobile-dock.spec.ts`, `schedule-strip.spec.ts`, `tracker.spec.ts` (ลิงก์ Calendar กลายเป็น Month) และ `ux-motion-loading.spec.ts` (แท็บ Calendar กลายเป็น Feed) เกณฑ์ตรวจเดิมไม่ลดลง
+
+**Migration** `1795881618000_feed.sql` เพิ่ม 9 ตาราง ไม่แก้ตารางบิล การจ่าย หรือการเตือน Down migration ลบเฉพาะตารางของ Feed
+
+**ต่างจากแผน** คำตอบว่าเคยเป็นสมาชิกเก็บใน `feed_preferences` แทน `feed_plan_matches` เพราะไม่ได้ผูกกับบิล และเพิ่ม `DELETE /feed/hidden` เพื่อเรียกการ์ดที่ซ่อนกลับมา
+
+**ยังไม่ได้ตรวจ** การค้นด้วย Tavily และการอ่านหน้าเว็บด้วยโมเดลจริง, เวลาปลุกจริงของ GitHub Actions, Safari บน iPhone จริง, โปรแกรมอ่านหน้าจอจริง
+
+**ข้อจำกัดที่รู้** หน้าเว็บที่ต้องรัน JavaScript อ่านไม่ได้และขึ้นสถานะ `unreadable`, Gmail sync เดิมข้ามอีเมลคืนเงิน จึงตัดการ์ดราคาได้เฉพาะเมื่อมีหลักฐานคืนเงินในฐานข้อมูล, bundle มือถือไม่แสดงส่วนต่างเพราะยังไม่ถามค่าแพ็กเกจมือถือ
+
+<a id="combine-feed-2026-12-23"></a>
+**23 ธันวาคม 2026 · รวม `develop` ที่ `083e46b` (Feed) เข้า `feature/whatsubb-combine`** เปลี่ยน migration ของการหารบิลเป็น `1795881619000` และเพิ่มการทดสอบอัปเกรดจาก schema ของ `develop` กับถอยกลับ [feed-privacy.test.ts](../apps/api/test/integration/feed-privacy.test.ts) ตรวจว่าหมายเลขพร้อมเพย์ ชื่อเพื่อน และยอดของแต่ละคนไม่ไปถึงคำค้น prompt คำตอบ ตาราง หรือ log ของ Feed และการลบข้อมูลล้างทั้งสองฟีเจอร์ ผลในเครื่อง: `test:types`, `build`, `test:unit` 328, `test:bdd` 51 ฉาก, `test:integration` 159, `test:account` 5, `test:e2e` ผ่าน 258 ข้าม 80 ไม่มีข้อที่ล้ม, `bill-spaces.spec.ts` กับ `vehicle-bills.spec.ts` ด้วย `--repeat-each=5` ผ่าน 140 ข้าม 140

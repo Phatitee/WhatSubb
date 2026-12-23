@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { TrashIcon, WarningIcon } from "@phosphor-icons/react";
 import {
   formatMinorUnits,
@@ -36,6 +37,7 @@ import {
 import { EmailSyncSection } from "./email-sync";
 import { useAddFlow } from "./add-flow-context";
 import { InstallWhatSubbCard } from "./install-guide";
+import { PromptPayCard } from "./promptpay";
 import { ReceiptForwardingSection } from "./receipt-forwarding";
 
 const useIsomorphicLayoutEffect =
@@ -519,6 +521,16 @@ export function AccountSettings() {
 
             <EmailSyncSection />
 
+            <section className="pulse-card" aria-labelledby="feed-settings-heading">
+              <div className="pulse-section-head" style={{ marginBottom: 0 }}>
+                <div>
+                  <h2 id="feed-settings-heading" className="pulse-section-title">Feed</h2>
+                  <p className="pulse-section-sub">Country, providers and other optional answers for offers.</p>
+                </div>
+                <Link href="/app/feed/?settings=1" className="pulse-btn pulse-btn-sm pulse-btn-surface">Feed settings</Link>
+              </div>
+            </section>
+
             <InstallWhatSubbCard />
 
             <section className="pulse-card" aria-labelledby="reminders-heading">
@@ -658,6 +670,8 @@ export function AccountSettings() {
               </div>
             </aside>
 
+            <PromptPayCard />
+
             <section className="pulse-card" aria-labelledby="deletion-heading">
               <h2 id="deletion-heading" className="pulse-section-title">
                 Data &amp; account deletion
@@ -685,8 +699,8 @@ export function AccountSettings() {
                   <div className="pulse-confirm-panel">
                     <p>
                       Permanently removes all {bills.length}{" "}
-                      {bills.length === 1 ? "bill" : "bills"}, payment history, and
-                      scheduled reminders. Your account stays open.
+                      {bills.length === 1 ? "bill" : "bills"}, payment history, splits
+                      with friends, your PromptPay number, and scheduled reminders. Your account stays open.
                     </p>
                     <label className="pulse-field">
                       <span>Type DELETE DATA to confirm</span>

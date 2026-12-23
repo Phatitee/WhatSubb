@@ -1,0 +1,25 @@
+@startuml seq-uc06
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+U -> W : กด Mark paid
+W -> A : POST /subscriptions/:id/payments\n(Idempotency-Key)
+A -> D : อ่านบิลและรายการรอบนี้
+alt บันทึกรอบใหม่
+  A -> D : เพิ่มประวัติ เลื่อนวันครบกำหนด\nจัดคิวการเตือนใหม่
+  A --> W : 201
+  W --> U : แสดงวันครบกำหนดถัดไป และปุ่ม Undo
+else คำขอซ้ำของรอบเดิม
+  A --> W : 200 idempotent
+else บิลปิดแล้ว หรือวันที่ไม่ตรงรอบ
+  A --> W : 409
+end
+opt ผู้ใช้กด Undo
+  W -> A : DELETE /subscriptions/:id/payments/:paymentId
+  A -> D : ลบรายการล่าสุดและคืนค่าเดิม
+  A --> W : 200
+end
+@enduml

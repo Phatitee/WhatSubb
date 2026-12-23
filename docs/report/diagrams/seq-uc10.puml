@@ -1,0 +1,30 @@
+@startuml seq-uc10
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+participant "ระบบรับอีเมล\nขาเข้า" as E
+participant "ที่เก็บไฟล์" as S
+participant "บริการ OCR" as O
+U -> W : เปิดหน้า Account
+W -> A : GET /receipt-address
+A -> D : อ่านหรือสร้างที่อยู่เฉพาะบัญชี
+A --> W : ที่อยู่รับใบเสร็จ
+U -> E : ส่งต่ออีเมลใบเสร็จ
+E -> A : POST /inbound/email (ลงลายมือชื่อ HMAC)
+alt ลายมือชื่อไม่ถูกต้อง
+  A --> E : 401
+else ผู้ส่งหรือการยืนยันโดเมนไม่ผ่าน หรือรายการซ้ำ
+  A -> D : บันทึกสถานะการปฏิเสธ
+  A --> E : 202
+else ผ่านการตรวจ
+  A -> S : เก็บไฟล์แนบ
+  opt ผู้ใช้ยินยอมให้ AI อ่าน
+    A -> O : อ่านเอกสาร
+    A -> D : สร้างรายการรอยืนยัน
+  end
+  A --> E : 202
+end
+@enduml

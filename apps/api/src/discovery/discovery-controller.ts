@@ -81,8 +81,8 @@ export class DiscoveryController {
   @HttpCode(200)
   async link(@Req() req: Request, @Param("id", ParseUUIDPipe) id: string, @Body() input: unknown) {
     const account = await this.identity.account(req);
-    const body = fields(input, ["subscriptionId", "vehicleId"]);
-    return this.discovery.link(account.id, id, body.subscriptionId, body.vehicleId);
+    const { subscriptionId, ...place } = fields(input, ["subscriptionId", "vehicleId", "vehicleRenewalType", "moveBill"]);
+    return this.discovery.link(account.id, id, subscriptionId, place);
   }
 
   @Post("review/candidates/:id/dismiss")

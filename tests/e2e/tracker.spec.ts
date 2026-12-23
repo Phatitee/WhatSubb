@@ -547,9 +547,9 @@ test("[C-05, C-08, Logos] filters by category on /app/bills/, saves a tier-2 dom
   await page.getByLabel("Search bills").fill("");
   await expect(page.locator(".billList article")).toHaveCount(2);
 
-  // Calendar tab opens the dedicated full calendar route
+  // Month opens the dedicated full calendar route
   await page.goto("/app/");
-  await page.getByRole("region", { name: "Upcoming schedule" }).getByRole("link", { name: "Open full calendar" }).click();
+  await page.getByRole("navigation", { name: "Schedule view" }).getByRole("link", { name: "Month" }).click();
   await expect(page).toHaveURL(/\/app\/calendar\//);
   await expect(page.getByRole("heading", { name: "Bill calendar" })).toBeVisible();
 });

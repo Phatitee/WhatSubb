@@ -9,7 +9,7 @@ import {
   type BillingCycle,
   type CustomDueDate,
 } from "../../../lib/cycles";
-import { formatReminderEmail, type SendEmail } from "./mail";
+import { formatReminderEmail, formatSplitReminderEmail, type SendEmail } from "./mail";
 import { transaction } from "./shared";
 
 export const DEFAULT_REMINDER_OFFSETS = [3] as const;
@@ -106,7 +106,7 @@ export function localDateTimeToUtc(
 export function reminderIdempotencyKey(
   accountId: string,
   subscriptionId: string,
-  targetKind: "due_date" | "trial_end",
+  targetKind: "due_date" | "trial_end" | "split_unpaid",
   targetDate: string,
   daysBefore: number,
 ): string {
@@ -327,10 +327,11 @@ export async function syncSubscriptionReminders(
       `UPDATE reminder_jobs
        SET status = 'cancelled', updated_at = $3
        WHERE account_id = $1 AND subscription_id = $2
-         AND status = 'pending'
+         AND status = 'pending' AND target_kind <> 'split_unpaid'
          AND NOT (idempotency_key = ANY($4::text[]))`,
       [accountId, subscriptionId, now, desired.map((item) => item.idempotencyKey)],
     );
+    await syncSplitReminders(db, accountId, subscriptionId, now);
   }
 
   for (const job of desired) {
@@ -354,6 +355,82 @@ export async function syncSubscriptionReminders(
         job.scheduledFor,
         job.idempotencyKey,
         now,
+      ],
+    );
+  }
+}
+
+type UnpaidPeriod = {
+  dueDate: string;
+  unpaidCount: number;
+  outstanding: number;
+  currency: "THB" | "USD";
+};
+
+/** Periods of a split bill that still have unpaid shares, in the currency being collected. */
+async function unpaidPeriods(
+  db: Pool | PoolClient,
+  accountId: string,
+  subscriptionId: string,
+  dueDate: string | null = null,
+): Promise<UnpaidPeriod[]> {
+  const { rows } = await db.query<UnpaidPeriod>(
+    `SELECT c.due_date::text AS "dueDate",
+            count(*)::int AS "unpaidCount",
+            sum(COALESCE(h.thb_amount_in_minor_units, h.amount_in_minor_units))::float8 AS outstanding,
+            CASE WHEN c.thb_amount_in_minor_units IS NULL THEN c.currency ELSE 'THB' END AS currency
+     FROM bill_splits s
+     JOIN bill_collections c ON c.account_id = s.account_id AND c.split_id = s.id
+     JOIN bill_collection_shares h ON h.account_id = c.account_id AND h.collection_id = c.id
+     WHERE s.account_id = $1 AND s.subscription_id = $2 AND h.status = 'unpaid'
+       AND ($3::date IS NULL OR c.due_date = $3::date)
+     GROUP BY c.id`,
+    [accountId, subscriptionId, dueDate],
+  );
+  return rows;
+}
+
+/**
+ * Keeps one reminder per unpaid period, for the owner, on the day after the charge date. It
+ * follows the same switches and send hour as the bill's other reminders.
+ */
+export async function syncSplitReminders(
+  db: PoolClient,
+  accountId: string,
+  subscriptionId: string,
+  now: Date,
+): Promise<void> {
+  const { rows } = await db.query<{ timezone: string; send_hour: number; enabled: boolean }>(
+    `SELECT a.timezone, a.reminder_send_hour AS send_hour,
+            a.reminders_enabled AND s.reminders_enabled AS enabled
+     FROM subscriptions s JOIN accounts a ON a.id = s.account_id
+     WHERE s.account_id = $1 AND s.id = $2`,
+    [accountId, subscriptionId],
+  );
+  if (!rows.length) return;
+  const { timezone, send_hour: sendHour, enabled } = rows[0];
+  const periods = enabled ? await unpaidPeriods(db, accountId, subscriptionId) : [];
+  await db.query(
+    `UPDATE reminder_jobs SET status = 'cancelled', updated_at = $3
+     WHERE account_id = $1 AND subscription_id = $2
+       AND target_kind = 'split_unpaid' AND status = 'pending'
+       AND NOT (target_date = ANY($4::date[]))`,
+    [accountId, subscriptionId, now, periods.map((period) => period.dueDate)],
+  );
+  for (const { dueDate } of periods) {
+    const scheduledFor = localDateTimeToUtc(addDaysIso(dueDate, 1), Number(sendHour), 0, timezone);
+    if (scheduledFor.getTime() < now.getTime()) continue;
+    await db.query(
+      `INSERT INTO reminder_jobs (
+         account_id, subscription_id, target_kind, target_date,
+         days_before, scheduled_for, idempotency_key, status, updated_at
+       ) VALUES ($1, $2, 'split_unpaid', $3, 0, $4, $5, 'pending', $6)
+       ON CONFLICT (account_id, subscription_id, target_kind, target_date, days_before)
+       DO UPDATE SET scheduled_for = EXCLUDED.scheduled_for, status = 'pending', updated_at = $6
+       WHERE reminder_jobs.status IN ('pending', 'cancelled')`,
+      [
+        accountId, subscriptionId, dueDate, scheduledFor,
+        reminderIdempotencyKey(accountId, subscriptionId, "split_unpaid", dueDate, 0), now,
       ],
     );
   }
@@ -423,7 +500,7 @@ export async function processDueReminders(
       id: string;
       account_id: string;
       subscription_id: string;
-      target_kind: "due_date" | "trial_end";
+      target_kind: "due_date" | "trial_end" | "split_unpaid";
       target_date: string;
       days_before: number;
       idempotency_key: string;
@@ -531,6 +608,16 @@ export async function processDueReminders(
 
     let stillValid = false;
     let amountInMinorUnits = 0;
+    let unpaid: UnpaidPeriod | undefined;
+
+    if (job.target_kind === "split_unpaid") {
+      // A cancelled bill can still have friends who owe for a past charge, so its status is not
+      // checked. Only the reminder switches and what is unpaid right now matter.
+      if (row?.account_reminders_enabled && row.sub_reminders_enabled) {
+        [unpaid] = await unpaidPeriods(pool, job.account_id, job.subscription_id, job.target_date);
+      }
+      stillValid = unpaid !== undefined;
+    } else
 
     if (row && row.account_reminders_enabled && row.sub_reminders_enabled && row.status === "active") {
       const customDates =
@@ -578,16 +665,27 @@ export async function processDueReminders(
     let messageId: string | null;
     try {
       const result = await sendEmail(
-        formatReminderEmail({
-          to: row.email,
-          billName: row.name,
-          dueDate: job.target_date,
-          amountInMinorUnits,
-          currency: row.currency,
-          targetKind: job.target_kind,
-          origin,
-          idempotencyKey: job.idempotency_key,
-        }),
+        job.target_kind === "split_unpaid" && unpaid
+          ? formatSplitReminderEmail({
+              to: row.email,
+              billName: row.name,
+              dueDate: job.target_date,
+              unpaidCount: unpaid.unpaidCount,
+              outstandingInMinorUnits: unpaid.outstanding,
+              currency: unpaid.currency,
+              origin,
+              idempotencyKey: job.idempotency_key,
+            })
+          : formatReminderEmail({
+              to: row.email,
+              billName: row.name,
+              dueDate: job.target_date,
+              amountInMinorUnits,
+              currency: row.currency,
+              targetKind: job.target_kind === "trial_end" ? "trial_end" : "due_date",
+              origin,
+              idempotencyKey: job.idempotency_key,
+            }),
       );
       messageId = result?.messageId ?? null;
     } catch (error) {

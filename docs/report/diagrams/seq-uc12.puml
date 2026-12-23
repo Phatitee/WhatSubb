@@ -1,0 +1,40 @@
+@startuml seq-uc12
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+U -> W : เปิดรายการรอยืนยัน
+W -> A : GET /review/candidates
+A -> D : อ่านรายการของบัญชี
+A --> W : รายการและหลักฐาน
+alt ยืนยันหรือแก้ไขแล้วยืนยัน
+  W -> A : POST /review/candidates/:id/confirm
+  alt ข้อมูลครบและไม่ซ้ำ
+    A -> D : สร้างบิล บันทึกการชำระ และการเตือน
+    A --> W : 200
+  else ข้อมูลไม่ครบ
+    A --> W : 422
+  else อาจซ้ำกับบิลเดิม
+    A --> W : 409 possible_duplicate
+  end
+else ผูกกับบิลเดิม
+  W -> A : POST /review/candidates/:id/link
+  alt ไม่เลือกรถ หรือเลือกรถโดยบิลไม่ต้องย้ายที่
+    A -> D : แนบหลักฐาน และบันทึกรถกับประเภทรายการ (ถ้าเลือก)
+    A --> W : 200
+  else บิลอยู่ในกลุ่มหรือรถคันอื่น
+    A --> W : 409 bill_would_move
+    U -> W : เลือกย้ายบิล หรือคงบิลไว้ที่เดิม
+    W -> A : ส่งคำขอผูกอีกครั้งตามที่เลือก
+    A -> D : แนบหลักฐาน และย้ายบิลเมื่อผู้ใช้เลือกย้าย
+  else รถถูกเก็บเข้าคลังแล้ว
+    A --> W : 400 vehicle_unavailable
+    W --> U : โหลดรายการรถใหม่และให้เลือกอีกครั้ง
+  end
+else ข้ามรายการ
+  W -> A : POST /review/candidates/:id/dismiss
+  A -> D : บันทึกเหตุผล และกฎไม่แนะนำซ้ำ (ถ้าเลือก)
+end
+@enduml

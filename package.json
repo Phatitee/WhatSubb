@@ -16,6 +16,8 @@
     "api:start": "tsx apps/api/src/main.ts",
     "reminders:run": "tsx apps/api/src/reminder-worker.ts --once",
     "reminders:worker": "tsx apps/api/src/reminder-worker.ts",
+    "feed:run": "tsx apps/api/src/feed/worker.ts run",
+    "feed:review": "tsx apps/api/src/feed/worker.ts review",
     "eval:receipts": "tsx scripts/eval-receipts.ts",
     "test:account": "vitest run --config vitest.account.config.mts"
   },
@@ -36,7 +38,8 @@
     "react-dom": "^19.3.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.15",
+    "uqr": "^0.1.3"
   },
   "devDependencies": {
     "@cucumber/cucumber": "13.3.0",
@@ -46,11 +49,14 @@
     "@types/node": "^26.6.11",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "8.23.1",
+    "@types/pngjs": "^6.0.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "jsqr": "^1.4.0",
     "lighthouse": "^13.6.0",
     "node-pg-migrate": "9.0.0",
     "playwright-core": "^1.65.1",
+    "pngjs": "^7.0.0",
     "serve": "^14.2.8",
     "typescript": "^7.0.2",
     "vitest": "5.1.2"

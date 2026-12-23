@@ -105,6 +105,44 @@ test.describe("Vehicle bills (AC01, AC03–AC06, AC11–AC13)", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   });
 
+  test("M2: a vehicle archived on another device is explained, and the draft is kept", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    const civic = vehicle(1, "Civic");
+    const jazz = vehicle(2, "Jazz");
+    const state = await mockApp(page, { vehicles: [civic, jazz] });
+    await page.route("**/api/v1/subscriptions", async (route) => {
+      const request = route.request();
+      if (request.method() === "POST" && (request.postDataJSON() as { vehicleId: string }).vehicleId === civic.id) {
+        state.vehicles = [{ ...civic, archivedAt: "2027-01-10T03:00:00.000Z", version: 2 }, jazz];
+        return route.fulfill({ status: 400, json: { error: "vehicle_unavailable", message: "Invalid vehicle" } });
+      }
+      return route.fallback();
+    });
+    const posted = postedBills(page);
+    await page.goto("/app/bills/");
+    await openManualAddBill(page);
+    const form = manual(page);
+    await chooseBillType(form, "Vehicle");
+    const select = form.getByLabel("Vehicle", { exact: true });
+    await select.selectOption(civic.id);
+    await form.getByRole("radio", { name: "Annual vehicle tax" }).check();
+    await form.getByLabel(/^Amount per bill/).fill("1155");
+    await form.getByLabel("Next billing date").fill("2027-01-20");
+    await form.getByRole("button", { name: /^Save/ }).click();
+
+    await expect(form.getByRole("alert").filter({ hasText: "That vehicle is no longer available." })).toBeVisible();
+    await expect(select).toHaveValue("");
+    await expect(select.getByRole("option", { name: "Civic" })).toHaveCount(0);
+    await expect(form.getByLabel(/^Amount per bill/)).toHaveValue("1155");
+    await expect(form.getByLabel("Next billing date")).toHaveValue("2027-01-20");
+    await expect(form.getByRole("radio", { name: "Annual vehicle tax" })).toBeChecked();
+
+    await select.selectOption(jazz.id);
+    await form.getByRole("button", { name: /^Save/ }).click();
+    await expect(form).toHaveCount(0);
+    expect(posted[posted.length - 1]).toMatchObject({ vehicleId: jazz.id, amountInMinorUnits: 115500 });
+  });
+
   test("Add bill on a vehicle opens the same form with that vehicle chosen", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     const civic = vehicle(1, "Civic");

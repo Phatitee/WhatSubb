@@ -1,0 +1,29 @@
+@startuml seq-uc08
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+participant "ตัวส่งอีเมลเตือน" as R
+participant "บริการส่งอีเมล" as M
+U -> W : เปิด/ปิดการเตือน หรือเลือกเขตเวลา
+W -> A : PATCH /me หรือ PUT /subscriptions/:id/reminders
+A -> D : บันทึกการตั้งค่าและจัดคิวงานเตือน
+A --> W : 200
+== เมื่อถึงเวลาที่ตั้งไว้ ==
+R -> D : สร้างรอบเก็บเงินของบิลที่หาร (UC-18)
+R -> D : จองงานเตือนที่ถึงเวลา
+R -> D : ตรวจบิลอีกครั้ง
+alt ยังต้องเตือน
+  R -> M : ส่งอีเมล
+  M --> U : อีเมลเตือนก่อนครบกำหนด
+  alt ส่งสำเร็จ
+    R -> D : สถานะ sent
+  else ผิดพลาดหรือหมดเวลารอ
+    R -> D : สถานะ failed หรือ unknown
+  end
+else ปิดการเตือนหรือบิลเปลี่ยนแล้ว
+  R -> D : สถานะ cancelled
+end
+@enduml

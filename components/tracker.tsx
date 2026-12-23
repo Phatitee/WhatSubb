@@ -25,6 +25,7 @@ import { localToday, useBillMutations } from "./use-bill-mutations";
 import { ReviewBanner } from "./review-center";
 import { BILLS_CHANGED_EVENT } from "../lib/review-api";
 import { isActiveBill } from "../lib/bills";
+import { ViewSwitch } from "./view-switch";
 
 export function Tracker({
   account,
@@ -207,6 +208,7 @@ export function Tracker({
       >
         <div className="pulse-page-head">
           <h1>My bills</h1>
+          <ViewSwitch view="week" />
           {(showUpdatingPill || updatedLabel) && ready && (
             <div className="pulse-refresh-meta">
               {showUpdatingPill && (

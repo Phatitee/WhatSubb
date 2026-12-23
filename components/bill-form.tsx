@@ -889,6 +889,7 @@ export function BillForm({
       onRetry={() => void vehicleState.refresh()}
       vehicleId={vehicleId}
       onVehicle={handleVehicle}
+      onVehicleGone={() => setVehicleId("")}
       renewalType={renewalType}
       onRenewalType={handleRenewalType}
       currentVehicleId={editing?.vehicleId}

@@ -12,7 +12,7 @@ export class AccountList<T extends { id: string }> {
   /** False while the copy holds only items added here, before the first full answer. */
   private complete = false;
   private owner: string | null = null;
-  private inflight: Promise<T[]> | null = null;
+  private inflight: Promise<T[] | null> | null = null;
   /** Counts local changes, so a list requested before one cannot overwrite it. */
   private changes = 0;
 
@@ -33,8 +33,10 @@ export class AccountList<T extends { id: string }> {
     return this.items;
   }
 
-  load(force = false): Promise<T[]> {
+  /** Null while the account is unknown: nothing is asked for, and nothing is kept. */
+  load(force = false): Promise<T[] | null> {
     this.checkOwner();
+    if (this.owner === null) return Promise.resolve(null);
     if (!force && this.items && this.complete) return Promise.resolve(this.items);
     if (this.inflight) return this.inflight;
     const owner = this.owner;
@@ -45,12 +47,19 @@ export class AccountList<T extends { id: string }> {
     return request;
   }
 
-  private async fetchLatest(owner: string | null): Promise<T[]> {
+  private async fetchLatest(owner: string): Promise<T[] | null> {
     for (let attempt = 0; ; attempt++) {
       const changes = this.changes;
-      const list = await this.options.list();
+      let list: T[];
+      try {
+        list = await this.options.list();
+      } catch (error) {
+        this.checkOwner();
+        if (this.owner !== owner) return this.items;
+        throw error;
+      }
       this.checkOwner();
-      if (this.owner !== owner) return this.items ?? [];
+      if (this.owner !== owner) return this.items;
       if (this.changes === changes || attempt > 0) {
         this.items = list;
         this.complete = true;

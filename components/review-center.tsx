@@ -46,7 +46,7 @@ import {
 import { api, type ApiSubscriptionRow } from "../lib/tracker-api";
 import { BillLogo, billDate, billMoney } from "./bill-dashboard";
 import { ActionLabel } from "./loading-ui";
-import { useVehicles } from "./use-vehicles";
+import { reloadVehicles, useVehicles } from "./use-vehicles";
 import { VEHICLE_RENEWAL_LABELS, VEHICLE_RENEWAL_TYPES, type VehicleRenewalType } from "../lib/vehicles";
 
 type VehicleChoice = { relatedTo: "none" | "vehicle"; vehicleId: string; renewalType: VehicleRenewalType | "" };
@@ -59,13 +59,11 @@ function ReviewVehiclePicker({
   idBase,
   value,
   onChange,
-  showType,
   error,
 }: {
   idBase: string;
   value: VehicleChoice;
   onChange: (value: VehicleChoice) => void;
-  showType: boolean;
   error?: string;
 }) {
   const { vehicles, loading, error: loadError, refresh } = useVehicles(value.relatedTo === "vehicle");
@@ -114,7 +112,7 @@ function ReviewVehiclePicker({
           </label>
         )}
       </div>
-      {value.relatedTo === "vehicle" && showType && (
+      {value.relatedTo === "vehicle" && (
         <label className="pulse-field" htmlFor={`${idBase}-renewal-type`}>
           <span id={`${idBase}-renewal-type-label`}>Renewal type</span>
           <select
@@ -740,6 +738,10 @@ export function CandidateReview({
   const [duplicates, setDuplicates] = useState<PossibleDuplicate[]>([]);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const fieldId = useId();
+  /** Set when linking would move the target bill; the user then says whether to move it. */
+  const [move, setMove] = useState<{ targetId: string; currentPlace: string } | null>(null);
+  const { vehicles } = useVehicles(vehicleChoice.relatedTo === "vehicle");
+  const chosenVehicle = vehicles?.find((v) => v.id === vehicleChoice.vehicleId)?.name ?? "the vehicle";
 
   const load = useCallback(async () => {
     setLoadError("");
@@ -818,6 +820,13 @@ export function CandidateReview({
     }
   }
 
+  /** The server refused the chosen vehicle: unchoose it and fetch the current list. */
+  function dropVehicle(message: string) {
+    setVehicleChoice((choice) => ({ ...choice, vehicleId: "" }));
+    setVehicleError(message);
+    reloadVehicles();
+  }
+
   async function submitConfirm(allowDuplicate = false) {
     if (!candidate || !form) return;
     setMessage("");
@@ -848,7 +857,7 @@ export function CandidateReview({
         setDuplicates(error.matches);
         setMode("duplicate");
       } else if (error instanceof ReviewApiError && error.status === 422) {
-        if (error.fieldErrors.vehicleId) setVehicleError(error.fieldErrors.vehicleId);
+        if (error.fieldErrors.vehicleId) dropVehicle(error.fieldErrors.vehicleId);
         setErrors(error.fieldErrors);
         setMode("edit");
         setMessage("Some details need attention.");
@@ -875,25 +884,39 @@ export function CandidateReview({
     }
   }
 
-  async function submitLink(targetId = linkTarget) {
+  const targetName = (targetId: string) =>
+    bills?.find((b) => b.id === targetId)?.name ??
+    duplicates.find((d) => d.subscriptionId === targetId)?.name ??
+    candidate?.match?.name ??
+    "the subscription";
+
+  /** `onMove` answers the question asked when the chosen vehicle would move the bill. */
+  async function submitLink(targetId = linkTarget, onMove?: "move" | "keep") {
     if (!candidate || !targetId) return;
-    if (vehicleChoice.relatedTo === "vehicle" && !vehicleChoice.vehicleId) {
-      setVehicleError("Choose a vehicle, or set Related to None.");
-      return;
+    let vehicle: Parameters<typeof reviewApi.link>[2];
+    if (vehicleChoice.relatedTo === "vehicle" && onMove !== "keep") {
+      const { vehicleId, renewalType } = vehicleChoice;
+      if (!vehicleId || !renewalType) {
+        setVehicleError("Choose a vehicle and a renewal type, or set Related to None.");
+        return;
+      }
+      vehicle = { vehicleId, vehicleRenewalType: renewalType, ...(onMove === "move" ? { moveBill: true } : {}) };
     }
     setVehicleError("");
     setBusy(true);
     setMessage("");
     try {
-      const result = await reviewApi.link(
-        candidate.id,
-        targetId,
-        vehicleChoice.relatedTo === "vehicle" ? vehicleChoice.vehicleId : undefined,
-      );
-      const target = bills?.find((b) => b.id === targetId)?.name ?? candidate.match?.name ?? duplicates.find((d) => d.subscriptionId === targetId)?.name ?? "the subscription";
+      const result = await reviewApi.link(candidate.id, targetId, vehicle);
+      const target = targetName(targetId);
       finish(result, `Linked the evidence to ${target}. No new subscription was created.`);
-    } catch {
-      setMessage("Couldn’t link this item. Try again.");
+    } catch (error) {
+      if (error instanceof ReviewApiError && error.code === "bill_would_move") {
+        setMove({ targetId, currentPlace: error.currentPlace ?? "its current place" });
+      } else if (error instanceof ReviewApiError && error.code === "vehicle_unavailable") {
+        dropVehicle("That vehicle is no longer available. Choose another vehicle.");
+      } else {
+        setMessage("Couldn’t link this item. Try again.");
+      }
     } finally {
       setBusy(false);
     }
@@ -1015,7 +1038,7 @@ export function CandidateReview({
         <section className="pulse-card" aria-label="Link to an existing subscription">
           <label className="pulse-field" htmlFor={`${fieldId}-target`}>
             <span>Your subscription</span>
-            <select id={`${fieldId}-target`} className="pulse-input" value={linkTarget} onChange={(e) => setLinkTarget(e.target.value)}>
+            <select id={`${fieldId}-target`} className="pulse-input" value={linkTarget} onChange={(e) => { setLinkTarget(e.target.value); setMove(null); }}>
               {(bills ?? []).map((b) => <option key={b.id} value={b.id}>{b.name} · {billMoney(b.amountInMinorUnits, b.currency)}</option>)}
             </select>
           </label>
@@ -1043,8 +1066,8 @@ export function CandidateReview({
           onChange={(next) => {
             setVehicleChoice(next);
             setVehicleError("");
+            setMove(null);
           }}
-          showType={mode !== "link"}
           error={vehicleError}
         />
       )}
@@ -1103,6 +1126,18 @@ export function CandidateReview({
             ))}
           </ul>
         </details>
+      )}
+
+      {move && !resolved && (
+        <section className="pulse-card" role="alert" aria-label="Move this bill?">
+          <p className="pulse-detail-lead">
+            {targetName(move.targetId)} is in {move.currentPlace}. Linking it to {chosenVehicle} moves it out of {move.currentPlace}.
+          </p>
+          <div className="pulse-candidate-actions">
+            <button type="button" className="pulse-btn pulse-btn-dark" disabled={busy} onClick={() => void submitLink(move.targetId, "move")}>Move to {chosenVehicle} and link</button>
+            <button type="button" className="pulse-btn pulse-btn-surface" disabled={busy} onClick={() => void submitLink(move.targetId, "keep")}>Keep in {move.currentPlace} and link</button>
+          </div>
+        </section>
       )}
 
       <p role="status" className={message ? "pulse-banner pulse-banner-alert" : "sr"}>{message}</p>

@@ -107,6 +107,11 @@ function isUniqueViolation(error: unknown) {
   return (error as { code?: string })?.code === "23505";
 }
 
+/** Archived since the client listed it, or never the account's: the client reloads its list. */
+export function vehicleUnavailable() {
+  return new BadRequestException({ error: "vehicle_unavailable", message: "Invalid vehicle" });
+}
+
 /**
  * Checks that a bill may point at this vehicle: it must belong to the same account and,
  * unless the bill already points at it, must not be archived. The row is share-locked so an
@@ -124,9 +129,8 @@ export async function assertLinkableVehicle(
      WHERE account_id=$1 AND id=$2 FOR SHARE`,
     [account, vehicleId],
   );
-  if (!rows.length) throw new BadRequestException("Invalid vehicle");
-  if (rows[0].archived && vehicleId !== currentVehicleId)
-    throw new BadRequestException("Invalid vehicle");
+  if (!rows.length) throw vehicleUnavailable();
+  if (rows[0].archived && vehicleId !== currentVehicleId) throw vehicleUnavailable();
 }
 
 @Controller("vehicles")
@@ -239,13 +243,19 @@ export class VehiclesController {
       throw new BadRequestException("Invalid billIds");
     const shown = new Set(body.billIds as string[]);
     const archived = await transaction(this.options.pool, async (db) => {
+      // Bills first, then the vehicle: the same order as editing a bill, so the two cannot deadlock.
+      await db.query(
+        "SELECT 1 FROM subscriptions WHERE account_id=$1 AND vehicle_id=$2 ORDER BY id FOR UPDATE",
+        [account.id, id],
+      );
       const current = await loadOwnedVehicle(db, account.id, id, true);
       matchVersion(version, current.version);
       if (current.archivedAt !== null) throw new ConflictException({ error: "already_archived" });
+      // Read again under the vehicle lock: a bill linked in the meantime must be in the check.
       const { rows: active } = await db.query<{ id: string }>(
         `SELECT id FROM subscriptions
          WHERE account_id=$1 AND vehicle_id=$2 AND status='active'
-         ORDER BY id FOR UPDATE`,
+         ORDER BY id`,
         [account.id, id],
       );
       if (active.length !== shown.size || active.some((bill) => !shown.has(bill.id))) {

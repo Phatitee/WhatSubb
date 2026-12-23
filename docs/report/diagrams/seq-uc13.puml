@@ -1,0 +1,28 @@
+@startuml seq-uc13
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+U -> W : เพิ่มรถ หรือสร้างกลุ่มบิล
+W -> A : POST /vehicles หรือ POST /spaces
+alt ชื่อไม่ซ้ำ
+  A -> D : บันทึก
+  A --> W : 201
+else ชื่อซ้ำ
+  A --> W : 409
+end
+U -> W : เก็บรถเข้าคลัง
+W -> A : POST /vehicles/:id/archive
+alt รายการบิลยังตรงกับที่ยืนยัน
+  A -> D : เก็บรถ และหยุดติดตามบิลตามที่เลือก
+  A --> W : 200
+else บิลของรถเปลี่ยนไปแล้ว
+  A --> W : 409 active_bills_changed
+end
+U -> W : เก็บกลุ่มบิล
+W -> A : POST /spaces/:id/archive
+A -> D : ย้ายบิลกลับเป็นบิลทั่วไป
+A --> W : 200
+@enduml

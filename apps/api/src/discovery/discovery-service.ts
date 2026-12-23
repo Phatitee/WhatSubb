@@ -11,7 +11,9 @@ import type { Pool } from "pg";
 import { maskAccount, normalizeMerchantKey, type Currency } from "../../../../lib/discovery";
 import { parseEmailEvidence } from "../../../../lib/email-evidence";
 import { hashIdentifier } from "../audit";
+import { TokenCipher } from "../cipher";
 import { API_OPTIONS, type ApiOptions, transaction } from "../shared";
+import { runSplitPass } from "../splits/split-core";
 import {
   bulkConfirmOne,
   confirmCandidate,
@@ -39,7 +41,6 @@ import {
   GmailAuthError,
   GmailConfigError,
   GmailHistoryExpiredError,
-  TokenCipher,
   type GmailClient,
 } from "./gmail";
 
@@ -182,8 +183,8 @@ export class DiscoveryService {
     return { results };
   }
 
-  link(accountId: string, candidateId: string, subscriptionId: unknown, vehicleId?: unknown): Promise<DecisionResult> {
-    return transaction(this.pool, (db) => linkCandidate(db, accountId, candidateId, subscriptionId, this.now(), vehicleId));
+  link(accountId: string, candidateId: string, subscriptionId: unknown, place?: Parameters<typeof linkCandidate>[5]): Promise<DecisionResult> {
+    return transaction(this.pool, (db) => linkCandidate(db, accountId, candidateId, subscriptionId, this.now(), place));
   }
 
   dismiss(accountId: string, candidateId: string, reason: unknown): Promise<DecisionResult> {
@@ -221,6 +222,7 @@ export class DiscoveryService {
   }
 
   async notifications(accountId: string) {
+    await runSplitPass(this.pool, this.now(), accountId);
     await refreshNotifications(this.pool, accountId, this.now());
     return listNotifications(this.pool, accountId);
   }

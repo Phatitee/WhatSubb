@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { AccountList } from "../lib/account-list";
-import { getVerifiedAccount } from "../lib/session-cache";
+import { getVerifiedAccount, onVerifiedAccountChange } from "../lib/session-cache";
 import { ApiError } from "../lib/tracker-api";
 
 export function createAccountList<T extends { id: string }>(event: string, list: () => Promise<T[]>) {
@@ -21,7 +21,9 @@ export function useAccountList<T extends { id: string }>(source: AccountList<T>,
   const refresh = useCallback(async (force = true) => {
     try {
       setError(false);
-      setItems(await source.load(force));
+      await source.load(force);
+      // Read through the account check, so a late answer can never show another account's list.
+      setItems(source.current());
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return;
       setError(true);
@@ -33,7 +35,15 @@ export function useAccountList<T extends { id: string }>(source: AccountList<T>,
     void refresh(false);
     const onChange = () => setItems(source.current());
     window.addEventListener(event, onChange);
-    return () => window.removeEventListener(event, onChange);
+    // The list waits for the account: ask once it is known, and drop it when it goes.
+    const stopAccount = onVerifiedAccountChange(() => {
+      onChange();
+      void refresh(false);
+    });
+    return () => {
+      window.removeEventListener(event, onChange);
+      stopAccount();
+    };
   }, [enabled, event, refresh, source]);
 
   return { items, loading: items === null && !error, error, refresh };

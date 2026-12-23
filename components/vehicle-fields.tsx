@@ -29,6 +29,7 @@ export function VehicleFields({
   active,
   vehicleId,
   onVehicle,
+  onVehicleGone,
   renewalType,
   onRenewalType,
   currentVehicleId,
@@ -43,6 +44,8 @@ export function VehicleFields({
   active: boolean;
   vehicleId: string;
   onVehicle: (vehicle: Vehicle | null) => void;
+  /** The chosen vehicle left the list. Kept apart from onVehicle so the reason stays on screen. */
+  onVehicleGone: () => void;
   renewalType: VehicleRenewalType | "";
   onRenewalType: (value: VehicleRenewalType) => void;
   /** The vehicle the bill already points at, kept selectable even if archived. */
@@ -72,6 +75,13 @@ export function VehicleFields({
     currentRenewalType && !NEW_BILL_RENEWAL_TYPES.includes(currentRenewalType)
       ? [...NEW_BILL_RENEWAL_TYPES, currentRenewalType]
       : NEW_BILL_RENEWAL_TYPES;
+
+  // A vehicle that leaves the list (archived elsewhere) cannot be saved, so it is unchosen.
+  const listedChoice = useRef("");
+  useEffect(() => {
+    if (!missingChoice) listedChoice.current = vehicleId;
+    else if (listedChoice.current === vehicleId) onVehicleGone();
+  }, [missingChoice, vehicleId, onVehicleGone]);
 
   useEffect(() => {
     if (adding && active) nameRef.current?.focus();
