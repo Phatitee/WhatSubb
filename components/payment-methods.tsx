@@ -1,5 +1,5 @@
 "use client";
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   BankIcon,
@@ -116,7 +116,30 @@ export function PaymentMethodPicker({
   const { methods, available, error, refresh } = usePaymentMethods();
   const [adding, setAdding] = useState(false);
   const [touched, setTouched] = useState(false);
+  const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
   const railRef = useRef<HTMLDivElement>(null);
+
+  const reveal = useCallback((input: HTMLElement) => {
+    // Moves the rail only, never the form around it.
+    const rail = railRef.current;
+    const slot = input.closest<HTMLElement>(".pulse-wallet-slot");
+    if (!rail || !slot) return;
+    const left = slot.offsetLeft - (rail.clientWidth - slot.offsetWidth) / 2;
+    rail.scrollTo({ left, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, []);
+
+  // Wait until the stacked dialog has unmounted (and run its focus cleanup) and the new radio exists.
+  useEffect(() => {
+    if (adding || !pendingFocusId) return;
+    const input = Array.from(
+      railRef.current?.querySelectorAll<HTMLInputElement>('input[name="paymentMethodId"]') ?? [],
+    ).find((el) => el.value === pendingFocusId);
+    if (!input) return;
+    input.focus({ preventScroll: true });
+    reveal(input);
+    setPendingFocusId(null);
+  }, [adding, pendingFocusId, methods, reveal]);
+
   if (error) {
     return (
       <div className="pulse-form-span-2">
@@ -130,14 +153,6 @@ export function PaymentMethodPicker({
   const choose = (id: string) => {
     setTouched(true);
     onChange(id);
-  };
-  const reveal = (input: HTMLElement) => {
-    // Moves the rail only, never the form around it.
-    const rail = railRef.current;
-    const slot = input.closest<HTMLElement>(".pulse-wallet-slot");
-    if (!rail || !slot) return;
-    const left = slot.offsetLeft - (rail.clientWidth - slot.offsetWidth) / 2;
-    rail.scrollTo({ left, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
 
   return (
@@ -202,12 +217,7 @@ export function PaymentMethodPicker({
           onClose={() => setAdding(false)}
           onSaved={(method) => {
             choose(method.id);
-            requestAnimationFrame(() => {
-              const input = railRef.current?.querySelector<HTMLElement>(`input[value="${method.id}"]`);
-              if (!input) return;
-              input.focus({ preventScroll: true });
-              reveal(input);
-            });
+            setPendingFocusId(method.id);
           }}
         />
       )}
@@ -443,10 +453,28 @@ export function PaymentMethodsCard({
   const { methods, available, error: loadError, refresh } = usePaymentMethods();
   const [editing, setEditing] = useState<{ method: PaymentMethod | null } | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [pendingFocus, setPendingFocus] = useState<{ kind: "add" } | { kind: "remove"; id: string } | null>(null);
   const [removing, setRemoving] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const addRef = useRef<HTMLButtonElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (confirming !== null || !pendingFocus) return;
+    if (pendingFocus.kind === "add") {
+      addRef.current?.focus({ preventScroll: true });
+      setPendingFocus(null);
+      return;
+    }
+    const target = Array.from(
+      sectionRef.current?.querySelectorAll<HTMLButtonElement>("button[data-remove-method]") ?? [],
+    ).find((el) => el.dataset.removeMethod === pendingFocus.id);
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    setPendingFocus(null);
+  }, [confirming, pendingFocus, methods]);
+
   if (!loadError && (!available || !methods)) return null;
   const count = (id: string) => bills.filter((b) => b.paymentMethodId === id).length;
 
@@ -459,7 +487,7 @@ export function PaymentMethodsCard({
       setConfirming(null);
       setNotice(t.removed(methodTitle(method)));
       onBillsChanged();
-      addRef.current?.focus({ preventScroll: true });
+      setPendingFocus({ kind: "add" });
     } catch (e) {
       const stale = e instanceof ApiError && (e.status === 412 || e.status === 404);
       setError(stale ? t.errors.stale : t.errors.remove);
@@ -473,7 +501,7 @@ export function PaymentMethodsCard({
   }
 
   return (
-    <section className="pulse-card" id="payment-methods" aria-labelledby="payment-methods-heading">
+    <section ref={sectionRef} className="pulse-card" id="payment-methods" aria-labelledby="payment-methods-heading">
       <div className="pulse-section-head">
         <div>
           <h2 id="payment-methods-heading" className="pulse-section-title">{t.settingsTitle}</h2>
@@ -505,10 +533,27 @@ export function PaymentMethodsCard({
             <li key={method.id}>
               <CardFace method={method} />
               {confirming === method.id ? (
-                <div className="pulse-confirm-panel">
+                <div
+                  className="pulse-confirm-panel"
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.stopPropagation();
+                      setConfirming(null);
+                      setPendingFocus({ kind: "remove", id: method.id });
+                    }
+                  }}
+                >
                   <p>{t.removeConfirm(methodTitle(method), count(method.id))}</p>
                   <div className="pulse-pay-actions">
-                    <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" autoFocus onClick={() => setConfirming(null)}>
+                    <button
+                      type="button"
+                      className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                      autoFocus
+                      onClick={() => {
+                        setConfirming(null);
+                        setPendingFocus({ kind: "remove", id: method.id });
+                      }}
+                    >
                       {t.keep}
                     </button>
                     <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-danger-solid" disabled={removing} onClick={() => void remove(method)}>
@@ -533,6 +578,7 @@ export function PaymentMethodsCard({
                   <button
                     type="button"
                     className="pulse-btn-icon"
+                    data-remove-method={method.id}
                     aria-label={t.removeNamed(methodTitle(method))}
                     onClick={() => {
                       setNotice("");
