@@ -23,6 +23,8 @@ import {
   getCachedReceiptState,
   setCachedReceiptState,
 } from "../lib/session-cache";
+import { receiptsCatalog } from "../lib/i18n/messages/receipts";
+import { useCatalog, useMessages } from "../lib/i18n/react";
 import { SectionRowsSkeleton, useDelayedVisible } from "./loading-ui";
 
 /**
@@ -30,6 +32,8 @@ import { SectionRowsSkeleton, useDelayedVisible } from "./loading-ui";
  * Scanning and the list of received receipts live in Add a bill › Scan receipt.
  */
 export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
+  const common = useMessages();
+  const t = useCatalog(receiptsCatalog).forwarding;
   const initialReceipt = getCachedReceiptState(accountId);
   const [addressInfo, setAddressInfo] = useState<ReceiptAddressInfo | null>(
     () => initialReceipt?.addressInfo ?? null,
@@ -62,14 +66,14 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
     } catch (err) {
       if (!cached?.hasAddress) {
         setAddressInfo(null);
-        setAddressError(receiptActionError(err, "Couldn’t load your forwarding address."));
+        setAddressError(receiptActionError(err, t.loadAddressError));
         const consent = await fetchOcrConsent().catch(() => null);
         if (consent) setOcrConsentAccepted(consent.ocrConsentAccepted);
       }
     } finally {
       setAddressLoading(false);
     }
-  }, [accountId]);
+  }, [accountId, t.loadAddressError]);
 
   useEffect(() => {
     void loadAddress();
@@ -97,10 +101,10 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
     try {
       await navigator.clipboard.writeText(addressInfo.address);
       setCopied(true);
-      setNotice("Forwarding address copied to clipboard.");
+      setNotice(t.copiedNotice);
       setTimeout(() => setCopied(false), 2500);
     } catch {
-      setNotice("Copy the address directly from the box above.");
+      setNotice(t.copyFallbackNotice);
     }
   }
 
@@ -113,9 +117,9 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
       const updated = await rotateReceiptAddress();
       setAddressInfo(updated);
       setCachedReceiptState(accountId, { addressInfo: updated, hasAddress: true });
-      setNotice("Generated a new forwarding address. The previous address is now disabled.");
+      setNotice(t.rotatedNotice);
     } catch (err) {
-      setError(receiptActionError(err, "Couldn’t rotate your forwarding address. Try again."));
+      setError(receiptActionError(err, t.rotateFailed));
     } finally {
       setAddressBusy(false);
     }
@@ -132,13 +136,9 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
         : await enableReceiptAddress();
       setAddressInfo(updated);
       setCachedReceiptState(accountId, { addressInfo: updated, hasAddress: true });
-      setNotice(
-        updated.active
-          ? "Email receipt forwarding enabled."
-          : "Email receipt forwarding disabled. Incoming emails will be rejected.",
-      );
+      setNotice(updated.active ? t.enabledNotice : t.disabledNotice);
     } catch (err) {
-      setError(receiptActionError(err, "Couldn’t update forwarding status."));
+      setError(receiptActionError(err, t.toggleFailed));
     } finally {
       setAddressBusy(false);
     }
@@ -157,13 +157,9 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
         setAddressInfo(nextAddr);
         setCachedReceiptState(accountId, { addressInfo: nextAddr, hasAddress: true });
       }
-      setNotice(
-        next
-          ? "AI receipt scanning enabled. Forwarded and uploaded receipts will be read for your review."
-          : "AI receipt scanning turned off. You can still attach files manually.",
-      );
+      setNotice(next ? t.consentOnNotice : t.consentOffNotice);
     } catch (err) {
-      setError(receiptActionError(err, "Couldn’t update AI scanning consent."));
+      setError(receiptActionError(err, t.consentFailed));
     } finally {
       setAddressBusy(false);
     }
@@ -178,12 +174,9 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
         <div>
           <h2 id="receipt-forwarding-heading" className="pulse-section-title">
             <EnvelopeSimpleIcon size={19} weight="bold" aria-hidden="true" />{" "}
-            Receipt email forwarding &amp; OCR
+            {t.heading}
           </h2>
-          <p className="pulse-section-sub">
-            Forward Thai or English receipts, insurance policies, and vehicle tax slips — review
-            every field before saving.
-          </p>
+          <p className="pulse-section-sub">{t.subtitle}</p>
         </div>
       </div>
 
@@ -208,7 +201,7 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
           <div className="pulse-address-panel">
             <div className="pulse-address-head">
               <span className="pulse-eyebrow-label" style={{ margin: 0 }}>
-                Your private forwarding address
+                {t.privateAddressLabel}
               </span>
               <span
                 className={
@@ -217,7 +210,7 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
                     : "pulse-badge pulse-badge-overdue"
                 }
               >
-                {addressInfo.active ? "Active" : "Disabled"}
+                {addressInfo.active ? t.activeBadge : t.disabledBadge}
               </span>
             </div>
 
@@ -233,26 +226,26 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
                   {copied ? (
                     <>
                       <CheckIcon size={14} weight="bold" aria-hidden="true" />
-                      Copied
+                      {common.actions.copied}
                     </>
                   ) : (
                     <>
                       <CopyIcon size={14} weight="bold" aria-hidden="true" />
-                      Copy address
+                      {t.copyAddress}
                     </>
                   )}
                 </button>
               </div>
             ) : (
               <p className="pulse-section-sub" style={{ margin: "6px 0 8px" }}>
-                Forwarding is paused. Any emails sent to your previous address are rejected.
+                {t.pausedNote}
               </p>
             )}
 
             <p className="pulse-address-security-note">
-              Only emails sent from your verified address{" "}
-              <strong>{addressInfo.verifiedSenderEmail}</strong> are accepted. Duplicate forwards
-              are ignored automatically.
+              {t.verifiedSenderBefore}
+              <strong>{addressInfo.verifiedSenderEmail}</strong>
+              {t.verifiedSenderAfter}
             </p>
 
             <div className="pulse-address-controls">
@@ -264,7 +257,7 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
                   onClick={() => void handleRotate()}
                 >
                   <ArrowsClockwiseIcon size={14} aria-hidden="true" />
-                  Rotate address
+                  {t.rotateAddress}
                 </button>
               )}
               <button
@@ -274,7 +267,7 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
                 onClick={() => void handleToggleActive()}
               >
                 <PowerIcon size={14} aria-hidden="true" />
-                {addressInfo.active ? "Disable forwarding" : "Enable forwarding"}
+                {addressInfo.active ? t.disableForwarding : t.enableForwarding}
               </button>
             </div>
           </div>
@@ -288,11 +281,8 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
       {/* PDPA / AI OCR Consent switch */}
       <div id="receipt-consent" tabIndex={-1} className="pulse-switch-row" style={{ marginTop: 12 }}>
         <div className="pulse-switch-info">
-          <strong>AI OCR receipt reading</strong>
-          <small>
-            Send only documents you upload or forward to an external vision AI to pre-fill
-            bill fields for your review.
-          </small>
+          <strong>{t.aiOcrTitle}</strong>
+          <small>{t.aiOcrDesc}</small>
         </div>
         <label
           className="pulse-toggle"
@@ -300,7 +290,7 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
         >
           <input
             type="checkbox"
-            aria-label="Allow AI OCR receipt reading"
+            aria-label={t.aiOcrAria}
             checked={ocrConsentAccepted}
             disabled={addressBusy}
             onChange={(e) => void handleToggleConsent(e.target.checked)}
@@ -310,18 +300,15 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
       </div>
 
       <div className="pulse-inbox-header">
-        <p className="pulse-section-sub">
-          Receipts you forward wait in Pending Review until you confirm them. To scan one, use Add bill.
-        </p>
+        <p className="pulse-section-sub">{t.inboxHint}</p>
       </div>
 
       {metrics && metrics.confirmedCount > 0 && (
         <p className="pulse-metrics-foot pulse-tabular">
-          OCR accuracy tracker: {metrics.confirmedCount}{" "}
-          {metrics.confirmedCount === 1 ? "receipt" : "receipts"} confirmed ·{" "}
-          {metrics.fixRate !== null
-            ? `${(metrics.fixRate * 100).toFixed(1)}% of fields edited by you`
-            : "0% edited"}
+          {t.accuracyStats(
+            metrics.confirmedCount,
+            metrics.fixRate !== null ? (metrics.fixRate * 100).toFixed(1) : null,
+          )}
         </p>
       )}
 

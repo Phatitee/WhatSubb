@@ -217,7 +217,7 @@ export const commonCatalog = defineCatalog({
     },
     categories: {
       subscription: "สมาชิกและบริการ",
-      vehicle: "รถยนต์และพาหนะ",
+      vehicle: "รถ",
       home_utilities: "บ้านและสาธารณูปโภค",
       insurance_health: "ประกันและสุขภาพ",
       education: "การศึกษา",

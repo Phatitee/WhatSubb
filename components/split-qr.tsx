@@ -4,6 +4,8 @@ import { CopyIcon, DownloadSimpleIcon, ShareNetworkIcon } from "@phosphor-icons/
 import { shareQrFile } from "../lib/qr-image";
 import { bahtAmount, shareMessage, thaiPeriod } from "../lib/splits";
 import { loadShareQr, splitError, type ShareQr } from "../lib/splits-api";
+import { useCatalog, useLocale } from "../lib/i18n/react";
+import { receiptsCatalog } from "../lib/i18n/messages/receipts";
 import { StackedDialog } from "./promptpay";
 
 /**
@@ -23,6 +25,8 @@ export function ShareQrDialog({
   onClose: () => void;
   onStale: (message: string) => void;
 }) {
+  const { locale } = useLocale();
+  const t = useCatalog(receiptsCatalog).split.qr;
   const [qr, setQr] = useState<ShareQr | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [message, setMessage] = useState("");
@@ -42,7 +46,7 @@ export function ShareQrDialog({
         setMessage(shareMessage(next));
       } catch (err) {
         if (!active) return;
-        const { message: text, stale } = splitError(err, "Couldn’t make the QR. Close this and try again.");
+        const { message: text, stale } = splitError(err, t.makeFailed, locale);
         if (stale) onStale(text);
         else setError(text);
       }
@@ -68,10 +72,10 @@ export function ShareQrDialog({
     setStatus("");
     setError("");
     navigator.share({ files: [file], text: message }).then(
-      () => setStatus("Shared. Mark the share as paid when you see the money in your account."),
+      () => setStatus(t.sharedNotice),
       (err: unknown) => {
         if ((err as { name?: string })?.name === "AbortError") return;
-        setError("Couldn’t open sharing. Save the image and copy the message instead.");
+        setError(t.shareFailed);
       },
     );
   }
@@ -80,18 +84,18 @@ export function ShareQrDialog({
     setError("");
     try {
       await navigator.clipboard.writeText(message);
-      setStatus("Message copied.");
+      setStatus(t.messageCopied);
     } catch {
       setStatus("");
-      setError("Couldn’t copy. Select the message and copy it yourself.");
+      setError(t.copyFailed);
     }
   }
 
   return (
-    <StackedDialog title={`QR for ${friend}`} onClose={onClose}>
+    <StackedDialog title={t.title(friend)} onClose={onClose}>
       {() => (
         <>
-          {!qr && !error && <p role="status" className="pulse-section-sub">Making the QR…</p>}
+          {!qr && !error && <p role="status" className="pulse-section-sub">{t.makingQr}</p>}
           {qr && url && (
             <>
               <img
@@ -99,10 +103,10 @@ export function ShareQrDialog({
                 src={url}
                 width={1080}
                 height={1440}
-                alt={`PromptPay QR: ${bahtAmount(qr.amountInMinorUnits)} baht to ${qr.displayName} for ${qr.service}, ${thaiPeriod(qr.cycle, qr.dueDate)}`}
+                alt={t.qrAlt(bahtAmount(qr.amountInMinorUnits), qr.displayName, qr.service, thaiPeriod(qr.cycle, qr.dueDate))}
               />
               <label className="pulse-field">
-                <span>Message</span>
+                <span>{t.messageLabel}</span>
                 <textarea
                   className="pulse-input"
                   name="shareMessage"
@@ -117,22 +121,20 @@ export function ShareQrDialog({
                 {canShare && (
                   <button type="button" className="pulse-btn pulse-btn-accent" onClick={share}>
                     <ShareNetworkIcon size={16} aria-hidden="true" />
-                    Share
+                    {t.shareBtn}
                   </button>
                 )}
                 <a className={`pulse-btn ${canShare ? "pulse-btn-surface" : "pulse-btn-accent"}`} href={url} download={file?.name}>
                   <DownloadSimpleIcon size={16} aria-hidden="true" />
-                  Save image
+                  {t.saveImageBtn}
                 </a>
                 <button type="button" className="pulse-btn pulse-btn-surface" onClick={() => void copy()}>
                   <CopyIcon size={16} aria-hidden="true" />
-                  Copy message
+                  {t.copyMessageBtn}
                 </button>
               </div>
               <p className="pulse-field-hint">
-                {canShare
-                  ? "Pick LINE or any app. If the app sends only the picture, copy the message and paste it."
-                  : "This browser can’t share pictures. Save the image and copy the message, then send both."}
+                {canShare ? t.hintCanShare : t.hintNoShare}
               </p>
             </>
           )}

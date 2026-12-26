@@ -66,8 +66,8 @@ const common = useMessages();
 | 12-month forecast | คาดการณ์ 12 เดือน |
 | Pending review | รอตรวจสอบ |
 | Split bill | หารบิลกับเพื่อน |
-| Space / Spaces | กลุ่มบิล / Spaces |
-| Vehicle | รถยนต์ |
+| Space / Spaces | กลุ่มบิล |
+| Vehicle | รถ |
 | Compulsory insurance | พ.ร.บ. |
 | Inspection | ตรวจสภาพรถ (ตรอ.) |
 | Annual tax | ภาษีรถประจำปี |

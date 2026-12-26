@@ -171,7 +171,7 @@ describe("monthly category averages", () => {
     expect(billCategory({ category: "insurance_health" })).toBe("Insurance & health");
     expect(billCategory({})).toBe("Other");
     expect(billCategory({ category: "subscription" }, "th")).toBe("สมาชิกและบริการ");
-    expect(billCategory({ category: "vehicle" }, "th")).toBe("รถยนต์และพาหนะ");
+    expect(billCategory({ category: "vehicle" }, "th")).toBe("รถ");
   });
 
   it("formats Thai timing, peak summary, and Buddhist-era schedule range labels", () => {

@@ -2,32 +2,34 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowsClockwiseIcon, EnvelopeSimpleIcon } from "@phosphor-icons/react";
 import { announceReviewChange, reviewApi, type EmailAccount, type EmailSyncJob } from "../lib/review-api";
-import { GMAIL_TESTING_NOTE, gmailAccessEndedText } from "../lib/gmail-connect";
+import { gmailAccessEndedText, gmailTestingNote } from "../lib/gmail-connect";
+import { pickCatalog, type Locale } from "../lib/i18n";
+import { receiptsCatalog } from "../lib/i18n/messages/receipts";
+import { billsCatalog } from "../lib/i18n/messages/bills";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
 import { ActionLabel } from "./loading-ui";
 
 type Range = 90 | 365;
-
-const RANGE_LABEL: Record<Range, string> = {
-  90: "Last 90 days",
-  365: "Last 12 months (finds yearly plans)",
-};
 
 function isRunning(job: EmailSyncJob | null | undefined): boolean {
   return Boolean(job && (job.state === "queued" || job.state === "running"));
 }
 
-function jobSummary(job: EmailSyncJob): string {
-  const range = job.rangeDays >= 365 ? "the last 12 months" : `the last ${job.rangeDays} days`;
+function jobSummary(job: EmailSyncJob, locale: Locale): string {
+  const t = pickCatalog(receiptsCatalog, locale).gmail;
+  const range = job.rangeDays >= 365 ? t.range12Months : t.rangeDays(job.rangeDays);
   switch (job.state) {
     case "queued":
     case "running":
-      return `Searching ${range}… You can close this; results wait in Pending Review.`;
+      return t.searchingModal(range);
     case "succeeded":
-      return `Searched ${job.mode === "incremental" ? "new mail" : range}: ${job.messagesScanned} message${
-        job.messagesScanned === 1 ? "" : "s"
-      } checked, ${job.candidatesCreated} new to review.`;
+      return t.searchedModal(
+        job.mode === "incremental" ? t.newMail : range,
+        job.messagesScanned,
+        job.candidatesCreated,
+      );
     case "failed":
-      return job.errorMessage ?? "The last search did not finish. Try again.";
+      return job.errorMessage ?? t.lastSearchFailed;
   }
 }
 
@@ -44,6 +46,12 @@ export function GmailStep({
   onScan: () => void;
   onManual: () => void;
 }) {
+  const { locale } = useLocale();
+  const common = useMessages();
+  const rT = useCatalog(receiptsCatalog);
+  const t = rT.gmail;
+  const scanT = rT.scan;
+  const flowT = useCatalog(billsCatalog).addFlow;
   const [available, setAvailable] = useState<boolean | null>(null);
   const [testing, setTesting] = useState(false);
   const [accounts, setAccounts] = useState<EmailAccount[]>([]);
@@ -77,10 +85,10 @@ export function GmailStep({
       });
       return result.accounts;
     } catch {
-      if (mountedRef.current) setLoadError("Couldn’t check your Gmail connection.");
+      if (mountedRef.current) setLoadError(t.checkConnectionError);
       return null;
     }
-  }, []);
+  }, [t.checkConnectionError]);
 
   useEffect(() => {
     void load();
@@ -109,7 +117,7 @@ export function GmailStep({
       const { authorizationUrl } = await reviewApi.connectGmail(range);
       window.location.assign(authorizationUrl);
     } catch (err) {
-      setError(err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : "Couldn’t start connecting Gmail.");
+      setError(err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : t.connectFailed);
       setBusy(null);
     }
   }
@@ -124,7 +132,7 @@ export function GmailStep({
       announceReviewChange();
       await load();
     } catch (err) {
-      setError(err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : "Couldn’t start the search.");
+      setError(err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : t.startSearchFailed);
     } finally {
       if (mountedRef.current) setBusy(null);
     }
@@ -136,29 +144,29 @@ export function GmailStep({
         <p className="pulse-scan-panel-title">{loadError}</p>
         <div className="pulse-scan-actions">
           <button type="button" className="pulse-btn pulse-btn-dark" onClick={() => void load()}>
-            <ArrowsClockwiseIcon size={16} aria-hidden="true" /> Try again
+            <ArrowsClockwiseIcon size={16} aria-hidden="true" /> {common.actions.retry}
           </button>
           <button type="button" className="pulse-btn pulse-btn-surface" onClick={onManual}>
-            Enter manually
+            {scanT.enterManually}
           </button>
         </div>
       </div>
     );
   }
 
-  if (available === null) return <p role="status" className="pulse-section-sub">Checking Gmail…</p>;
+  if (available === null) return <p role="status" className="pulse-section-sub">{t.checkingGmail}</p>;
 
   if (!available) {
     return (
       <div className="pulse-scan-panel">
-        <p className="pulse-scan-panel-title">Gmail search isn’t set up yet</p>
-        <p className="pulse-section-sub">You can scan a receipt or enter the bill yourself instead.</p>
+        <p className="pulse-scan-panel-title">{t.notSetUpTitle}</p>
+        <p className="pulse-section-sub">{t.notSetUpBody}</p>
         <div className="pulse-scan-actions">
           <button type="button" className="pulse-btn pulse-btn-dark" onClick={onScan}>
-            Scan receipt
+            {flowT.scanTitle}
           </button>
           <button type="button" className="pulse-btn pulse-btn-surface" onClick={onManual}>
-            Enter manually
+            {scanT.enterManually}
           </button>
         </div>
       </div>
@@ -168,7 +176,7 @@ export function GmailStep({
   const latest = selected?.latestJob ?? null;
   const rangeSelect = (
     <label className="pulse-field" htmlFor={`${fieldId}-range`}>
-      <span>Search range</span>
+      <span>{t.searchRange}</span>
       <select
         id={`${fieldId}-range`}
         className="pulse-select"
@@ -176,8 +184,8 @@ export function GmailStep({
         disabled={running || busy !== null}
         onChange={(e) => setRange(Number(e.target.value) as Range)}
       >
-        <option value={90}>{RANGE_LABEL[90]}</option>
-        <option value={365}>{RANGE_LABEL[365]}</option>
+        <option value={90}>{t.range90Option}</option>
+        <option value={365}>{t.range365Option}</option>
       </select>
     </label>
   );
@@ -189,10 +197,7 @@ export function GmailStep({
           {error}
         </p>
       )}
-      <p className="pulse-section-sub">
-        WhatSubb asks for read-only access and looks for receipts and invoices. Nothing is tracked until you confirm it
-        in Pending Review. Email text is read once and not kept.
-      </p>
+      <p className="pulse-section-sub">{t.description}</p>
 
       {connected.length === 0 ? (
         <div className="pulse-scan-panel">
@@ -200,17 +205,17 @@ export function GmailStep({
             <EnvelopeSimpleIcon size={22} weight="bold" />
           </span>
           <p className="pulse-scan-panel-title">
-            {accounts.some((a) => a.status === "revoked") ? "Reconnect Gmail to search again" : "Connect Gmail"}
+            {accounts.some((a) => a.status === "revoked") ? t.reconnectToSearch : t.connectGmail}
           </p>
           {accounts.some((a) => a.status === "revoked") && (
-            <p className="pulse-section-sub">{gmailAccessEndedText(testing)}</p>
+            <p className="pulse-section-sub">{gmailAccessEndedText(testing, locale)}</p>
           )}
           {rangeSelect}
-          <p className="pulse-section-sub">Google opens next. The first search starts after you allow access.</p>
-          {testing && <p className="pulse-section-sub pulse-gmail-testing">{GMAIL_TESTING_NOTE}</p>}
+          <p className="pulse-section-sub">{t.googleOpensNext}</p>
+          {testing && <p className="pulse-section-sub pulse-gmail-testing">{gmailTestingNote(locale)}</p>}
           <div className="pulse-scan-actions">
             <button type="button" className="pulse-btn pulse-btn-dark" disabled={busy === "connect"} onClick={() => void connect()}>
-              <ActionLabel idle="Connect Gmail" busy="Opening Google…" isBusy={busy === "connect"} />
+              <ActionLabel idle={t.connectGmail} busy={t.openingGoogle} isBusy={busy === "connect"} />
             </button>
           </div>
         </div>
@@ -218,7 +223,7 @@ export function GmailStep({
         <div className="pulse-scan-panel">
           {connected.length > 1 ? (
             <label className="pulse-field" htmlFor={`${fieldId}-account`}>
-              <span>Gmail account</span>
+              <span>{t.gmailAccount}</span>
               <select
                 id={`${fieldId}-account`}
                 className="pulse-select"
@@ -239,7 +244,7 @@ export function GmailStep({
           {rangeSelect}
           {latest && (
             <p className="pulse-section-sub" aria-live="polite">
-              {isRunning(latest) && <span className="pulse-updating-dot" aria-hidden="true" />} {jobSummary(latest)}
+              {isRunning(latest) && <span className="pulse-updating-dot" aria-hidden="true" />} {jobSummary(latest, locale)}
             </p>
           )}
           <div className="pulse-scan-actions">
@@ -251,14 +256,14 @@ export function GmailStep({
             >
               <ArrowsClockwiseIcon size={16} aria-hidden="true" />
               <ActionLabel
-                idle={running ? "Searching…" : latest?.state === "failed" ? "Try again" : "Search Gmail"}
-                busy="Starting…"
+                idle={running ? t.searchingBtn : latest?.state === "failed" ? common.actions.retry : t.searchGmailBtn}
+                busy={t.starting}
                 isBusy={busy === "search"}
               />
             </button>
             {(started || latest) && (
               <button type="button" className="pulse-btn pulse-btn-surface" onClick={onOpenReview}>
-                Open Pending Review
+                {t.openPendingReview}
               </button>
             )}
           </div>

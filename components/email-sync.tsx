@@ -9,25 +9,35 @@ import {
   type IgnoreRule,
 } from "../lib/review-api";
 import {
-  GMAIL_TESTING_NOTE,
   gmailAccessEndedText,
   gmailOutcomeMessage,
+  gmailTestingNote,
   readGmailOutcome,
   type GmailConnectOutcome,
 } from "../lib/gmail-connect";
+import { pickCatalog, type Locale } from "../lib/i18n";
+import { receiptsCatalog } from "../lib/i18n/messages/receipts";
+import { scheduleCatalog } from "../lib/i18n/messages/schedule";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
 import { ActionLabel } from "./loading-ui";
 
-function jobLabel(job: EmailSyncJob | null): string {
-  if (!job) return "Not synced yet.";
-  const range = job.rangeDays >= 365 ? "the last 12 months" : `the last ${job.rangeDays} days`;
+function jobLabel(job: EmailSyncJob | null, locale: Locale): string {
+  const t = pickCatalog(receiptsCatalog, locale).gmail;
+  if (!job) return t.notSynced;
+  const range = job.rangeDays >= 365 ? t.range12Months : t.rangeDays(job.rangeDays);
   switch (job.state) {
     case "queued":
     case "running":
-      return `Searching ${range}… You can leave this page; results wait in Pending Review.`;
+      return t.searchingAccount(range);
     case "succeeded":
-      return `Searched ${job.mode === "incremental" ? "new mail" : range}: ${job.messagesScanned} message${job.messagesScanned === 1 ? "" : "s"} checked, ${job.candidatesCreated} new to review, ${job.paymentsMatched} payment${job.paymentsMatched === 1 ? "" : "s"} matched to your subscriptions.`;
+      return t.searchedAccount(
+        job.mode === "incremental" ? t.newMail : range,
+        job.messagesScanned,
+        job.candidatesCreated,
+        job.paymentsMatched,
+      );
     case "failed":
-      return job.errorMessage ?? "The last sync did not finish.";
+      return job.errorMessage ?? t.lastSyncFailed;
   }
 }
 
@@ -36,6 +46,10 @@ function jobLabel(job: EmailSyncJob | null): string {
  * inspect and revoke.
  */
 export function EmailSyncSection() {
+  const { locale } = useLocale();
+  const common = useMessages();
+  const t = useCatalog(receiptsCatalog).gmail;
+  const loadT = useCatalog(scheduleCatalog).loading;
   const [available, setAvailable] = useState<boolean | null>(null);
   const [testing, setTesting] = useState(false);
   const [outcome, setOutcome] = useState<GmailConnectOutcome | null>(null);
@@ -56,10 +70,10 @@ export function EmailSyncSection() {
       setError("");
       return result.accounts;
     } catch {
-      setError("Couldn’t load email sync settings.");
+      setError(t.loadSettingsError);
       return null;
     }
-  }, []);
+  }, [t.loadSettingsError]);
 
   useEffect(() => {
     void load();
@@ -73,7 +87,7 @@ export function EmailSyncSection() {
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   }, [load]);
 
-  const outcomeMessage = outcome ? gmailOutcomeMessage(outcome, testing) : null;
+  const outcomeMessage = outcome ? gmailOutcomeMessage(outcome, testing, locale) : null;
 
   // Follow a running sync so the status and the bell update when it finishes.
   const running = accounts.some((a) => a.latestJob && (a.latestJob.state === "queued" || a.latestJob.state === "running"));
@@ -96,7 +110,7 @@ export function EmailSyncSection() {
       const { authorizationUrl } = await reviewApi.connectGmail(range);
       window.location.assign(authorizationUrl);
     } catch (err) {
-      setError(err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : "Couldn’t start connecting Gmail.");
+      setError(err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : t.connectFailed);
       setBusy(null);
     }
   }
@@ -106,10 +120,10 @@ export function EmailSyncSection() {
     setError("");
     try {
       await reviewApi.sync(account.id, rangeDays);
-      setMessage(rangeDays === 365 ? "Searching the last 12 months for yearly subscriptions." : "Checking for new receipts.");
+      setMessage(rangeDays === 365 ? t.syncStarted12 : t.syncStartedNew);
       await load();
     } catch (err) {
-      setError(err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : "Couldn’t start the sync.");
+      setError(err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : t.syncFailed);
     } finally {
       setBusy(null);
     }
@@ -120,10 +134,10 @@ export function EmailSyncSection() {
     setError("");
     try {
       await reviewApi.disconnect(account.id);
-      setMessage(`Disconnected ${account.address}. Syncing stopped and access was removed. Items already found stay in WhatSubb.`);
+      setMessage(t.disconnectedNotice(account.address));
       await load();
     } catch {
-      setError("Couldn’t disconnect Gmail. Try again.");
+      setError(t.disconnectFailed);
     } finally {
       setBusy(null);
     }
@@ -133,10 +147,10 @@ export function EmailSyncSection() {
     setBusy(rule.id);
     try {
       await reviewApi.revokeRule(rule.id);
-      setMessage(`WhatSubb will suggest ${rule.serviceLabel} again.`);
+      setMessage(t.revokedNotice(rule.serviceLabel));
       await load();
     } catch {
-      setError("Couldn’t update this rule. Try again.");
+      setError(t.revokeFailed);
     } finally {
       setBusy(null);
     }
@@ -147,12 +161,9 @@ export function EmailSyncSection() {
   return (
     <section className="pulse-card" id="email-sync" aria-labelledby="email-sync-heading">
       <h2 id="email-sync-heading" className="pulse-section-title">
-        <EnvelopeSimpleIcon size={18} aria-hidden="true" /> Find subscriptions in Gmail
+        <EnvelopeSimpleIcon size={18} aria-hidden="true" /> {t.heading}
       </h2>
-      <p className="pulse-section-sub">
-        WhatSubb asks for read-only access and searches for receipts and invoices. Nothing is tracked until you confirm it in
-        Pending Review. Email text is read once and not kept.
-      </p>
+      <p className="pulse-section-sub">{t.description}</p>
       {outcomeMessage && (
         <div
           role={outcomeMessage.tone === "alert" ? "alert" : "status"}
@@ -166,7 +177,7 @@ export function EmailSyncSection() {
               disabled={busy === "connect"}
               onClick={() => void connect()}
             >
-              <ActionLabel idle="Try again" busy="Opening Google…" isBusy={busy === "connect"} />
+              <ActionLabel idle={common.actions.retry} busy={t.openingGoogle} isBusy={busy === "connect"} />
             </button>
           )}
         </div>
@@ -175,9 +186,9 @@ export function EmailSyncSection() {
       {error && <p role="alert" className="pulse-banner pulse-banner-alert">{error}</p>}
 
       {available === false && (
-        <p className="pulse-section-sub">Gmail sync isn’t set up on this server yet. You can still scan receipts or add subscriptions yourself.</p>
+        <p className="pulse-section-sub">{t.unavailableNote}</p>
       )}
-      {available && testing && <p className="pulse-section-sub pulse-gmail-testing">{GMAIL_TESTING_NOTE}</p>}
+      {available && testing && <p className="pulse-section-sub pulse-gmail-testing">{gmailTestingNote(locale)}</p>}
 
       {accounts.map((account) => (
         <div key={account.id} className="pulse-sync-row">
@@ -185,31 +196,35 @@ export function EmailSyncSection() {
             <strong>{account.address}</strong>
             <small>
               {account.status === "connected"
-                ? `Connected · Searched ${account.syncedRangeDays >= 365 ? "12 months" : `${account.syncedRangeDays || 90} days`}`
+                ? t.connectedMeta(
+                    account.syncedRangeDays >= 365
+                      ? t.months12Short
+                      : t.daysShort(account.syncedRangeDays || 90),
+                  )
                 : account.status === "revoked"
-                  ? gmailAccessEndedText(testing)
-                  : "Disconnected. Syncing is off. Reconnect to search this mailbox again."}
+                  ? gmailAccessEndedText(testing, locale)
+                  : t.disconnectedMeta}
             </small>
-            <small aria-live="polite">{jobLabel(account.latestJob)}</small>
+            <small aria-live="polite">{jobLabel(account.latestJob, locale)}</small>
           </div>
           {account.status === "connected" ? (
             <div className="pulse-attach-actions">
               <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={busy === account.id || running} onClick={() => void sync(account)}>
                 <ArrowsClockwiseIcon size={14} aria-hidden="true" />
-                <ActionLabel idle={account.latestJob?.state === "failed" ? "Retry" : "Sync now"} busy="Starting…" isBusy={busy === account.id} />
+                <ActionLabel idle={account.latestJob?.state === "failed" ? loadT.retry : t.syncNow} busy={t.starting} isBusy={busy === account.id} />
               </button>
               {account.syncedRangeDays < 365 && (
                 <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={busy === account.id || running} onClick={() => void sync(account, 365)}>
-                  Search 12 months
+                  {t.search12Months}
                 </button>
               )}
               <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-danger-outline" disabled={busy === account.id} onClick={() => void disconnect(account)}>
-                Disconnect
+                {t.disconnect}
               </button>
             </div>
           ) : (
             <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-dark" disabled={!available || busy === "connect"} onClick={() => void connect()}>
-              Reconnect Gmail
+              {t.reconnectGmail}
             </button>
           )}
         </div>
@@ -218,28 +233,28 @@ export function EmailSyncSection() {
       {available && !accounts.some((a) => a.status === "connected") && (
         <div className="pulse-sync-connect">
           <label className="pulse-field">
-            <span>Search range</span>
+            <span>{t.searchRange}</span>
             <select className="pulse-select" value={range} onChange={(e) => setRange(Number(e.target.value) as 90 | 365)}>
-              <option value={90}>Last 90 days</option>
-              <option value={365}>Last 12 months (finds yearly plans)</option>
+              <option value={90}>{t.range90Option}</option>
+              <option value={365}>{t.range365Option}</option>
             </select>
           </label>
           <button type="button" className="pulse-btn pulse-btn-dark" disabled={busy === "connect"} onClick={() => void connect()}>
-            <ActionLabel idle="Connect Gmail" busy="Opening Google…" isBusy={busy === "connect"} />
+            <ActionLabel idle={t.connectGmail} busy={t.openingGoogle} isBusy={busy === "connect"} />
           </button>
         </div>
       )}
 
-      <h3 className="pulse-subsection-title">Services you stopped suggesting</h3>
+      <h3 className="pulse-subsection-title">{t.stoppedSuggestingHeading}</h3>
       {activeRules.length === 0 ? (
-        <p className="pulse-section-sub">None. When you dismiss an item with “Stop suggesting this service for this account”, it appears here.</p>
+        <p className="pulse-section-sub">{t.stoppedSuggestingEmpty}</p>
       ) : (
         <ul className="pulse-rule-list">
           {activeRules.map((rule) => (
             <li key={rule.id}>
               <span>{rule.serviceLabel}{rule.accountLabel ? ` · ${rule.accountLabel}` : ""}</span>
-              <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={busy === rule.id} onClick={() => void revoke(rule)} aria-label={`Suggest ${rule.serviceLabel} again`}>
-                Suggest again
+              <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={busy === rule.id} onClick={() => void revoke(rule)} aria-label={t.suggestAgainAria(rule.serviceLabel)}>
+                {t.suggestAgain}
               </button>
             </li>
           ))}

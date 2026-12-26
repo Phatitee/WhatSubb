@@ -31,27 +31,36 @@ import {
 import { announceReviewChange } from "../lib/review-api";
 import { getVerifiedAccount, setCachedReceiptState } from "../lib/session-cache";
 import { ApiError } from "../lib/tracker-api";
+import { pickCatalog, type Locale } from "../lib/i18n";
+import { receiptsCatalog } from "../lib/i18n/messages/receipts";
+import { scheduleCatalog } from "../lib/i18n/messages/schedule";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
 import { ActionLabel, InlineRetryCard, SectionRowsSkeleton, useDelayedVisible } from "./loading-ui";
 
 export const RECEIPT_ACCEPT = "image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf";
 
-export function receiptStatusBadge(doc: ReceiptDocumentItem, isScanningLocally: boolean): {
+export function receiptStatusBadge(
+  doc: ReceiptDocumentItem,
+  isScanningLocally: boolean,
+  locale: Locale = "en",
+): {
   label: string;
   className: string;
   isReading?: boolean;
 } {
+  const t = pickCatalog(receiptsCatalog, locale).scan;
   if (isScanningLocally) {
-    return { label: "Reading", className: "pulse-badge pulse-badge-trial", isReading: true };
+    return { label: t.badgeReading, className: "pulse-badge pulse-badge-trial", isReading: true };
   }
-  if (doc.candidateState === "approved") return { label: "Saved", className: "pulse-badge pulse-badge-paid" };
-  if (doc.candidateState === "linked") return { label: "Linked", className: "pulse-badge pulse-badge-paid" };
-  if (doc.candidateState === "dismissed") return { label: "Dismissed", className: "pulse-badge pulse-badge-soft" };
+  if (doc.candidateState === "approved") return { label: t.badgeSaved, className: "pulse-badge pulse-badge-paid" };
+  if (doc.candidateState === "linked") return { label: t.badgeLinked, className: "pulse-badge pulse-badge-paid" };
+  if (doc.candidateState === "dismissed") return { label: t.badgeDismissed, className: "pulse-badge pulse-badge-soft" };
   if (doc.ocrStatus === "queued" || doc.ocrStatus === "reading") {
-    return { label: "Reading", className: "pulse-badge pulse-badge-trial", isReading: true };
+    return { label: t.badgeReading, className: "pulse-badge pulse-badge-trial", isReading: true };
   }
-  if (doc.ocrStatus === "ready") return { label: "Ready to review", className: "pulse-badge pulse-badge-lime" };
-  if (doc.ocrStatus === "failed") return { label: "Failed", className: "pulse-badge pulse-badge-overdue" };
-  return { label: "Attachment only", className: "pulse-badge pulse-badge-soft" };
+  if (doc.ocrStatus === "ready") return { label: t.badgeReady, className: "pulse-badge pulse-badge-lime" };
+  if (doc.ocrStatus === "failed") return { label: t.badgeFailed, className: "pulse-badge pulse-badge-overdue" };
+  return { label: t.badgeAttachmentOnly, className: "pulse-badge pulse-badge-soft" };
 }
 
 /**
@@ -100,6 +109,10 @@ export function ScanReceiptStep({
   /** Leaves scanning for the manual form. */
   onManual: () => void;
 }) {
+  const { locale } = useLocale();
+  const common = useMessages();
+  const t = useCatalog(receiptsCatalog).scan;
+  const loadT = useCatalog(scheduleCatalog).loading;
   const [consent, setConsent] = useState<Consent>("loading");
   const [consentBusy, setConsentBusy] = useState(false);
   const [documents, setDocuments] = useState<ReceiptDocumentItem[]>([]);
@@ -152,11 +165,11 @@ export function ScanReceiptStep({
       setDocsError("");
       cacheDocs(docs);
     } catch {
-      if (mountedRef.current) setDocsError("Couldn’t load your earlier receipts.");
+      if (mountedRef.current) setDocsError(t.loadDocsError);
     } finally {
       if (mountedRef.current) setDocsLoading(false);
     }
-  }, []);
+  }, [t.loadDocsError]);
 
   useEffect(() => {
     void loadConsent();
@@ -206,21 +219,21 @@ export function ScanReceiptStep({
     (doc: ReceiptDocumentItem | null) => {
       if (!mountedRef.current) return;
       if (!doc) {
-        setNotice("Still reading. You can close this; the result will wait in Pending Review.");
+        setNotice(t.stillReadingNotice);
         return;
       }
       if (doc.ocrStatus === "ready" && doc.candidateId && doc.candidateState === "pending") {
         onReview(doc.candidateId);
       } else if (doc.ocrStatus === "ready" && doc.candidateId) {
-        setNotice("This receipt matches one you already reviewed, so nothing new was added.");
+        setNotice(t.alreadyReviewedNotice);
       } else if (doc.ocrStatus === "none") {
-        setNotice(`Uploaded ${doc.originalFilename}. AI reading didn’t run, so nothing was added.`);
+        setNotice(t.noOcrNotice(doc.originalFilename));
       } else if (doc.ocrStatus === "failed") {
         setFailedDocId(doc.id);
-        setError(doc.ocrErrorMessage || "Could not read bill details from this file.");
+        setError(doc.ocrErrorMessage || t.readFailed);
       }
     },
-    [onReview],
+    [onReview, t],
   );
 
   async function allowScanning() {
@@ -231,7 +244,7 @@ export function ScanReceiptStep({
       const updated = await setOcrConsent(true);
       setConsent(updated.ocrConsentAccepted ? "accepted" : "required");
     } catch (err) {
-      setError(receiptActionError(err, "Couldn’t turn on AI reading. Try again."));
+      setError(receiptActionError(err, t.turnOnAiFailed));
     } finally {
       setConsentBusy(false);
     }
@@ -246,11 +259,11 @@ export function ScanReceiptStep({
     setNotice("");
     setFailedDocId(null);
     if (file.size === 0) {
-      setError("File is empty.");
+      setError(t.fileEmpty);
       return;
     }
     if (file.size > MAX_DOCUMENT_BYTES) {
-      setError("File exceeds the 10 MB size limit.");
+      setError(t.fileTooLarge);
       return;
     }
     const key = `${Date.now()}:${file.name}`;
@@ -265,9 +278,9 @@ export function ScanReceiptStep({
       if (!mountedRef.current) return;
       if (err instanceof ApiError && err.code === "ocr_consent_required") {
         setConsent("required");
-        setError("Turn on AI reading to scan receipts.");
+        setError(t.consentRequiredError);
       } else {
-        setError(receiptActionError(err, "Couldn’t upload this receipt. Try again."));
+        setError(receiptActionError(err, t.uploadFailed));
       }
       return;
     }
@@ -277,7 +290,7 @@ export function ScanReceiptStep({
     if (!mountedRef.current) return;
     replaceDoc(doc);
     if (doc.ocrStatus === "queued" || doc.ocrStatus === "reading") {
-      setNotice(`Reading ${doc.originalFilename}…`);
+      setNotice(t.readingFile(doc.originalFilename));
       const settled = await followScan(doc.id);
       if (mountedRef.current) setNotice("");
       afterScan(settled);
@@ -300,11 +313,11 @@ export function ScanReceiptStep({
         updated.ocrStatus === "queued" || updated.ocrStatus === "reading" ? await followScan(updated.id) : updated,
       );
     } catch (err) {
-      const message = receiptActionError(err, "Couldn’t read this document.");
+      const message = receiptActionError(err, t.readDocFailed);
       replaceDoc({ ...doc, ocrStatus: "failed", ocrErrorMessage: message });
       if (mountedRef.current) {
         setFailedDocId(doc.id);
-        setError(receiptActionError(err, "Couldn’t scan this document. Try again."));
+        setError(receiptActionError(err, t.scanDocFailed));
       }
     } finally {
       if (mountedRef.current) {
@@ -328,10 +341,10 @@ export function ScanReceiptStep({
         cacheDocs(next);
         return next;
       });
-      setNotice(`Deleted ${doc.originalFilename}.`);
+      setNotice(t.deletedFile(doc.originalFilename));
       announceReviewChange();
     } catch (err) {
-      setError(receiptActionError(err, "Couldn’t delete this document."));
+      setError(receiptActionError(err, t.deleteFailed));
     } finally {
       if (mountedRef.current) {
         setBusyDocs((prev) => {
@@ -358,28 +371,28 @@ export function ScanReceiptStep({
           <div className="pulse-scan-error-actions">
             {failedDoc && consent === "accepted" && (
               <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={() => void retry(failedDoc)}>
-                <ArrowsClockwiseIcon size={14} aria-hidden="true" /> Retry
+                <ArrowsClockwiseIcon size={14} aria-hidden="true" /> {loadT.retry}
               </button>
             )}
             <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onManual}>
-              Enter manually
+              {t.enterManually}
             </button>
           </div>
         </div>
       )}
 
       {consent === "loading" ? (
-        <p role="status" className="pulse-section-sub">Checking receipt scanning…</p>
+        <p role="status" className="pulse-section-sub">{t.checkingScanning}</p>
       ) : consent === "unavailable" ? (
         <div className="pulse-scan-panel">
-          <p className="pulse-scan-panel-title">Scanning is unavailable right now</p>
-          <p className="pulse-section-sub">You can try again, or enter the bill yourself.</p>
+          <p className="pulse-scan-panel-title">{t.unavailableTitle}</p>
+          <p className="pulse-section-sub">{t.unavailableBody}</p>
           <div className="pulse-scan-actions">
             <button type="button" className="pulse-btn pulse-btn-dark" onClick={() => void loadConsent()}>
-              <ArrowsClockwiseIcon size={16} aria-hidden="true" /> Try again
+              <ArrowsClockwiseIcon size={16} aria-hidden="true" /> {common.actions.retry}
             </button>
             <button type="button" className="pulse-btn pulse-btn-surface" onClick={onManual}>
-              Enter manually
+              {t.enterManually}
             </button>
           </div>
         </div>
@@ -389,27 +402,25 @@ export function ScanReceiptStep({
             <ShieldCheckIcon size={22} weight="bold" />
           </span>
           <p className="pulse-scan-panel-title" id="scan-consent-title">
-            {consent === "declined" ? "No problem" : "Allow AI to read your receipts?"}
+            {consent === "declined" ? t.declinedTitle : t.consentTitle}
           </p>
           {consent === "declined" ? (
-            <p className="pulse-section-sub">
-              Without AI reading, you can enter the bill yourself. You can turn reading on later in Account.
-            </p>
+            <p className="pulse-section-sub">{t.declinedBody}</p>
           ) : (
             <p className="pulse-section-sub">
-              WhatSubb sends only the receipts you choose to an external vision AI, which pre-fills the bill for your
-              review. Nothing is saved until you confirm it. You can turn this off in{" "}
-              <Link href="/app/account/#receipt-consent">Account</Link>.
+              {t.consentBodyBefore}
+              <Link href="/app/account/#receipt-consent">{t.consentBodyAccount}</Link>
+              {locale === "en" ? "." : ""}
             </p>
           )}
           <div className="pulse-scan-actions">
             {consent === "declined" ? (
               <>
                 <button type="button" className="pulse-btn pulse-btn-dark" onClick={onManual}>
-                  Enter manually
+                  {t.enterManually}
                 </button>
                 <button type="button" className="pulse-btn pulse-btn-surface" onClick={() => setConsent("required")}>
-                  Back
+                  {common.actions.back}
                 </button>
               </>
             ) : (
@@ -420,7 +431,7 @@ export function ScanReceiptStep({
                   disabled={consentBusy}
                   onClick={() => void allowScanning()}
                 >
-                  <ActionLabel idle="Allow AI reading" busy="Turning on…" isBusy={consentBusy} />
+                  <ActionLabel idle={t.allowAiReading} busy={t.turningOn} isBusy={consentBusy} />
                 </button>
                 <button
                   type="button"
@@ -428,7 +439,7 @@ export function ScanReceiptStep({
                   disabled={consentBusy}
                   onClick={() => setConsent("declined")}
                 >
-                  Not now
+                  {t.notNow}
                 </button>
               </>
             )}
@@ -436,9 +447,7 @@ export function ScanReceiptStep({
         </div>
       ) : (
         <div className="pulse-scan-panel">
-          <p className="pulse-section-sub">
-            Use a JPEG, PNG or PDF up to 10 MB. You check every field before anything is saved.
-          </p>
+          <p className="pulse-section-sub">{t.uploadHint}</p>
           <div className="pulse-scan-actions">
             {canCapture && (
               <button
@@ -447,7 +456,7 @@ export function ScanReceiptStep({
                 disabled={uploading}
                 onClick={() => cameraRef.current?.click()}
               >
-                <CameraIcon size={18} weight="bold" aria-hidden="true" /> Take a photo
+                <CameraIcon size={18} weight="bold" aria-hidden="true" /> {t.takePhoto}
               </button>
             )}
             <button
@@ -457,13 +466,12 @@ export function ScanReceiptStep({
               onClick={() => fileRef.current?.click()}
             >
               <UploadSimpleIcon size={18} weight="bold" aria-hidden="true" />
-              <ActionLabel idle="Upload a file" busy="Uploading…" isBusy={uploading} />
+              <ActionLabel idle={t.uploadFile} busy={t.uploading} isBusy={uploading} />
             </button>
           </div>
           {uploading && (
             <p role="status" className="pulse-section-sub">
-              <span className="pulse-updating-dot" aria-hidden="true" /> Uploading {uploads[0]}… You can close this; the
-              result will wait in Pending Review.
+              <span className="pulse-updating-dot" aria-hidden="true" /> {t.uploadingStatus(uploads[0])}
             </p>
           )}
           {canCapture && (
@@ -474,7 +482,7 @@ export function ScanReceiptStep({
               capture="environment"
               className="pulse-sr-file"
               tabIndex={-1}
-              aria-label="Take a photo of a receipt"
+              aria-label={t.takePhotoAria}
               onChange={(e) => void handleFile(e)}
             />
           )}
@@ -484,7 +492,7 @@ export function ScanReceiptStep({
             accept={RECEIPT_ACCEPT}
             className="pulse-sr-file"
             tabIndex={-1}
-            aria-label="Upload receipt for OCR"
+            aria-label={t.uploadAria}
             onChange={(e) => void handleFile(e)}
           />
         </div>
@@ -492,7 +500,7 @@ export function ScanReceiptStep({
 
       <section className="pulse-scan-history" aria-labelledby="scan-history-title">
         <h3 id="scan-history-title" className="pulse-eyebrow-label">
-          {docsLoading ? "Earlier receipts" : `Earlier receipts (${documents.length})`}
+          {docsLoading ? t.earlierReceipts : t.earlierReceiptsCount(documents.length)}
         </h3>
         <div aria-busy={docsLoading}>
           {docsError ? (
@@ -500,13 +508,13 @@ export function ScanReceiptStep({
           ) : docsLoading ? (
             showDocsSkeleton ? <SectionRowsSkeleton rows={2} testId="receipt-inbox-skeleton" /> : null
           ) : documents.length === 0 ? (
-            <p className="pulse-section-sub">No receipts yet. Receipts you forward by email appear here too.</p>
+            <p className="pulse-section-sub">{t.noReceiptsYet}</p>
           ) : (
-            <ul className="pulse-inbox-list" aria-label="Receipt inbox">
+            <ul className="pulse-inbox-list" aria-label={t.inboxAria}>
               {documents.map((doc) => {
                 const rowBusy = busyDocs[doc.id];
                 const isScanning = rowBusy === "scanning";
-                const badge = receiptStatusBadge(doc, isScanning);
+                const badge = receiptStatusBadge(doc, isScanning, locale);
                 const canReview = !isScanning && canReviewReceipt(doc);
                 const isFailed = !isScanning && doc.ocrStatus === "failed";
                 return (
@@ -528,9 +536,9 @@ export function ScanReceiptStep({
                           </span>
                         </div>
                         <small>
-                          {doc.source === "email" ? "Forwarded email" : "Uploaded"} · {mimeShortLabel(doc.mimeType)} ·{" "}
+                          {doc.source === "email" ? t.sourceEmail : t.sourceUpload} · {mimeShortLabel(doc.mimeType)} ·{" "}
                           {formatFileSize(doc.sizeBytes)}
-                          {doc.subscriptionName ? ` · Linked to ${doc.subscriptionName}` : ""}
+                          {doc.subscriptionName ? t.linkedTo(doc.subscriptionName) : ""}
                         </small>
                         {isFailed && doc.ocrErrorMessage && <small className="pulse-inbox-err">{doc.ocrErrorMessage}</small>}
                       </div>
@@ -543,7 +551,7 @@ export function ScanReceiptStep({
                           disabled={Boolean(rowBusy)}
                           onClick={() => onReview(doc.candidateId!)}
                         >
-                          <EyeIcon size={14} weight="bold" aria-hidden="true" /> Review &amp; save
+                          <EyeIcon size={14} weight="bold" aria-hidden="true" /> {t.reviewAndSave}
                         </button>
                       )}
                       {isFailed && !doc.candidateId && (
@@ -551,16 +559,16 @@ export function ScanReceiptStep({
                           type="button"
                           className="pulse-btn pulse-btn-sm pulse-btn-surface"
                           disabled={Boolean(rowBusy) || consent !== "accepted"}
-                          aria-label={`Retry ${doc.originalFilename}`}
+                          aria-label={t.retryFileAria(doc.originalFilename)}
                           onClick={() => void retry(doc)}
                         >
                           <ArrowsClockwiseIcon size={14} aria-hidden="true" />
-                          <ActionLabel idle="Retry" busy="Retrying…" isBusy={isScanning} />
+                          <ActionLabel idle={loadT.retry} busy={loadT.retrying} isBusy={isScanning} />
                         </button>
                       )}
                       {isFailed && !doc.candidateId && (
                         <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onManual}>
-                          Enter manually
+                          {t.enterManually}
                         </button>
                       )}
                       {doc.ocrStatus === "none" && !doc.candidateId && (
@@ -571,7 +579,7 @@ export function ScanReceiptStep({
                           onClick={() => void retry(doc)}
                         >
                           <ScanIcon size={14} aria-hidden="true" />
-                          <ActionLabel idle="Scan" busy="Scanning…" isBusy={isScanning} />
+                          <ActionLabel idle={t.scanBtn} busy={t.scanningBtn} isBusy={isScanning} />
                         </button>
                       )}
                       <a
@@ -580,12 +588,12 @@ export function ScanReceiptStep({
                         rel="noopener noreferrer"
                         className="pulse-btn pulse-btn-sm pulse-btn-surface"
                       >
-                        View
+                        {t.viewBtn}
                       </a>
                       <button
                         type="button"
                         className="pulse-btn pulse-btn-sm pulse-btn-danger-outline"
-                        aria-label={`Delete ${doc.originalFilename}`}
+                        aria-label={t.deleteFileAria(doc.originalFilename)}
                         disabled={Boolean(rowBusy)}
                         onClick={() => void remove(doc)}
                       >

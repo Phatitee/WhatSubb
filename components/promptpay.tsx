@@ -11,6 +11,8 @@ import {
   type PromptPayView,
 } from "../lib/splits-api";
 import { ApiError } from "../lib/tracker-api";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
+import { receiptsCatalog } from "../lib/i18n/messages/receipts";
 import { ActionLabel, InlineRetryCard } from "./loading-ui";
 
 /**
@@ -29,6 +31,7 @@ export function StackedDialog({
   onClose: () => void;
   children: (close: () => void) => React.ReactNode;
 }) {
+  const common = useMessages();
   const dialog = useRef<HTMLDialogElement>(null);
   const finished = useRef(false);
   useEffect(() => {
@@ -69,7 +72,7 @@ export function StackedDialog({
       <div className="pulse-dialog-sheet">
         <div className="pulse-dialog-bar">
           <h2 className="pulse-dialog-title">{title}</h2>
-          <button type="button" className="pulse-btn-icon" aria-label="Close" onClick={close}>
+          <button type="button" className="pulse-btn-icon" aria-label={common.actions.close} onClick={close}>
             <XIcon size={17} aria-hidden="true" />
           </button>
         </div>
@@ -88,6 +91,9 @@ export function PromptPayDialog({
   onClose: () => void;
   onSaved: (view: PromptPayView) => void;
 }) {
+  const { locale } = useLocale();
+  const t = useCatalog(receiptsCatalog).split.promptPay;
+  const common = useMessages();
   const [kind, setKind] = useState<PromptPayKind>(profile?.kind ?? "phone");
   const [id, setId] = useState("");
   const [displayName, setDisplayName] = useState(profile?.displayName ?? "");
@@ -105,7 +111,7 @@ export function PromptPayDialog({
       if (!parsed.ok) {
         // Checked here too, so a national ID number is not even sent to the server.
         setError(splitError(
-          new ApiError(400, parsed.reason === "national_id" ? "national_id_not_accepted" : "promptpay_invalid"), "",
+          new ApiError(400, parsed.reason === "national_id" ? "national_id_not_accepted" : "promptpay_invalid"), "", locale,
         ).message);
         return;
       }
@@ -116,27 +122,27 @@ export function PromptPayDialog({
       onSaved(view);
       close();
     } catch (err) {
-      setError(splitError(err, "Couldn’t save your PromptPay number. Try again.").message);
+      setError(splitError(err, t.saveFailed, locale).message);
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <StackedDialog title={profile ? "Change PromptPay" : "Add PromptPay"} onClose={onClose}>
+    <StackedDialog title={profile ? t.changeTitle : t.addTitle} onClose={onClose}>
       {(close) => (
         <form className="pulse-split-form" onSubmit={(event) => void save(event, close)} noValidate>
           <fieldset className="pulse-fieldset">
-            <legend>Receive money with</legend>
+            <legend>{t.receiveWithLegend}</legend>
             {(["phone", "ewallet"] as const).map((option) => (
               <label key={option} className="pulse-check-label">
                 <input type="radio" name="promptpayKind" checked={kind === option} onChange={() => setKind(option)} />
-                <span>{option === "phone" ? "Phone number" : "E-wallet ID"}</span>
+                <span>{option === "phone" ? t.phoneOption : t.ewalletOption}</span>
               </label>
             ))}
           </fieldset>
           <label className="pulse-field">
-            <span>{kind === "phone" ? "PromptPay phone number" : "15-digit e-wallet ID"}</span>
+            <span>{kind === "phone" ? t.phoneLabel : t.ewalletLabel}</span>
             <input
               className="pulse-input"
               name="promptpayId"
@@ -144,16 +150,16 @@ export function PromptPayDialog({
               inputMode="numeric"
               autoComplete="off"
               maxLength={40}
-              placeholder={kind === "phone" ? "e.g. 08x xxx xxxx" : "15 digits"}
+              placeholder={kind === "phone" ? t.phonePlaceholder : t.ewalletPlaceholder}
               value={id}
               onChange={(event) => setId(event.target.value)}
             />
             <small className="pulse-field-hint">
-              {keeps ? `Leave empty to keep ${profile.masked}. ` : ""}Don’t enter a national ID number.
+              {keeps ? t.keepHint(profile.masked) : ""}{t.noNationalIdHint}
             </small>
           </label>
           <label className="pulse-field">
-            <span>Name shown beside the QR</span>
+            <span>{t.displayNameLabel}</span>
             <input
               className="pulse-input"
               name="promptpayName"
@@ -164,14 +170,13 @@ export function PromptPayDialog({
             />
           </label>
           <p className="pulse-banner pulse-banner-notice" id="promptpay-warning">
-            Anyone who receives your QR can read this number inside it. WhatSubb stores it encrypted and shows
-            only the last 4 digits.
+            {t.privacyWarning}
           </p>
           {error && <p role="alert" className="pulse-banner pulse-banner-alert">{error}</p>}
           <div className="pulse-form-actions">
-            <button type="button" className="pulse-btn pulse-btn-surface" onClick={close}>Cancel</button>
+            <button type="button" className="pulse-btn pulse-btn-surface" onClick={close}>{common.actions.cancel}</button>
             <button type="submit" className="pulse-btn pulse-btn-accent" disabled={saving} aria-describedby="promptpay-warning">
-              <ActionLabel idle="Save" busy="Saving…" isBusy={saving} />
+              <ActionLabel idle={common.actions.save} busy={common.actions.saving} isBusy={saving} />
             </button>
           </div>
         </form>
@@ -182,6 +187,9 @@ export function PromptPayDialog({
 
 /** PromptPay in Account settings: see what is saved, change it or remove it. */
 export function PromptPayCard() {
+  const splitT = useCatalog(receiptsCatalog).split;
+  const t = splitT.promptPay;
+  const common = useMessages();
   const [view, setView] = useState<PromptPayView | null>(null);
   const [loadError, setLoadError] = useState("");
   const [editing, setEditing] = useState(false);
@@ -196,9 +204,9 @@ export function PromptPayCard() {
       setView(await loadPromptPay());
     } catch (err) {
       // An API without this feature yet: leave the card out.
-      if (!(err instanceof ApiError && err.status === 404)) setLoadError("Couldn’t load your PromptPay details.");
+      if (!(err instanceof ApiError && err.status === 404)) setLoadError(t.loadError);
     }
-  }, []);
+  }, [t.loadError]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -210,9 +218,9 @@ export function PromptPayCard() {
       await removePromptPay();
       setView((current) => current && { ...current, profile: null });
       setConfirming(false);
-      setNotice("PromptPay number removed. No new QR codes can be made.");
+      setNotice(t.removedNotice);
     } catch {
-      setError("Couldn’t remove your PromptPay number. Try again.");
+      setError(t.removeFailed);
     } finally {
       setRemoving(false);
     }
@@ -224,26 +232,26 @@ export function PromptPayCard() {
   const profile = view?.profile ?? null;
   return (
     <section className="pulse-card" aria-labelledby="promptpay-heading">
-      <h2 id="promptpay-heading" className="pulse-section-title">PromptPay for shared bills</h2>
-      <p className="pulse-section-sub">Used only for the QR codes you send when you split a bill.</p>
+      <h2 id="promptpay-heading" className="pulse-section-title">{t.cardHeading}</h2>
+      <p className="pulse-section-sub">{t.cardSub}</p>
       {loadError && <InlineRetryCard message={loadError} retrying={false} onRetry={() => void load()} />}
       {notice && <p role="status" className="pulse-banner pulse-banner-notice pulse-split-gap">{notice}</p>}
       {error && <p role="alert" className="pulse-banner pulse-banner-alert pulse-split-gap">{error}</p>}
       {view && (
         <div className="pulse-split-line pulse-split-gap">
           <div>
-            <strong className="pulse-tabular">{profile ? profile.masked : "No number saved"}</strong>
+            <strong className="pulse-tabular">{profile ? profile.masked : t.noNumberSaved}</strong>
             {profile && <small>{profile.displayName}</small>}
           </div>
           <div className="pulse-split-actions">
             {view.available && (
               <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={() => { setNotice(""); setEditing(true); }}>
-                {profile ? "Change" : "Add PromptPay"}
+                {profile ? splitT.changeBtn : t.addTitle}
               </button>
             )}
             {profile && !confirming && (
               <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-danger-outline" onClick={() => { setNotice(""); setConfirming(true); }}>
-                Remove
+                {common.actions.remove}
               </button>
             )}
           </div>
@@ -251,11 +259,11 @@ export function PromptPayCard() {
       )}
       {profile && confirming && (
         <div className="pulse-confirm-panel pulse-split-gap">
-          <p>Remove this number? You can’t make new QR codes until you add one. QR images you already sent still work.</p>
+          <p>{t.removeConfirmText}</p>
           <div className="pulse-split-actions">
-            <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={() => setConfirming(false)}>Keep it</button>
+            <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={() => setConfirming(false)}>{t.keepIt}</button>
             <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-danger-solid" disabled={removing} onClick={() => void remove()}>
-              <ActionLabel idle="Remove number" busy="Removing…" isBusy={removing} />
+              <ActionLabel idle={t.removeNumber} busy={t.removing} isBusy={removing} />
             </button>
           </div>
         </div>
@@ -266,7 +274,7 @@ export function PromptPayCard() {
           onClose={() => setEditing(false)}
           onSaved={(next) => {
             setView(next);
-            setNotice("PromptPay saved.");
+            setNotice(splitT.promptPaySaved);
           }}
         />
       )}

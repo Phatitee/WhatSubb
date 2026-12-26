@@ -221,7 +221,7 @@ export const landingCatalog = defineCatalog({
         comingSoon: false,
       },
       {
-        title: "ค่าใช้จ่ายรถยนต์: ภาษี พ.ร.บ. และตรวจสภาพ (ตรอ.)",
+        title: "ค่าใช้จ่ายรถ: ภาษี พ.ร.บ. และตรวจสภาพ (ตรอ.)",
         detail:
           "เก็บกำหนดต่ออายุประจำปีของรถแต่ละคันไว้คู่กับบิลสมาชิกประจำวัน",
         comingSoon: true,
