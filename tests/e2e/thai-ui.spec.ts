@@ -153,14 +153,15 @@ test.describe("Thai UI (bilingual switching, Buddhist era, persistence, layout)"
 
     // Bills screen loads bills (never stuck on skeleton), shows Thai labels and consistent wording ("กลุ่มบิล", "รถ")
     await page.goto("/app/bills/");
-    await expect(page.getByRole("heading", { name: "บิลทั้งหมดของคุณ" })).toBeVisible();
-    await expect(page.getByText("Netflix")).toBeVisible();
-    await expect(page.getByText("ภาษีรถประจำปี Civic")).toBeVisible();
-    const payBtn = page.getByRole("button", { name: "บันทึกว่าจ่าย Netflix" });
+    const billsMain = page.getByRole("main");
+    await expect(billsMain.getByRole("heading", { name: "บิลทั้งหมดของคุณ" })).toBeVisible();
+    await expect(billsMain.getByText("Netflix", { exact: true })).toBeVisible();
+    await expect(billsMain.getByText("ภาษีรถประจำปี Civic", { exact: true })).toBeVisible();
+    const payBtn = billsMain.getByRole("button", { name: "บันทึกว่าจ่าย Netflix" });
     await expect(payBtn).toBeVisible();
     expect((await payBtn.innerText()).trim()).toBe("บันทึกว่าจ่าย");
-    await expect(page.locator("body")).toContainText("บาท");
-    await expect(page.locator("body")).not.toContainText("รถยนต์");
+    await expect(billsMain).toContainText("บาท");
+    await expect(billsMain).not.toContainText("รถยนต์");
     await expect(page.locator("body")).not.toContainText(/[๐-๙]/);
 
     await context.close();
@@ -184,7 +185,9 @@ test.describe("Thai UI (bilingual switching, Buddhist era, persistence, layout)"
 
     await expect(page.locator("html")).toHaveAttribute("lang", "th");
     await expect(page.getByRole("heading", { name: "ภาษาที่แสดง" })).toBeVisible();
-    await expect(page.getByRole("status")).toContainText("บันทึกภาษาที่แสดงแล้ว");
+    await expect(
+      page.getByRole("main").getByRole("status").filter({ hasText: "บันทึกภาษาที่แสดงแล้ว" }),
+    ).toBeVisible();
     await expect.poll(() => localePatches).toContain("th");
 
     // Simulate a second device (fresh browser context, en-US, empty localStorage) where /me returns locale: "th"
@@ -222,19 +225,26 @@ test.describe("Thai UI (bilingual switching, Buddhist era, persistence, layout)"
       for (const route of ["/", "/login/"]) {
         await page.goto(route);
         await expect(page.locator("html")).toHaveAttribute("lang", "th");
+        await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
         expect(scrollWidth, `${route} at ${width}px`).toBeLessThanOrEqual(width);
       }
     }
 
     // Signed-in screens
+    const signedInRoutes: Array<{ route: string; ready: () => ReturnType<Page["locator"]> }> = [
+      { route: "/app/", ready: () => page.getByRole("heading", { level: 1, name: "บิลของฉัน" }) },
+      { route: "/app/bills/", ready: () => page.getByRole("heading", { level: 1, name: "บิลทั้งหมดของคุณ" }) },
+      { route: "/app/calendar/", ready: () => page.locator("#pulse-calendar-title") },
+      { route: "/app/account/", ready: () => page.getByRole("heading", { level: 1, name: "บัญชีและการแจ้งเตือน" }) },
+    ];
     await mockAppWithLocale(page, { signedIn: true, accountLocale: "th" });
     for (const width of widths) {
       await page.setViewportSize({ width, height: 800 });
-      for (const route of ["/app/", "/app/bills/", "/app/calendar/", "/app/account/"]) {
+      for (const { route, ready } of signedInRoutes) {
         await page.goto(route);
         await expect(page.locator("html")).toHaveAttribute("lang", "th");
-        await page.waitForTimeout(150);
+        await expect(ready()).toBeVisible();
         const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
         expect(scrollWidth, `${route} at ${width}px`).toBeLessThanOrEqual(width);
       }
@@ -372,28 +382,32 @@ test.describe("Thai UI (bilingual switching, Buddhist era, persistence, layout)"
     await page.route("**/api/v1/auth/resend-verification", simulateOldApi("resend"));
     await page.route("**/api/v1/auth/forgot-password", simulateOldApi("forgot"));
 
+    const auth = page.getByRole("main");
+
     // 1. Signup retries without locale and advances to email verification
     await page.goto("/login/?mode=signup");
     await expect(page.locator("html")).toHaveAttribute("lang", "th");
-    await page.getByLabel("ชื่อที่แสดง").fill("Ploy");
-    await page.getByLabel("อีเมล").fill("ploy.compat@example.test");
-    await page.getByLabel("รหัสผ่าน", { exact: true }).fill("StrongPass123");
-    await page.getByRole("checkbox").check();
-    await page.getByRole("button", { name: "สร้างบัญชีใหม่" }).click();
+    await expect(auth.getByRole("heading", { level: 1, name: "สร้างบัญชีของคุณ" })).toBeVisible();
+    await auth.getByLabel("ชื่อที่แสดง").fill("Ploy");
+    await auth.getByLabel("อีเมล").fill("ploy.compat@example.test");
+    await auth.getByLabel("รหัสผ่าน", { exact: true }).fill("StrongPass123");
+    await auth.getByRole("checkbox").check();
+    await auth.getByRole("button", { name: "สร้างบัญชีใหม่" }).click();
 
-    await expect(page.getByRole("heading", { name: "ยืนยันอีเมลของคุณ" })).toBeVisible();
+    await expect(auth.getByRole("heading", { name: "ยืนยันอีเมลของคุณ" })).toBeVisible();
     expect(seen.signup.map((b) => "locale" in b)).toEqual([true, false]);
 
     // 2. Resend verification retries without locale
-    await page.getByRole("button", { name: "ส่งรหัสอีกครั้ง" }).click();
-    await expect(page.getByRole("status")).toContainText("ส่งรหัส 6 หลักใหม่");
+    await auth.getByRole("button", { name: "ส่งรหัสอีกครั้ง" }).click();
+    await expect(auth.getByRole("status").filter({ hasText: "ส่งรหัส 6 หลักใหม่" })).toBeVisible();
     expect(seen.resend.map((b) => "locale" in b)).toEqual([true, false]);
 
     // 3. Forgot password retries without locale
     await page.goto("/login/?mode=forgot");
-    await page.getByLabel("อีเมล").fill("ploy.compat@example.test");
-    await page.getByRole("button", { name: "ส่งรหัส 6 หลัก" }).click();
-    await expect(page.getByRole("status")).toContainText("ส่งรหัส 6 หลักไปแล้ว");
+    await expect(auth.getByRole("heading", { level: 1, name: "ตั้งรหัสผ่านใหม่" })).toBeVisible();
+    await auth.getByLabel("อีเมล").fill("ploy.compat@example.test");
+    await auth.getByRole("button", { name: "ส่งรหัส 6 หลัก" }).click();
+    await expect(auth.getByRole("status").filter({ hasText: "ส่งรหัส 6 หลักไปแล้ว" })).toBeVisible();
     expect(seen.forgot.map((b) => "locale" in b)).toEqual([true, false]);
   });
 
@@ -491,15 +505,28 @@ test.describe("Thai UI (bilingual switching, Buddhist era, persistence, layout)"
 
     await page.goto("/app/feed/");
     await expect(page.locator("html")).toHaveAttribute("lang", "th");
-    // Exactly 1 card (the English source offer) shows the original-language badge; Thai what_if card does not
-    await expect(page.getByText("เนื้อหาต้นฉบับภาษาอังกฤษ")).toHaveCount(1);
-    await expect(page.getByText("AIS PLAY + Netflix Standard bundle")).toBeVisible();
-    await expect(page.getByText("ถ้าเปลี่ยนแพ็กเกจ Netflix จะต่างกันแค่ไหน?")).toBeVisible();
+    // Scope list assertions to .pulse-feed-list and individual cards
+    const list = page.locator(".pulse-feed-list");
+    await expect(list.getByRole("heading", { level: 1, name: "ฟีด" })).toBeVisible();
+    await expect(list.getByRole("article")).toHaveCount(2);
+    const offerCard = list.getByRole("article", { name: "AIS PLAY + Netflix Standard bundle", exact: true });
+    const whatIfCard = list.getByRole("article", { name: "ถ้าเปลี่ยนแพ็กเกจ Netflix จะต่างกันแค่ไหน?", exact: true });
+    await expect(offerCard).toBeVisible();
+    await expect(offerCard.getByText("เนื้อหาต้นฉบับภาษาอังกฤษ")).toBeVisible();
+    await expect(whatIfCard).toBeVisible();
+    await expect(whatIfCard.getByText("เนื้อหาต้นฉบับภาษาอังกฤษ")).toHaveCount(0);
+    await expect(list.getByText("เนื้อหาต้นฉบับภาษาอังกฤษ")).toHaveCount(1);
 
-    // Open Feed detail and confirm both the original-language badge and Thai API-written impact appear
-    await page.getByRole("button", { name: "เทียบแพ็กเกจ" }).click();
-    await expect(page.getByText("เนื้อหาต้นฉบับภาษาอังกฤษ")).toBeVisible();
-    await expect(page.getByText("ประหยัดได้ประมาณ 70.00 บาท ต่อเดือน")).toBeVisible();
+    // Open Feed detail, wait for the detail heading first, then scope assertions to the detail view
+    // (FeedList stays mounted with [hidden] behind FeedDetailView to preserve scroll position).
+    await offerCard.getByRole("button", { name: "เทียบแพ็กเกจ" }).click();
+    const detail = page.locator(".pulse-feed-screen");
+    await expect(
+      detail.getByRole("heading", { level: 1, name: "AIS PLAY + Netflix Standard bundle" }),
+    ).toBeVisible();
+    await expect(detail.getByText("เนื้อหาต้นฉบับภาษาอังกฤษ")).toBeVisible();
+    await expect(detail.getByText("ประหยัดได้ประมาณ 70.00 บาท ต่อเดือน")).toBeVisible();
+    expect(seenHeaders.length).toBeGreaterThanOrEqual(2);
     expect(seenHeaders.every((h) => h === "th")).toBe(true);
   });
 });
