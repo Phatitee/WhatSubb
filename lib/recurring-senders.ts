@@ -50,6 +50,7 @@ const RECURRING_ONLY_LOGO_SLUGS = new Set<string>(["netflix", "spotify", "notion
 const EXTRA_RECURRING_DOMAINS: readonly string[] = [
   "netflix.com",
   "spotify.com",
+  "hotstar.com",
   "notion.so",
   "makenotion.com",
   "headspace.com",

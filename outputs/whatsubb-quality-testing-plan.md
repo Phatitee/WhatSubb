@@ -333,15 +333,19 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 - Migration `1795881622000_gmail_recurring_evidence.sql` (additive ปลอดภัยขณะ API รุ่นเก่ายังทำงาน): เพิ่ม `detection_sources.parser_version`, `email_accounts.rules_version` และ `subscription_candidates.rules_version` (ค่าเริ่มต้น `1`); ล้างการ์ด Gmail เดิมที่ยังไม่ได้ตัดสินใจและไม่มีหลักฐานจ่ายซ้ำอัตโนมัติทันทีเมื่อผู้ใช้เปิดดู (ไม่แตะการ์ดที่ตัดสินใจแล้ว, การ์ด OCR, การ์ดเปลี่ยนราคา หรือการ์ดที่มีหลักฐานจ่ายซ้ำ) และอ่านอีเมล Gmail เดิมซ้ำ 1 ครั้งเมื่อผู้ใช้เริ่มค้นหาครั้งถัดไปเพื่ออัปเกรดเป็นกฎรุ่น 2
 - คอมมิตแยกส่วนภาษา (`lib/i18n/messages/sharing-rules.ts`, `lib/sharing-rules.ts`, `components/bill-split.tsx`): แปลข้อความเงื่อนไขการแชร์ของ Netflix, Spotify, YouTube และ Apple/iCloud+ เป็นภาษาไทยผ่านระบบ i18n เดิม โดยคงชื่อแหล่งอ้างอิงและลิงก์ทางการไว้ตามเดิม
 
-**ผลตรวจ 27 ธันวาคม 2026 (หลังรวม `origin/develop` `bb5460f`)**
+**ผลตรวจ 27 ธันวาคม 2026 (หลังรวม `origin/develop` `bb5460f` และปรับกฎรอบที่ 3)**
+
+- **รอบที่ 3 (กฎทั่วไปเพิ่มเติมบน `lib/email-evidence.ts` และ `lib/recurring-senders.ts`)**: ตัดบรรทัดราคาต่อรอบที่ต่างจากยอดที่จ่ายจริง (เผื่อภาษี/จำนวนที่นั่ง) และคำโฆษณา/ข้อเสนอ (`from`, `or get`, `or try`, `สมัคร ...`) ออกจากการนับหลักฐาน; ใช้ตัวอ่านยอดรวมเดียวกับ `classifyEmailEvent` (รองรับ `GRAND TOTAL (THB)\n380.00` และ `ยอดสุทธิ` / `Your total for this transaction`), รองรับวันที่/ช่วงวันแบบ `DD-MON-YYYY` (`01-DEC-2026 to 31-DEC-2026`), เพิ่ม `hotstar.com` ในผู้ส่งรายเดือน, รองรับการต่ออายุโดเมน/บริการรายปี (`domain renewal`, `1 year`, `Expires ...`), ใส่ชื่อผู้ให้บริการนำหน้าชื่อแผนทั่วไป (`Notion Plus`, `Figma Professional`), และอ่านยอดเดี่ยวที่ไม่มีป้ายรวมเมื่อทั้งอีเมลมีเพียง 1 ยอดที่ไม่ซ้ำกัน
+- ผลบนชุดตัวอย่างรีวิวที่ 3 (`review-samples-3.mts`, 17 ฉบับ): ก่อนแก้ผิด **2/8**, พลาด **3/9** → หลังแก้ผิด **0/8**, พลาด **0/9** (คงชุดที่ 1 และ 2 ที่ผิด 0/14 พลาด 0/14 และชุด 86 ฉบับที่ผิด 0/42 พลาด 0/44)
+- ผลบนชุดอีเมลใหม่ 30 ฉบับที่เขียนก่อนแก้ (`eval-30-round3.mts`, 15 ซื้อครั้งเดียว + 15 บิลซ้ำ): รอบแรกผิด **5/15**, พลาด **8/15**, ยอดผิด **10/30**, ชื่อผิด **2/15**, รอบจ่ายผิด **6/15** → รอบสุดท้ายผิด **0/15**, พลาด **0/15**, ยอดผิด **0/30**, ชื่อผิด **0/15**, รอบจ่ายผิด **0/15**
 
 | ชุด | ผล |
 |---|---|
 | TypeScript (`npm run test:types`) | ผ่าน (0 errors) |
-| Unit (`npm run test:unit`) | ผ่าน 32 ไฟล์ 500 กรณี (รวม `email-evidence.test.ts` 97 กรณี ครอบคลุมชุดเมล 86 ฉบับ + สัญญาณผู้ส่งรายเดือนจากแค็ตตาล็อก, `discovery.test.ts` 23 กรณี, `splits.test.ts` 29 กรณี, `i18n.test.ts` 27 กรณี) |
+| Unit (`npm run test:unit`) | ผ่าน 32 ไฟล์ 534 กรณี (รวม `email-evidence.test.ts` 131 กรณี ครอบคลุมชุดเมล 86 + 30 ฉบับ + กฎรอบที่ 3, `discovery.test.ts` 23 กรณี, `splits.test.ts` 29 กรณี, `i18n.test.ts` 27 กรณี) |
 | BDD (`npm run test:bdd`) | ผ่าน 66 scenarios, 450 steps (รวมฉากภาษาไทยเพิ่ม 4 ฉากใน `subscription-discovery.feature` และฉากรอผู้ใช้เลือกช่วงค้นหาจาก `origin/develop`) |
 | Production build (`unset NODE_ENV && npm run build`) | ผ่าน (14/14 static pages) |
-| Integration (`npm run test:integration -- --testTimeout=60000`) | ผ่านครบ 12 ไฟล์ 179 กรณีบน PostgreSQL 16 (รวม `subscription-discovery.test.ts` 27/27 ครอบคลุมการล้างการ์ดเก่า, สแกนซ้ำครั้งเดียวเมื่อผู้ใช้เริ่มค้นหา, resume จาก `page_token` และการรีเซ็ต `last_synced_at` เมื่อเชื่อมใหม่) |
-| Playwright E2E (`npm run test:e2e`) | ผ่าน 337 กรณี (ข้าม 85 ตามเงื่อนไข project, ล้ม 0) |
+| Integration (`subscription-discovery.test.ts` หลังรอบที่ 3; เต็มชุด 12 ไฟล์ที่ `9a658da`) | `subscription-discovery.test.ts` ผ่าน 27/27 บน PostgreSQL 16 (เต็มชุด 12 ไฟล์ 179/179 ที่ `9a658da`) |
+| Playwright E2E (`gmail-sync.spec.ts` + `review-center.spec.ts` หลังรอบที่ 3; เต็มชุดที่ `9a658da`) | `gmail-sync` + `review-center` ผ่าน 25 กรณี (ข้าม 7, ล้ม 0); เต็มชุดที่ `9a658da` ผ่าน 337 กรณี (ข้าม 85, ล้ม 0) |
 
 **ยังไม่ได้ตรวจ** กล่องจดหมาย Gmail และข้อมูลโปรดักชันจริง (ใช้เฉพาะอีเมลสังเคราะห์ทั้งหมด), เครื่องจริง iOS/Android, Safari/Firefox จริง และ CI บน GitHub

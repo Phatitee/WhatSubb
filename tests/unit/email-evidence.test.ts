@@ -789,4 +789,125 @@ describe("email evidence", () => {
       expect(item.renewalDate).toBe(renewal);
     });
   });
+
+  describe("round 3 general rules (mismatched recurring rate, DD-MON-YYYY, standalone amount, domain renewal, generic plan name)", () => {
+    it("ignores a recurring rate that differs from what was paid even without offer wording", () => {
+      const [item] = parseEmailEvidence({
+        id: "mismatch-rate",
+        from: "Cinema <e-ticket@cinema.example>",
+        subject: "ใบเสร็จการจองตั๋วภาพยนตร์",
+        receivedAt: "2026-12-05T03:00:00Z",
+        text: "ชำระเงินสำเร็จ\n2 ที่นั่ง\nยอดชำระ 440.00 บาท\nM PASS membership: 200.00 บาท/เดือน",
+      });
+      expect(item.eventKind).toBe("payment");
+      expect(item.amountInMinorUnits).toBe(44000);
+      expect(item.recurringSignal).toBe(false);
+      expect(item.cycle).toBeNull();
+    });
+
+    it("keeps real subscriptions even when a mismatched upsell tier appears below", () => {
+      const [item] = parseEmailEvidence({
+        id: "real-with-upsell",
+        from: "Dropbox <no-reply@dropbox.com>",
+        subject: "Your Dropbox Plus receipt",
+        receivedAt: "2026-12-05T03:00:00Z",
+        text: "Payment received\nDropbox Plus (Monthly)\nTotal\n$11.99\nOr upgrade to Professional from $19.99/month",
+      });
+      expect(item).toMatchObject({
+        eventKind: "payment",
+        recurringSignal: true,
+        amountInMinorUnits: 1199,
+        currency: "USD",
+        cycle: "monthly",
+      });
+    });
+
+    it("recognizes hotstar.com as a recurring-only sender", () => {
+      expect(isKnownRecurringOnlySender("Disney+ Hotstar <no-reply@mail.hotstar.com>", "Disney+ Hotstar")).toBe(true);
+    });
+
+    it("reads a standalone amount when it is the only unique amount in the mail, and never guesses between multiple unlabelled amounts", () => {
+      const [single] = parseEmailEvidence({
+        id: "single-amt",
+        from: "Viu <support@viu.com>",
+        subject: "ใบเสร็จ Viu Premium",
+        receivedAt: "2026-12-05T03:00:00Z",
+        text: "สมาชิก Viu Premium 30 วัน\nชำระเงินสำเร็จ\n119.00 บาท\nต่ออายุอัตโนมัติวันที่ 4 ม.ค. 2570",
+      });
+      expect(single).toMatchObject({
+        eventKind: "payment",
+        recurringSignal: true,
+        amountInMinorUnits: 11900,
+        currency: "THB",
+        renewalDate: "2027-01-04",
+      });
+
+      const [multiUnlabelled] = parseEmailEvidence({
+        id: "multi-unlabelled",
+        from: "Shop <receipt@shop.example>",
+        subject: "Payment receipt",
+        receivedAt: "2026-12-05T03:00:00Z",
+        text: "Payment received\nItem A 100.00 บาท\nItem B 250.00 บาท",
+      });
+      expect(multiUnlabelled.eventKind).toBe("payment");
+      expect(multiUnlabelled.amountInMinorUnits).toBeNull();
+    });
+
+    const round3Negatives: [string, string, string, string, number, "THB" | "USD"][] = [
+      ["SF Cinema ticket + สมัคร SF+ ad", "SF Cinema <noreply@sfcinemacity.com>", "ใบเสร็จการจองตั๋วภาพยนตร์ SF Cinema", "ชำระเงินสำเร็จ\nรอบฉาย 8 ธ.ค. 2569 20:00\n2 ที่นั่ง\nยอดชำระ 520.00 บาท\nสมัคร SF+ รายเดือน 199 บาท/เดือน", 52000, "THB"],
+      ["Coursera single course + Or get from upsell", "Coursera <no-reply@m.learn.coursera.org>", "Your Coursera receipt", "Payment received\nCourse: Machine Learning Foundations\nLifetime access\nOrder total\n$49.00\nOr get a Coursera Plus subscription from $59/month", 4900, "USD"],
+      ["Domino's Pizza + from ฿99/month upsell", "Domino's Pizza <orders@dominos.co.th>", "ใบเสร็จรับเงินคำสั่งซื้อ Domino's", "ชำระเงินสำเร็จ\nพิซซ่าถาดกลาง 2 ถาด\nยอดรวม 389.00 บาท\nGet unlimited free delivery with Pizza Pass from ฿99/month", 38900, "THB"],
+      ["Klook ticket + Try Pass from upsell", "Klook <noreply@klook.com>", "Your Klook booking receipt", "Payment received\nAquarium Admission Ticket\nTotal amount\nTHB 1,250.00\nTry Klook Pass from THB 890/month", 125000, "THB"],
+      ["Epic Games single purchase (Your total for this transaction)", "Epic Games <help@accts.epicgames.com>", "Your Epic Games Receipt", "Receipt\nAlan Wake 2\nYour total for this transaction\n฿899.00\nThank you for your purchase", 89900, "THB"],
+      ["Boots e-receipt with ยอดสุทธิ", "Boots Thailand <ereceipt@boots.co.th>", "ใบเสร็จรับเงินอิเล็กทรอนิกส์ Boots", "ใบเสร็จรับเงิน\nBoots Advantage Card 991204\nวิตามินซี 1 ขวด\nยอดสุทธิ\n285.00 บาท\nสะสมแต้มสมาชิกทุกเดือน", 28500, "THB"],
+      ["ShopeeFood standalone + สมัคร Pass ad", "ShopeeFood <noreply@shopee.co.th>", "ใบเสร็จคำสั่งซื้อ ShopeeFood", "ชำระเงินเรียบร้อยแล้ว\nข้าวมันไก่\n145.00 บาท\nสมัคร ShopeeFood Pass เพียง 49 บาท/เดือน", 14500, "THB"],
+      ["Nok Air flight with DD-MON-YYYY range + GRAND TOTAL (THB)", "Nok Air <noreply@nokair.com>", "Your flight booking receipt", "Payment received\nDMK - HKT\nDeparture 10-DEC-2026 - Return 17-DEC-2026\nGRAND TOTAL (THB)\n3,450.00", 345000, "THB"],
+      ["Audible single audiobook + Or try from upsell", "Audible <noreply@audible.com>", "Your Audible order receipt", "Thank you for your purchase\nAudiobook: Designing Data-Intensive Applications\nTotal\n$24.99\nOr try Audible Premium Plus from $14.95/month", 2499, "USD"],
+      ["Gumroad one-off PDF with GRAND TOTAL (USD)", "Gumroad <noreply@customers.gumroad.com>", "Your receipt from Indie Author", "Payment received\nTypeScript Handbook PDF\nGRAND TOTAL (USD)\n19.00", 1900, "USD"],
+      ["LINE Store sticker standalone amount", "LINE Store <noreply@store.line.me>", "ใบเสร็จการซื้อสติกเกอร์ LINE", "ชำระเงินสำเร็จ\nBrown & Cony Sticker Set\n฿35.00", 3500, "THB"],
+      ["Power Buy 1-year product warranty (not a renewal)", "Power Buy <noreply@powerbuy.co.th>", "ใบเสร็จรับเงิน Power Buy", "ชำระเงินสำเร็จ\nพัดลมไอเย็น\nรับประกันสินค้า 1 ปี\nหมดอายุ 5 ธ.ค. 2570\nยอดชำระ 12,900.00 บาท", 1290000, "THB"],
+      ["Decathlon order + Or get membership from THB 299/year", "Decathlon <noreply@decathlon.co.th>", "Your Decathlon receipt", "Thank you for your order\nRunning Shoes\nTotal paid: THB 1,490.00\nOr get Decathlon Club membership from THB 299/year", 149000, "THB"],
+      ["Nintendo DLC Your total for this transaction", "Nintendo <no-reply@accounts.nintendo.com>", "Thank you for your Nintendo eShop purchase!", "Receipt\nZelda Expansion Pass\nYour total for this transaction\n$19.99", 1999, "USD"],
+      ["Cafe Amazon ยอดสุทธิ + monthly perks line", "Cafe Amazon <ereceipt@cafe-amazon.com>", "ใบเสร็จรับเงินอย่างย่อ Cafe Amazon", "ใบเสร็จรับเงิน\nเอสเพรสโซ่เย็น 1 แก้ว\nยอดสุทธิ\n65.00 บาท\nรับสิทธิ์พิเศษสมาชิกทุกเดือน", 6500, "THB"],
+    ];
+
+    it.each(round3Negatives)("stays silent on round-3 one-off receipt: %s", (_label, from, subject, text, amount, currency) => {
+      const [item] = parseEmailEvidence({ id: "r3-neg", from, subject, receivedAt: "2026-12-05T03:00:00Z", text });
+      expect(item.eventKind).toBe("payment");
+      expect(item.recurringSignal).toBe(false);
+      expect(item.cycle).toBeNull();
+      expect(item.renewalDate).toBeNull();
+      expect(item.amountInMinorUnits).toBe(amount);
+      expect(item.currency).toBe(currency);
+    });
+
+    const round3Positives: [string, string, string, string, string, number, "THB" | "USD", string | null, string | null][] = [
+      ["Notion Labs Plus Plan, Monthly carries merchant", "Notion Labs <invoice+statements+acct@stripe.com>", "Your receipt from Notion Labs, Inc. #29", "Receipt from Notion Labs, Inc.\n$10.00\nPaid 15 December 2026\n15 Dec 2026 – 15 Jan 2027\nPlus Plan, Monthly\nQty 1\n$10.00\nAmount paid\n$10.00", "Notion Plus", 1000, "USD", "monthly", null],
+      ["Figma Professional Plan, Monthly carries merchant", "Figma <invoice+statements@stripe.com>", "Your receipt from Figma, Inc. #118", "Receipt from Figma, Inc.\n$15.00\nPaid 10 December 2026\n10 Dec 2026 – 10 Jan 2027\nProfessional Plan, Monthly\nQty 1\n$15.00\nAmount paid\n$15.00", "Figma Professional", 1500, "USD", "monthly", null],
+      ["Linear Standard Plan with DD-MON-YYYY period", "Linear <invoice+statements@stripe.com>", "Your receipt from Linear Orbit, Inc. #44", "Receipt from Linear Orbit, Inc.\n$8.00\nPaid 1 December 2026\n01-DEC-2026 to 31-DEC-2026\nStandard Plan, Monthly\nQty 1\n$8.00\nAmount paid\n$8.00", "Linear Standard", 800, "USD", "monthly", null],
+      ["Vercel Inc. Pro Plan, Monthly carries merchant", "Vercel Inc. <invoice+statements@stripe.com>", "Your receipt from Vercel Inc. #77", "Receipt from Vercel Inc.\n$20.00\nPaid 5 December 2026\n05 Dec 2026 – 05 Jan 2027\nPro Plan, Monthly\nQty 1\n$20.00\nAmount paid\n$20.00", "Vercel Pro", 2000, "USD", "monthly", null],
+      ["Adobe DD-MON-YYYY period + GRAND TOTAL (THB)", "Adobe <message@adobe.com>", "Your Adobe invoice is ready - payment received", "Creative Cloud Photography plan 20GB\nBilling period\n01-DEC-2026 to 31-DEC-2026\nGRAND TOTAL (THB)\n380.00\nreceipt", "Adobe", 38000, "THB", "monthly", null],
+      ["JetBrains annual DD-MON-YYYY period + GRAND TOTAL (USD)", "JetBrains <sales@jetbrains.com>", "Your JetBrains receipt - payment received", "Payment received\nWebStorm\nSubscription period: 01-DEC-2026 to 01-DEC-2027\nGRAND TOTAL (USD)\n69.00", "JetBrains", 6900, "USD", "annual", null],
+      ["Disney+ Hotstar via mail.hotstar.com", "Disney+ Hotstar <no-reply@mail.hotstar.com>", "ขอบคุณสำหรับการชำระเงิน", "เราได้รับการชำระเงินของคุณแล้ว\nยอดรวม 799.00 บาท\nใช้ได้ถึง 5 ธ.ค. 2570", "Disney+ Hotstar", 79900, "THB", null, null],
+      ["WeTV Thai standalone single amount", "WeTV <support@wetv.vip>", "ใบเสร็จรับเงิน WeTV VIP", "สมาชิก WeTV VIP\nชำระเงินสำเร็จ\n119.00 บาท\nต่ออายุอัตโนมัติวันที่ 10 ม.ค. 2570", "WeTV", 11900, "THB", null, "2027-01-10"],
+      ["iQIYI Thai standalone single amount via iq.com", "iQIYI <noreply@iq.com>", "ขอบคุณสำหรับการชำระเงิน", "เราได้รับการชำระเงินของคุณแล้ว\n119.00 บาท\nใช้ได้ถึง 12 ม.ค. 2570", "iQIYI", 11900, "THB", null, null],
+      ["Namecheap 1-year domain renewal with Expires date", "Namecheap <support@namecheap.com>", "Namecheap order summary - payment received", "Order receipt\nexample.test domain renewal\n1 year\nExpires Dec 3, 2027\nTOTAL\n$14.58", "Namecheap", 1458, "USD", "annual", "2027-12-03"],
+      ["Cloudflare Registrar 1-year domain renewal with DD-MON-YYYY Expires", "Cloudflare <billing@cloudflare.com>", "Payment received - Cloudflare Registrar", "Payment received\nDomain renewal: app.example\nTerm: 1 year\nExpires 18-DEC-2027\nTotal: $10.44", "Cloudflare", 1044, "USD", "annual", "2027-12-18"],
+      ["Porkbun 1-year domain renewal with Subtotal + Tax", "Porkbun <support@porkbun.com>", "Order receipt - payment received", "Order receipt\nmyshop.test domain renewal\n1 year\nExpires 05-DEC-2027\nSubtotal: $11.00\nTax: $0.77\nTOTAL\n$11.77", "Porkbun", 1177, "USD", "annual", "2027-12-05"],
+      ["Virgin Active monthly dues + GRAND TOTAL (THB)", "Virgin Active <noreply@virginactive.co.th>", "Payment confirmation", "We have received your monthly membership dues\nBilling period: 01-DEC-2026 to 31-DEC-2026\nGRAND TOTAL (THB)\n2,650.00", "Virgin Active", 265000, "THB", "monthly", null],
+      ["Muang Thai Life standalone single amount", "Muang Thai Life <ebill@muangthai.co.th>", "ใบเสร็จรับเงินเบี้ยประกันภัย", "ได้รับชำระเบี้ยประกันงวดที่ 6 แล้ว\n8,500.00 บาท", "Muang Thai Life", 850000, "THB", null, null],
+      ["MWA Thai water standalone single amount", "MWA <noreply@mwa.co.th>", "แจ้งผลการชำระค่าน้ำประปา", "ชำระเงินสำเร็จ\nบิลเดือน 11/2569\n245.50 บาท", "MWA", 24550, "THB", null, null],
+    ];
+
+    it.each(round3Positives)("detects round-3 recurring bill accurately: %s", (_label, from, subject, text, name, amount, currency, cycle, renewal) => {
+      const [item] = parseEmailEvidence({ id: "r3-pos", from, subject, receivedAt: "2026-12-05T03:00:00Z", text });
+      expect(item.eventKind).toBe("payment");
+      expect(item.recurringSignal).toBe(true);
+      expect(item.merchantName).toBe(name);
+      expect(item.amountInMinorUnits).toBe(amount);
+      expect(item.currency).toBe(currency);
+      expect(item.cycle).toBe(cycle);
+      expect(item.renewalDate).toBe(renewal);
+    });
+  });
 });
