@@ -301,7 +301,7 @@ export function TemplateHeader({
       const start =
         from && to.width && to.height
           ? {
-              opacity: 0.7,
+              opacity: 0.94,
               transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`,
             }
           : { opacity: 0, transform: "scale(0.94)" };

@@ -6696,6 +6696,7 @@ button.pulse-section-link {
 }
 
 @media (max-width: 359px) {
+  .pulse-app .pulse-tpl-tile { padding: 10px; font-size: 12px; }
   .pulse-tpl-hero { gap: 10px; padding: 12px; }
   .pulse-tpl-hero-name { font-size: 17px; }
   .pulse-tpl-hero-change { padding: 0 10px; }
@@ -6703,8 +6704,8 @@ button.pulse-section-link {
 
 /* ============================================================================
    Payment methods (C-07): card faces, the wallet in the bill form, the editor
-   Text on each face (WCAG): obsidian 17:1, forest 8:1, lime 16:1, ocean 8.9:1,
-   violet 10:1, coral 6:1, sand 14:1, slate 7.6:1
+   Text on each face (WCAG): obsidian 17.5:1, forest 8.0:1, lime 15.8:1, ocean 8.5:1,
+   violet 9.6:1, coral 5.8:1, sand 13.6:1, slate 7.1:1
    ============================================================================ */
 
 .pulse-app [data-color="obsidian"] { --pay-face: #0d140e; --pay-ink: #f4f9f0; --pay-ring: rgba(198, 255, 61, 0.35); }
