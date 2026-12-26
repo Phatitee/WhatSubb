@@ -286,4 +286,24 @@ describe("provider sharing rules", () => {
     expect(sharingRule({ name: "StreamBox" })).toBeNull();
     expect(sharingRule({ name: "Electricity", logo: null })).toBeNull();
   });
+
+  it("localizes every provider sharing note in Thai while keeping the source name and official link unchanged", () => {
+    const cases = [
+      { bill: { name: "Netflix Standard" }, source: "Netflix Help Center", url: "https://help.netflix.com/en/node/123277", expectedTh: /นอกครัวเรือนเดียวกัน/ },
+      { bill: { name: "Spotify Family" }, source: "Spotify Paid Subscription Terms", url: "https://www.spotify.com/us/legal/premium-family-terms/", expectedTh: /ที่อยู่เดียวกัน/ },
+      { bill: { name: "YouTube Premium" }, source: "YouTube Help", url: "https://support.google.com/youtube/answer/7507744", expectedTh: /สูงสุด 5 คน/ },
+      { bill: { name: "iCloud+" }, source: "Apple Family Sharing", url: "https://www.apple.com/family-sharing/", expectedTh: /สูงสุด 5 คน/ },
+    ];
+    for (const item of cases) {
+      const en = sharingRule(item.bill, "en");
+      const th = sharingRule(item.bill, "th");
+      expect(en).not.toBeNull();
+      expect(th).not.toBeNull();
+      expect(th!.source).toBe(item.source);
+      expect(th!.url).toBe(item.url);
+      expect(th!.text).toMatch(item.expectedTh);
+      expect(th!.text).not.toBe(en!.text);
+      expect(th!.text).not.toMatch(/[๐-๙]/);
+    }
+  });
 });

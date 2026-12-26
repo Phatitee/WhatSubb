@@ -131,7 +131,7 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
   const waiting = current?.shares.filter(share => share.status === "unpaid") ?? [];
   const names = (shares: SplitShare[]) => shares.map(share => share.name ?? t.removedFriend).join(", ");
   const canStart = view.amountToSplit !== null;
-  const rule = sharingRule(bill);
+  const rule = sharingRule(bill, locale);
   const showQr = (share: SplitShare) => {
     const qr: Qr = { kind: "qr", shareId: share.id, friend: share.name ?? t.removedFriend };
     setNotice("");

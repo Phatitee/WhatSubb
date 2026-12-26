@@ -15,6 +15,7 @@ import { vehicleUnavailable } from "../vehicles";
 import { advanceDueDate, monthlyAverageMinorUnits, type BillingCycle } from "../../../../lib/cycles";
 import {
   candidateGroupKey,
+  detectRecurringPattern,
   estimateRenewalDate,
   inferCycleFromDates,
   isDismissReason,
@@ -32,6 +33,8 @@ import {
   type EventKind,
   type MatchableSubscription,
 } from "../../../../lib/discovery";
+
+export const GMAIL_RULES_VERSION = 2;
 import {
   DEFAULT_REMINDER_OFFSETS,
   replaceReminderOffsets,
@@ -61,6 +64,7 @@ export interface EvidenceInput {
   renewalDate: string | null;
   trialEndDate: string | null;
   invoiceRef: string | null;
+  recurringSignal?: boolean;
   documentType?: string | null;
   fieldsMeta?: Record<string, unknown>;
 }
@@ -69,6 +73,7 @@ export type IngestResult =
   | "skipped_event"
   | "duplicate"
   | "suppressed"
+  | "evidence_stored"
   | "renewal_recorded"
   | "price_change"
   | "candidate_created"
@@ -210,8 +215,34 @@ interface StoredExtraction {
   invoiceRef?: string | null;
   billingAccount?: string | null;
   plan?: string | null;
+  recurringSignal?: boolean;
   documentType?: string | null;
   fieldsMeta?: Record<string, unknown>;
+}
+
+function deduplicatedPayments(sources: readonly SourceRow[]) {
+  const byKey = new Map<string, { paidOn: string | null; amountInMinorUnits: number | null; currency: Currency | null }>();
+  for (const s of sources) {
+    const key = s.payment_key ?? s.id;
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        paidOn: s.occurred_on,
+        amountInMinorUnits: s.extracted.amountInMinorUnits ?? null,
+        currency: s.extracted.currency ?? null,
+      });
+    }
+  }
+  return [...byKey.values()];
+}
+
+function hasExplicitRecurringSource(sources: readonly SourceRow[]): boolean {
+  return sources.some(
+    (s) =>
+      s.extracted.recurringSignal === true ||
+      Boolean(s.extracted.cycle) ||
+      Boolean(s.extracted.renewalDate) ||
+      Boolean(s.extracted.trialEndDate),
+  );
 }
 
 /** Recomputes a candidate card from all of its active evidence. */
@@ -250,7 +281,10 @@ export async function recomputeCandidate(
   let cycleInterval = cycle ? pick("cycleInterval") : null;
   let cycleSource: "extracted" | "inferred" | null = cycle ? "extracted" : null;
   if (!cycle) {
-    const inferred = inferCycleFromDates(paidDates);
+    const allGmail = sources.every((s) => s.source_kind === "gmail");
+    const inferred = allGmail
+      ? detectRecurringPattern(deduplicatedPayments(sources))
+      : inferCycleFromDates(paidDates);
     if (inferred) {
       cycle = inferred.cycle;
       cycleInterval = inferred.cycleInterval;
@@ -343,33 +377,67 @@ export async function ingestEvidence(
   now: Date,
 ): Promise<IngestOutcome> {
   const none = { sourceId: null, candidateId: null, subscriptionId: null };
+  const isSkippedEvent =
+    NON_PAYMENT_EVENTS.includes(input.eventKind) ||
+    (input.sourceKind === "gmail" && input.eventKind !== "payment");
+
   // 1. Classify. Promotions, failed charges, refunds and cancellations are not payments.
-  if (NON_PAYMENT_EVENTS.includes(input.eventKind)) return { result: "skipped_event", ...none };
-  if (input.sourceKind === "gmail" && input.eventKind !== "payment") return { result: "skipped_event", ...none };
+  if (isSkippedEvent) {
+    // If a legacy v1 Gmail source is now classified as a non-payment on rescan, detach it cleanly
+    // when still undecided so stale wrong cards are cleaned up without touching user decisions.
+    if (input.sourceKind === "gmail" && input.emailAccountId && input.externalMessageId) {
+      await lockAccount(db, accountId);
+      const existing = await db.query<{
+        id: string;
+        candidate_id: string | null;
+        subscription_id: string | null;
+        status: string;
+        parser_version: number;
+        candidate_state: string | null;
+        candidate_kind: string | null;
+      }>(
+        `SELECT d.id, d.candidate_id, d.subscription_id, d.status, d.parser_version,
+                c.state AS candidate_state, c.kind AS candidate_kind
+         FROM detection_sources d
+         LEFT JOIN subscription_candidates c
+           ON c.account_id = d.account_id AND c.id = d.candidate_id
+         WHERE d.account_id = $1 AND d.source_kind = 'gmail' AND d.email_account_id = $2
+           AND d.external_message_id = $3 AND d.line_item_key = $4`,
+        [accountId, input.emailAccountId, input.externalMessageId, input.lineItemKey ?? ""],
+      );
+      if (existing.rowCount && existing.rows[0].parser_version < GMAIL_RULES_VERSION) {
+        const row = existing.rows[0];
+        const canReevaluate =
+          row.subscription_id === null &&
+          row.status === "active" &&
+          (row.candidate_id === null || (row.candidate_state === "pending" && row.candidate_kind === "new"));
+        if (canReevaluate) {
+          await db.query(
+            `UPDATE detection_sources
+             SET event_kind = $3, status = 'suppressed', candidate_id = NULL, parser_version = $4
+             WHERE account_id = $1 AND id = $2`,
+            [accountId, row.id, input.eventKind, GMAIL_RULES_VERSION],
+          );
+          if (row.candidate_id) {
+            const today = await accountToday(db, accountId, now);
+            await cleanupOrRecomputeCandidate(db, accountId, row.candidate_id, today, now);
+          }
+        } else {
+          await db.query(
+            "UPDATE detection_sources SET parser_version = $3 WHERE account_id = $1 AND id = $2",
+            [accountId, row.id, GMAIL_RULES_VERSION],
+          );
+        }
+      }
+    }
+    return { result: "skipped_event", ...none };
+  }
 
   await lockAccount(db, accountId);
   const today = await accountToday(db, accountId, now);
   const merchantKey = normalizeMerchantKey(input.merchantName);
   const accountKey = evidenceAccountKey(input);
   const lineItemKey = input.lineItemKey ?? "";
-
-  // 2. Duplicate evidence: the same email line item or the same scanned file.
-  const existing = input.sourceKind === "gmail"
-    ? await db.query<{ id: string; candidate_id: string | null; subscription_id: string | null }>(
-        `SELECT id, candidate_id, subscription_id FROM detection_sources
-         WHERE account_id = $1 AND source_kind = 'gmail' AND email_account_id = $2
-           AND external_message_id = $3 AND line_item_key = $4`,
-        [accountId, input.emailAccountId, input.externalMessageId, lineItemKey],
-      )
-    : await db.query<{ id: string; candidate_id: string | null; subscription_id: string | null }>(
-        `SELECT id, candidate_id, subscription_id FROM detection_sources
-         WHERE account_id = $1 AND source_kind = 'ocr' AND file_sha256 = $2`,
-        [accountId, input.fileSha256],
-      );
-  if (existing.rowCount) {
-    const row = existing.rows[0];
-    return { result: "duplicate", sourceId: row.id, candidateId: row.candidate_id, subscriptionId: row.subscription_id };
-  }
 
   const isPayment = input.eventKind === "payment" && Boolean(input.paidOn) && input.amountInMinorUnits !== null && Boolean(input.currency);
   const paymentKey = isPayment
@@ -394,29 +462,115 @@ export async function ingestEvidence(
     invoiceRef: input.invoiceRef?.slice(0, 120) ?? null,
     billingAccount: maskAccount(input.billingAccount),
     plan: input.plan?.slice(0, 120) ?? null,
+    recurringSignal: input.recurringSignal === true ? true : undefined,
     documentType: input.documentType ?? null,
     fieldsMeta: input.fieldsMeta,
   };
-  const inserted = await db.query<{ id: string }>(
-    `INSERT INTO detection_sources (
-       account_id, source_kind, document_id, email_account_id, external_message_id, line_item_key,
-       file_sha256, event_kind, merchant_key, account_key, invoice_ref, payment_key, extracted,
-       occurred_on, created_at
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-     RETURNING id`,
-    [
-      accountId, input.sourceKind, input.documentId ?? null, input.emailAccountId ?? null,
-      input.externalMessageId ?? null, lineItemKey, input.fileSha256 ?? null, input.eventKind,
-      merchantKey, accountKey, extracted.invoiceRef, paymentKey, JSON.stringify(extracted),
-      isPayment ? input.paidOn : null, now,
-    ],
-  );
-  const sourceId = inserted.rows[0].id;
+
+  // 2. Duplicate evidence: the same email line item or the same scanned file.
+  let sourceId: string;
+  let reEvaluatedFromPending = false;
+  if (input.sourceKind === "gmail") {
+    const existing = await db.query<{
+      id: string;
+      candidate_id: string | null;
+      subscription_id: string | null;
+      status: string;
+      parser_version: number;
+      candidate_state: string | null;
+      candidate_kind: string | null;
+    }>(
+      `SELECT d.id, d.candidate_id, d.subscription_id, d.status, d.parser_version,
+              c.state AS candidate_state, c.kind AS candidate_kind
+       FROM detection_sources d
+       LEFT JOIN subscription_candidates c
+         ON c.account_id = d.account_id AND c.id = d.candidate_id
+       WHERE d.account_id = $1 AND d.source_kind = 'gmail' AND d.email_account_id = $2
+         AND d.external_message_id = $3 AND d.line_item_key = $4`,
+      [accountId, input.emailAccountId, input.externalMessageId, lineItemKey],
+    );
+    if (existing.rowCount) {
+      const row = existing.rows[0];
+      if (row.parser_version >= GMAIL_RULES_VERSION) {
+        return { result: "duplicate", sourceId: row.id, candidateId: row.candidate_id, subscriptionId: row.subscription_id };
+      }
+      const canReevaluate =
+        row.subscription_id === null &&
+        row.status === "active" &&
+        (row.candidate_id === null || (row.candidate_state === "pending" && row.candidate_kind === "new"));
+      if (!canReevaluate) {
+        await db.query(
+          "UPDATE detection_sources SET parser_version = $3 WHERE account_id = $1 AND id = $2",
+          [accountId, row.id, GMAIL_RULES_VERSION],
+        );
+        return { result: "duplicate", sourceId: row.id, candidateId: row.candidate_id, subscriptionId: row.subscription_id };
+      }
+      // Re-evaluate a legacy v1 undecided Gmail source with the v2 parser and rules.
+      sourceId = row.id;
+      reEvaluatedFromPending = row.candidate_id !== null;
+      await db.query(
+        `UPDATE detection_sources
+         SET event_kind = $3, merchant_key = $4, account_key = $5, invoice_ref = $6,
+             payment_key = $7, extracted = $8, occurred_on = $9, candidate_id = NULL,
+             parser_version = $10
+         WHERE account_id = $1 AND id = $2`,
+        [
+          accountId, sourceId, input.eventKind, merchantKey, accountKey, extracted.invoiceRef,
+          paymentKey, JSON.stringify(extracted), isPayment ? input.paidOn : null, GMAIL_RULES_VERSION,
+        ],
+      );
+      if (row.candidate_id) {
+        await cleanupOrRecomputeCandidate(db, accountId, row.candidate_id, today, now);
+      }
+    } else {
+      const inserted = await db.query<{ id: string }>(
+        `INSERT INTO detection_sources (
+           account_id, source_kind, document_id, email_account_id, external_message_id, line_item_key,
+           file_sha256, event_kind, merchant_key, account_key, invoice_ref, payment_key, extracted,
+           occurred_on, parser_version, created_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+         RETURNING id`,
+        [
+          accountId, input.sourceKind, input.documentId ?? null, input.emailAccountId ?? null,
+          input.externalMessageId ?? null, lineItemKey, input.fileSha256 ?? null, input.eventKind,
+          merchantKey, accountKey, extracted.invoiceRef, paymentKey, JSON.stringify(extracted),
+          isPayment ? input.paidOn : null, GMAIL_RULES_VERSION, now,
+        ],
+      );
+      sourceId = inserted.rows[0].id;
+    }
+  } else {
+    const existing = await db.query<{ id: string; candidate_id: string | null; subscription_id: string | null }>(
+      `SELECT id, candidate_id, subscription_id FROM detection_sources
+       WHERE account_id = $1 AND source_kind = 'ocr' AND file_sha256 = $2`,
+      [accountId, input.fileSha256],
+    );
+    if (existing.rowCount) {
+      const row = existing.rows[0];
+      return { result: "duplicate", sourceId: row.id, candidateId: row.candidate_id, subscriptionId: row.subscription_id };
+    }
+    const inserted = await db.query<{ id: string }>(
+      `INSERT INTO detection_sources (
+         account_id, source_kind, document_id, email_account_id, external_message_id, line_item_key,
+         file_sha256, event_kind, merchant_key, account_key, invoice_ref, payment_key, extracted,
+         occurred_on, parser_version, created_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+       RETURNING id`,
+      [
+        accountId, input.sourceKind, input.documentId ?? null, input.emailAccountId ?? null,
+        input.externalMessageId ?? null, lineItemKey, input.fileSha256 ?? null, input.eventKind,
+        merchantKey, accountKey, extracted.invoiceRef, paymentKey, JSON.stringify(extracted),
+        isPayment ? input.paidOn : null, GMAIL_RULES_VERSION, now,
+      ],
+    );
+    sourceId = inserted.rows[0].id;
+  }
 
   // The same charge proven by another source (a receipt scan and its email) counts once.
+  let silentTwinId: string | null = null;
   if (paymentKey) {
-    const same = await db.query<{ status: string; candidate_id: string | null; subscription_id: string | null; payment_id: string | null }>(
-      `SELECT status, candidate_id, subscription_id, payment_id FROM detection_sources
+    const same = await db.query<{ id: string; status: string; candidate_id: string | null; subscription_id: string | null; payment_id: string | null }>(
+      `SELECT id, status, candidate_id, subscription_id, payment_id FROM detection_sources
        WHERE account_id = $1 AND merchant_key = $2 AND payment_key = $3 AND id <> $4
        ORDER BY created_at ASC LIMIT 1`,
       [accountId, merchantKey, paymentKey, sourceId],
@@ -427,16 +581,25 @@ export async function ingestEvidence(
         await db.query("UPDATE detection_sources SET status = $3 WHERE account_id = $1 AND id = $2", [accountId, sourceId, twin.status]);
         return { result: "suppressed", sourceId, candidateId: null, subscriptionId: null };
       }
-      await db.query(
-        `UPDATE detection_sources SET candidate_id = $3, subscription_id = $4, payment_id = $5
-         WHERE account_id = $1 AND id = $2`,
-        [accountId, sourceId, twin.candidate_id, twin.subscription_id, twin.payment_id],
-      );
-      if (twin.candidate_id) {
-        await recomputeCandidate(db, accountId, twin.candidate_id, today, now);
-        return { result: "candidate_updated", sourceId, candidateId: twin.candidate_id, subscriptionId: twin.subscription_id };
+      if (twin.candidate_id || twin.subscription_id) {
+        await db.query(
+          `UPDATE detection_sources SET candidate_id = $3, subscription_id = $4, payment_id = $5
+           WHERE account_id = $1 AND id = $2`,
+          [accountId, sourceId, twin.candidate_id, twin.subscription_id, twin.payment_id],
+        );
+        if (twin.candidate_id) {
+          await recomputeCandidate(db, accountId, twin.candidate_id, today, now);
+          return { result: "candidate_updated", sourceId, candidateId: twin.candidate_id, subscriptionId: twin.subscription_id };
+        }
+        return { result: "attached_to_subscription", sourceId, candidateId: null, subscriptionId: twin.subscription_id };
       }
-      return { result: "attached_to_subscription", sourceId, candidateId: null, subscriptionId: twin.subscription_id };
+      // Silent Gmail twin (not yet on a card or subscription):
+      // - another Gmail copy of the same charge stays silent without double-counting,
+      // - a user-submitted OCR scan still opens a card and links the silent twin to it.
+      if (input.sourceKind === "gmail") {
+        return { result: "evidence_stored", sourceId, candidateId: null, subscriptionId: null };
+      }
+      silentTwinId = twin.id;
     }
   }
 
@@ -453,16 +616,41 @@ export async function ingestEvidence(
 
   // 4–5. An open card for the same contract collects every billing period.
   const groupKey = candidateGroupKey({ merchantKey, accountKey, currency: input.currency });
-  const pending = await db.query<{ id: string }>(
-    `SELECT id FROM subscription_candidates
+  const pending = await db.query<{ id: string; amount_in_minor_units: number | null; cycle_source: string | null }>(
+    `SELECT id, amount_in_minor_units::float8 AS amount_in_minor_units, cycle_source
+     FROM subscription_candidates
      WHERE account_id = $1 AND group_key = $2 AND state = 'pending' AND kind = 'new'`,
     [accountId, groupKey],
   );
   if (pending.rowCount) {
-    const candidateId = pending.rows[0].id;
-    await db.query("UPDATE detection_sources SET candidate_id = $3 WHERE account_id = $1 AND id = $2", [accountId, sourceId, candidateId]);
-    await recomputeCandidate(db, accountId, candidateId, today, now);
-    return { result: "candidate_updated", sourceId, candidateId, subscriptionId: null };
+    const candidate = pending.rows[0];
+    let shouldAttachToPending = true;
+    if (input.sourceKind === "gmail" && !input.recurringSignal && candidate.amount_in_minor_units !== null) {
+      const { rows: existingSources } = await db.query<SourceRow>(
+        `SELECT id, source_kind, status, candidate_id, subscription_id, payment_id, payment_key,
+                occurred_on::text AS occurred_on, extracted, created_at
+         FROM detection_sources
+         WHERE account_id = $1 AND candidate_id = $2 AND status = 'active'`,
+        [accountId, candidate.id],
+      );
+      if (hasExplicitRecurringSource(existingSources)) {
+        const cardAmt = candidate.amount_in_minor_units;
+        if (
+          input.amountInMinorUnits === null ||
+          Math.abs(input.amountInMinorUnits - cardAmt) / cardAmt > 0.25
+        ) {
+          shouldAttachToPending = false;
+        }
+      }
+    }
+    if (shouldAttachToPending) {
+      await db.query("UPDATE detection_sources SET candidate_id = $3 WHERE account_id = $1 AND id = $2", [accountId, sourceId, candidate.id]);
+      if (silentTwinId) {
+        await db.query("UPDATE detection_sources SET candidate_id = $3 WHERE account_id = $1 AND id = $2", [accountId, silentTwinId, candidate.id]);
+      }
+      await recomputeCandidate(db, accountId, candidate.id, today, now);
+      return { result: "candidate_updated", sourceId, candidateId: candidate.id, subscriptionId: null };
+    }
   }
 
   const { rows: subs } = await db.query<MatchableSubscription & { amountInMinorUnits: number }>(
@@ -478,7 +666,7 @@ export async function ingestEvidence(
     locale,
   );
 
-  // 6. Renewals and price changes on an ACTIVE subscription.
+  // 6. Renewals and price changes on an ACTIVE subscription (works even without recurring wording).
   if ((match.type === "renewal" || match.type === "price_change") && isPayment && paymentKey) {
     const { paymentId } = await recordEvidencePayment(
       db,
@@ -492,6 +680,12 @@ export async function ingestEvidence(
       `UPDATE detection_sources SET subscription_id = $3, payment_id = $4 WHERE account_id = $1 AND id = $2`,
       [accountId, sourceId, match.subscriptionId, paymentId],
     );
+    if (silentTwinId) {
+      await db.query(
+        `UPDATE detection_sources SET subscription_id = $3, payment_id = $4 WHERE account_id = $1 AND id = $2`,
+        [accountId, silentTwinId, match.subscriptionId, paymentId],
+      );
+    }
     if (match.type === "renewal") {
       return { result: "renewal_recorded", sourceId, candidateId: null, subscriptionId: match.subscriptionId };
     }
@@ -524,12 +718,12 @@ export async function ingestEvidence(
       const created = await db.query<{ id: string }>(
         `INSERT INTO subscription_candidates (
            account_id, kind, group_key, merchant_key, account_key, previous_amount_in_minor_units,
-           match_subscription_id, match_reason, created_at, updated_at
-         ) VALUES ($1,'price_change',$2,$3,$4,$5,$6,$7,$8,$8) RETURNING id`,
+           match_subscription_id, match_reason, rules_version, created_at, updated_at
+         ) VALUES ($1,'price_change',$2,$3,$4,$5,$6,$7,$8,$9,$9) RETURNING id`,
         [accountId, priceGroup, merchantKey, accountKey, match.previousAmountInMinorUnits, match.subscriptionId,
           locale === "th"
             ? "มีการจ่ายรอบใหม่ของบิลนี้ในราคาที่เปลี่ยนไป"
-            : "A new payment for this subscription was charged at a different price.", now],
+            : "A new payment for this subscription was charged at a different price.", GMAIL_RULES_VERSION, now],
       );
       candidateId = created.rows[0].id;
     }
@@ -553,12 +747,45 @@ export async function ingestEvidence(
     return { result: "price_change", sourceId, candidateId, subscriptionId: match.subscriptionId };
   }
 
-  // 7. Anything else is a new card. A possible match is explained, never merged.
+  // 7. Gmail payments open a new review card only with recurring evidence (explicit wording
+  // or a repeating regular payment pattern) or when matching an already-tracked subscription.
+  // Receipts without enough evidence are kept silently so a later regular payment can promote them.
+  let attachSourceIds: string[] = [sourceId];
+  if (silentTwinId) attachSourceIds.push(silentTwinId);
+  if (input.sourceKind === "gmail" && !input.recurringSignal && match.type === "none") {
+    if (!isPayment || !input.currency) {
+      return { result: "evidence_stored", sourceId, candidateId: null, subscriptionId: null };
+    }
+    const { rows: unlinked } = await db.query<SourceRow>(
+      `SELECT id, source_kind, status, candidate_id, subscription_id, payment_id, payment_key,
+              occurred_on::text AS occurred_on, extracted, created_at
+       FROM detection_sources
+       WHERE account_id = $1 AND source_kind = 'gmail' AND status = 'active'
+         AND candidate_id IS NULL AND subscription_id IS NULL
+         AND merchant_key = $2 AND account_key = $3
+         AND extracted->>'currency' = $4
+       ORDER BY occurred_on ASC NULLS FIRST, created_at ASC`,
+      [accountId, merchantKey, accountKey, input.currency],
+    );
+    const pattern = detectRecurringPattern(deduplicatedPayments(unlinked));
+    if (!pattern) {
+      return { result: "evidence_stored", sourceId, candidateId: null, subscriptionId: null };
+    }
+    attachSourceIds = unlinked.map((s) => s.id);
+  }
+
+  // Anything else (user-submitted OCR scan, recurring Gmail payment, or ambiguous tracked match)
+  // opens a new pending card. If a pending card for this group already exists (e.g. a non-recurring
+  // receipt was skipped above while an explicit recurring card was open), leave it silent.
+  if (pending.rowCount) {
+    return { result: "evidence_stored", sourceId, candidateId: null, subscriptionId: null };
+  }
+
   const created = await db.query<{ id: string }>(
     `INSERT INTO subscription_candidates (
        account_id, kind, group_key, merchant_key, account_key, match_subscription_id, match_reason,
-       created_at, updated_at
-     ) VALUES ($1,'new',$2,$3,$4,$5,$6,$7,$7) RETURNING id`,
+       rules_version, created_at, updated_at
+     ) VALUES ($1,'new',$2,$3,$4,$5,$6,$7,$8,$8) RETURNING id`,
     [
       accountId, groupKey, merchantKey, accountKey,
       match.type === "none" ? null : match.subscriptionId,
@@ -569,13 +796,134 @@ export async function ingestEvidence(
           : locale === "th"
             ? "รายการจ่ายนี้ตรงกับบิลที่คุณติดตามอยู่แล้ว"
             : "This payment matches an existing subscription.",
+      GMAIL_RULES_VERSION,
       now,
     ],
   );
   const candidateId = created.rows[0].id;
-  await db.query("UPDATE detection_sources SET candidate_id = $3 WHERE account_id = $1 AND id = $2", [accountId, sourceId, candidateId]);
+  await db.query(
+    `UPDATE detection_sources SET candidate_id = $3
+     WHERE account_id = $1 AND id = ANY($2::uuid[])`,
+    [accountId, attachSourceIds, candidateId],
+  );
   await recomputeCandidate(db, accountId, candidateId, today, now);
-  return { result: "candidate_created", sourceId, candidateId, subscriptionId: null };
+  return {
+    result: reEvaluatedFromPending ? "candidate_updated" : "candidate_created",
+    sourceId,
+    candidateId,
+    subscriptionId: null,
+  };
+}
+
+async function cleanupOrRecomputeCandidate(
+  db: PoolClient,
+  accountId: string,
+  candidateId: string,
+  today: string,
+  now: Date,
+): Promise<void> {
+  const remaining = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM detection_sources
+     WHERE account_id = $1 AND candidate_id = $2 AND status = 'active'`,
+    [accountId, candidateId],
+  );
+  if (remaining.rows[0].n === 0) {
+    await db.query(
+      `DELETE FROM subscription_candidates
+       WHERE account_id = $1 AND id = $2 AND state = 'pending' AND kind = 'new'`,
+      [accountId, candidateId],
+    );
+  } else {
+    await recomputeCandidate(db, accountId, candidateId, today, now);
+  }
+}
+
+/**
+ * Re-evaluates legacy undecided Gmail-only pending cards created under older rules.
+ * Removes cards that have neither explicit recurring evidence nor a repeating pattern,
+ * detaching their sources silently (preserving parser_version so the next sync re-reads them).
+ * Never touches decided cards, OCR/forwarded receipt cards, price changes, matched cards,
+ * or cards that already have recurring evidence.
+ */
+export async function reconcileLegacyGmailCandidates(
+  db: PoolClient,
+  accountId: string,
+  now: Date,
+): Promise<number> {
+  await lockAccount(db, accountId);
+  const { rows: candidates } = await db.query<{
+    id: string;
+    match_subscription_id: string | null;
+  }>(
+    `SELECT id, match_subscription_id
+     FROM subscription_candidates
+     WHERE account_id = $1 AND state = 'pending' AND kind = 'new' AND rules_version < $2`,
+    [accountId, GMAIL_RULES_VERSION],
+  );
+  if (!candidates.length) return 0;
+
+  let removed = 0;
+  for (const cand of candidates) {
+    const { rows: sources } = await db.query<SourceRow>(
+      `SELECT id, source_kind, status, candidate_id, subscription_id, payment_id, payment_key,
+              occurred_on::text AS occurred_on, extracted, created_at
+       FROM detection_sources
+       WHERE account_id = $1 AND candidate_id = $2 AND status = 'active'
+       ORDER BY occurred_on ASC NULLS FIRST, created_at ASC`,
+      [accountId, cand.id],
+    );
+    const hasOcr = sources.some((s) => s.source_kind === "ocr");
+    const hasGmail = sources.some((s) => s.source_kind === "gmail");
+    const keep =
+      hasOcr ||
+      !hasGmail ||
+      cand.match_subscription_id !== null ||
+      hasExplicitRecurringSource(sources) ||
+      detectRecurringPattern(deduplicatedPayments(sources)) !== null;
+
+    if (keep) {
+      await db.query(
+        `UPDATE subscription_candidates SET rules_version = $3
+         WHERE account_id = $1 AND id = $2`,
+        [accountId, cand.id, GMAIL_RULES_VERSION],
+      );
+    } else {
+      await db.query(
+        `UPDATE detection_sources SET candidate_id = NULL
+         WHERE account_id = $1 AND candidate_id = $2`,
+        [accountId, cand.id],
+      );
+      await db.query(
+        `DELETE FROM subscription_candidates
+         WHERE account_id = $1 AND id = $2 AND state = 'pending' AND kind = 'new'`,
+        [accountId, cand.id],
+      );
+      removed += 1;
+    }
+  }
+
+  if (removed > 0) {
+    const remainingGmailPending = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n
+       FROM subscription_candidates c
+       WHERE c.account_id = $1 AND c.state = 'pending'
+         AND EXISTS (
+           SELECT 1 FROM detection_sources d
+           WHERE d.account_id = c.account_id AND d.candidate_id = c.id
+             AND d.source_kind = 'gmail' AND d.status = 'active'
+         )`,
+      [accountId],
+    );
+    if (remainingGmailPending.rows[0].n === 0) {
+      await db.query(
+        `DELETE FROM notifications
+         WHERE account_id = $1 AND kind = 'sync_summary' AND read_at IS NULL`,
+        [accountId],
+      );
+    }
+  }
+  void now;
+  return removed;
 }
 
 // ---------------------------------------------------------------------------
