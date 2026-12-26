@@ -10,7 +10,7 @@ import {
 } from "../../../../lib/feed-extract";
 import type { CatalogEntry } from "../../../../lib/feed-catalog";
 import { transaction } from "../shared";
-import type { FeedProviders, FetchedPage } from "./adapters";
+import { FeedModelError, type FeedModelFailure, type FeedProviders, type FetchedPage } from "./adapters";
 import { feedRunDate, type FeedConfig } from "./config";
 import { classifyLink } from "./sources";
 
@@ -38,6 +38,13 @@ type SourceRow = {
 
 type Counters = { searches: number; fetches: number; modelCalls: number; inputTokens: number; outputTokens: number; published: number; queued: number };
 const noCounters = (): Counters => ({ searches: 0, fetches: 0, modelCalls: 0, inputTokens: 0, outputTokens: 0, published: 0, queued: 0 });
+
+/** Shared by every service of one run: set once the provider refuses the model request. */
+type ModelState = { refused: boolean };
+
+const failureOf = (error: unknown): FeedModelFailure =>
+  error instanceof FeedModelError ? error.safe
+    : { reason: error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request_failed" };
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -81,6 +88,10 @@ class Run {
     private readonly pages: Map<string, FetchedPage>,
     private readonly now: Date,
     private readonly wait: (ms: number) => Promise<void>,
+    private readonly model: ModelState,
+    /** This service's share of the model calls left today. */
+    private readonly modelShare: number,
+    private readonly failed: (failure: FeedModelFailure) => void,
   ) {}
 
   private spend(kind: "searches" | "fetches" | "modelCalls", max: number): boolean {
@@ -93,10 +104,19 @@ class Run {
   /** Tries one step a few times. Returns null when it keeps failing or the daily limit is reached. */
   private async attempt<T>(kind: "searches" | "modelCalls", max: number, step: () => Promise<T>): Promise<T | null> {
     for (let attempt = 1; attempt <= this.config.maxAttempts; attempt += 1) {
+      const isModel = kind === "modelCalls";
+      if (isModel && (this.model.refused || this.used.modelCalls >= this.modelShare)) return null;
       if (!this.spend(kind, max)) return null;
       try {
         return await step();
-      } catch {
+      } catch (error) {
+        if (isModel) {
+          this.failed(failureOf(error));
+          if (error instanceof FeedModelError && error.permanent) {
+            this.model.refused = true;
+            return null;
+          }
+        }
         if (attempt < this.config.maxAttempts) await this.wait(500 * 2 ** attempt);
       }
     }
@@ -192,7 +212,7 @@ class Run {
       this.used.outputTokens += answer.outputTokens;
       const checked = answer.items.map((raw) =>
         validateItem(raw, { content: page.content, kind: source.kind, publisher: source.publisher, country: this.config.market }));
-      if (answer.items.length > 0 && checked.every((entry) => entry === null)) throw new Error("model_invalid_items");
+      if (answer.items.length > 0 && checked.every((entry) => entry === null)) throw new FeedModelError({ reason: "invalid_items" });
       return checked.filter((entry) => entry !== null);
     });
     if (!result) return false;
@@ -361,13 +381,17 @@ export async function runFeedDiscovery(
   const pages = new Map<string, FetchedPage>();
   const summary: FeedRunSummary = { runDate: date, services: [], searches: 0, fetches: 0, modelCalls: 0, inputTokens: 0, outputTokens: 0 };
 
-  for (const service of providers.services) {
+  const model: ModelState = { refused: false };
+  for (const [index, service] of providers.services.entries()) {
     const runId = await claimRun(pool, { date, market: config.market, service: service.key }, config, now);
     if (!runId) {
       summary.services.push({ service: service.key, status: "skipped", published: 0, queued: 0 });
       continue;
     }
-    const run = new Run(pool, providers, config, budget, pages, now, wait);
+    // What one service does not use stays for the ones after it.
+    const share = Math.ceil((config.maxModelCalls - budget.modelCalls) / (providers.services.length - index));
+    const run = new Run(pool, providers, config, budget, pages, now, wait, model, share,
+      (failure) => options.logger?.({ event: "feed_model_failed", service: service.key, ...failure }));
     let status: "succeeded" | "partial" | "failed" = "failed";
     let errorCode: string | null = null;
     try {

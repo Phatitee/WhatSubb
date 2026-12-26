@@ -642,7 +642,7 @@ interface OpenRouterResponse {
 }
 
 // Provider messages can echo request data. Log only fixed text from known diagnostics.
-const SAFE_OPENROUTER_MESSAGES = [
+export const SAFE_OPENROUTER_MESSAGES = [
   "No endpoints found that support the requested parameters.",
   "No endpoints found that match your data policy",
   "No endpoints found",

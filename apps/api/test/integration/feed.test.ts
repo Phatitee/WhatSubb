@@ -6,7 +6,7 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { FeedItemDetail, FeedPage, FeedPreferences, ScenarioResponse } from "../../../../lib/feed-view";
 import { createApi } from "../../src/api";
-import { feedProvidersFromEnv, pageText, PublicPageFetcher, robotsAllow, type FeedProviders } from "../../src/feed/adapters";
+import { feedProvidersFromEnv, OpenRouterFeedExtractor, pageText, PublicPageFetcher, robotsAllow, type FeedProviders } from "../../src/feed/adapters";
 import { FEED_DEFAULTS, feedConfigFromEnv } from "../../src/feed/config";
 import { runFeedDiscovery } from "../../src/feed/discovery";
 import { FixtureExtractor, FixtureFetcher, FIXTURE_REGISTRY } from "../../src/feed/fixtures";
@@ -130,9 +130,33 @@ describe("Feed", () => {
     });
 
     it("keeps to the daily limits", async () => {
-      const summary = await discover({}, { maxModelCalls: 2, maxFetches: 3 });
-      expect(summary.modelCalls).toBe(2);
+      const summary = await discover({}, { maxModelCalls: 1, maxFetches: 3 });
+      expect(summary.modelCalls).toBe(1);
       expect(summary.fetches).toBe(3);
+    });
+
+    it("stops calling a model that refuses the request, and logs why without page or provider text", async () => {
+      let calls = 0;
+      const logs: Record<string, unknown>[] = [];
+      const refusing = new OpenRouterFeedExtractor("synthetic-key", "synthetic-model", async () => {
+        calls += 1;
+        return Response.json({ error: { code: 404, message: "No endpoints found for synthetic-key" } }, { status: 404 });
+      });
+      const summary = await runFeedDiscovery(pool, providers({ extractor: refusing }), config, { now, wait: async () => {}, logger: (record) => logs.push(record) });
+      expect(calls).toBe(1);
+      expect(summary.modelCalls).toBe(1);
+      expect(summary.services.map((s) => s.status)).toEqual(["failed", "failed"]);
+      expect(logs.filter((l) => l.event === "feed_model_failed")).toEqual([
+        { event: "feed_model_failed", service: "streambox", reason: "http_error", status: 404, code: 404, detail: "No endpoints found" },
+      ]);
+      expect(JSON.stringify(logs)).not.toMatch(/synthetic-key|baht|https:/);
+    });
+
+    it("leaves every service its share of the model calls", async () => {
+      const summary = await discover({ extractor: { modelId: "down", extract: async () => { throw new Error("secret page text"); } } }, { maxModelCalls: 6 });
+      expect(summary.modelCalls).toBe(6);
+      const { rows } = await pool.query("SELECT service_key AS service, model_calls AS calls FROM feed_runs ORDER BY service_key");
+      expect(rows).toEqual([{ service: "streambox", calls: 3 }, { service: "tunely", calls: 3 }]);
     });
 
     it("row 32, 33: a price that is not on the page waits for a person, who can publish or reject it", async () => {

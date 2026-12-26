@@ -214,6 +214,9 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 <a id="gmail-skip-spam-2026-12-23"></a>
 **23 ธันวาคม 2026 · Gmail ไม่อ่านอีเมลในสแปมและถังขยะ (C-31)** เดิม sync รอบถัดไปใช้ `history.list` ซึ่งรวมอีเมลใหม่ในสแปมด้วย ตอนนี้ตรวจป้าย `SPAM`/`TRASH` ของอีเมลที่ดึงมาทุกเส้นทางก่อนแยกข้อความ และการค้นรอบแรกระบุ `includeSpamTrash=false` รายการที่ผู้ใช้มีอยู่แล้วไม่ถูกลบ อีเมลที่ย้ายออกจากสแปมภายหลังยังไม่ถูกเก็บใน sync รอบปกติ จะพบเมื่อขยายช่วงค้นจาก 90 เป็น 365 วันหรือเชื่อม Gmail ใหม่ ผ่าน: types, build, unit 333, BDD 52 scenarios และ integration ของ discovery กับ migrations (ไม่ได้ทดสอบกับ Gmail จริง)
 
+<a id="feed-model-routing-2026-12-26"></a>
+**26 ธันวาคม 2026 · Feed เรียกโมเดลไม่สำเร็จ (O-07)** งานประจำวันจบด้วย `no_source_read` ทั้ง 5 บริการ สาเหตุที่พบจากข้อมูลสาธารณะของ OpenRouter คือ Feed ยังส่ง `temperature` พร้อม `zdr` และ `require_parameters` ทั้งที่ endpoint แบบ ZDR ของ Gemini 3.5 Flash Lite ไม่รับค่านี้ (แบบเดียวกับ C-30) จึงตัดออก เพิ่ม log `feed_model_failed` ที่มีแต่ status, code และข้อความที่อยู่ในรายการอนุญาต หยุดเรียกโมเดลเมื่อคำขอถูกปฏิเสธถาวร และแบ่งโควตาเรียกโมเดลให้ทุกบริการ เทสต์ "keeps to the daily limits" ปรับ `maxModelCalls` จาก 2 เป็น 1 ผ่าน: types, unit 346, integration 164, BDD 52 ฉาก ยังไม่ได้เรียก OpenRouter จริง
+
 <a id="templates-payment-methods"></a>
 **26 ธันวาคม 2026 · แม่แบบบิล วิธีชำระ และยอดตามวิธีชำระ (C-06, C-07, C-26)** ทำบน `feature/whatsubb-templates-payment` จาก `develop` ที่ `dacc17c` เจ้าของโปรเจกต์อนุมัติแผนล่วงหน้าและให้ผู้ทำตัดสินใจจุดที่เหลือ ใช้ข้อมูลสังเคราะห์ทั้งหมด
 
