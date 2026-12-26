@@ -6,18 +6,31 @@ import {
 } from "@phosphor-icons/react";
 import { api, ApiError } from "../lib/tracker-api";
 import { rememberPendingNext, safeAppPath } from "../lib/app-actions";
+import { authCatalog } from "../lib/i18n/messages/auth";
+import { useCatalog, useLocale } from "../lib/i18n/react";
+import { GuestRedirect } from "./guest-redirect";
+import { LanguageSwitch } from "./language-switch";
+import { ActionLabel } from "./loading-ui";
+import { PulseBrand } from "./pulse-brand";
 
 /** Where to go after signing in: a safe page inside the app from `next`, or the Schedule. */
 function destinationAfterSignIn(): string {
   if (typeof window === "undefined") return "/app/";
   return safeAppPath(new URLSearchParams(window.location.search).get("next")) ?? "/app/";
 }
-import { GuestRedirect } from "./guest-redirect";
-import { ActionLabel } from "./loading-ui";
-import { PulseBrand } from "./pulse-brand";
 
 type AuthMode = "signin" | "signup" | "verify" | "forgot";
 type ForgotStep = "email" | "code" | "password";
+
+type AuthStatusKey =
+  | { kind: "sessionExpired" }
+  | { kind: "verificationSent"; email: string }
+  | { kind: "unverifiedSent" }
+  | { kind: "freshCodeSent" }
+  | { kind: "forgotSent" }
+  | { kind: "codeVerified" };
+
+type AuthErrorKey = keyof (typeof authCatalog)["en"]["errors"];
 
 function GoogleMark() {
   return (
@@ -50,7 +63,26 @@ function broadcastSession() {
   }
 }
 
+export function AuthPageShell({ initialMode = "signin" }: { initialMode?: AuthMode }) {
+  const t = useCatalog(authCatalog);
+  return (
+    <div className="pulse-app pulse-auth-page">
+      <a className="skip-link" href="#main">
+        {t.skipToSignIn}
+      </a>
+      <main id="main" className="pulse-auth-shell" tabIndex={-1}>
+        <AuthFlow initialMode={initialMode} />
+        <a className="pulse-auth-back" href="/">
+          {t.backToHome}
+        </a>
+      </main>
+    </div>
+  );
+}
+
 export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode }) {
+  const { locale } = useLocale();
+  const t = useCatalog(authCatalog);
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [forgotStep, setForgotStep] = useState<ForgotStep>("email");
   const [email, setEmail] = useState("");
@@ -59,8 +91,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
   const [resetCode, setResetCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
+  const [errorKey, setErrorKey] = useState<AuthErrorKey | null>(null);
+  const [statusKey, setStatusKey] = useState<AuthStatusKey | null>(null);
   const [signupConsent, setSignupConsent] = useState(false);
   const [verifyCode, setVerifyCode] = useState("");
   const [forgotCodeInput, setForgotCodeInput] = useState("");
@@ -68,6 +100,13 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
   const userTransitionedRef = useRef(false);
   const primaryInputRef = useRef<HTMLInputElement>(null);
   const busy = busyAction !== null;
+
+  const error = errorKey ? t.errors[errorKey] : "";
+  const status = statusKey
+    ? statusKey.kind === "verificationSent"
+      ? t.status.verificationSent(statusKey.email)
+      : t.status[statusKey.kind]
+    : "";
 
   useEffect(() => {
     if (!userTransitionedRef.current) return;
@@ -87,17 +126,17 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     }
     const reason = params.get("reason");
     if (reason === "expired") {
-      setStatus("Your session expired. Sign in again to continue.");
+      setStatusKey({ kind: "sessionExpired" });
     }
     const oauthError = params.get("error");
     if (oauthError === "google_cancelled") {
-      setError("Google sign-in was cancelled.");
+      setErrorKey("googleCancelled");
     } else if (oauthError === "google_unavailable") {
-      setError("Google sign-in is not available right now.");
+      setErrorKey("googleUnavailable");
     } else if (oauthError === "google_failed") {
-      setError("Google sign-in didn’t complete. Please try again.");
+      setErrorKey("googleFailed");
     } else if (oauthError === "consent_required") {
-      setError("Accept the Terms of Service and Privacy Policy before continuing with Google.");
+      setErrorKey("consentRequired");
     }
   }, []);
 
@@ -108,9 +147,9 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     setShowPassword(false);
     setVerifyCode("");
     setForgotCodeInput("");
-    setError("");
+    setErrorKey(null);
     setPendingExpired(false);
-    if (!keepMessage) setStatus("");
+    if (!keepMessage) setStatusKey(null);
     const params = new URLSearchParams();
     if (next !== "signin") params.set("mode", next);
     const keep = safeAppPath(new URLSearchParams(window.location.search).get("next"));
@@ -128,8 +167,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     const password = String(data.get("password") ?? "");
     inFlightRef.current = true;
     setBusyAction("signin");
-    setError("");
-    setStatus("");
+    setErrorKey(null);
+    setStatusKey(null);
     try {
       await api("/auth/login", "POST", { email: enteredEmail, password });
       broadcastSession();
@@ -143,14 +182,14 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
       ) {
         setEmail(enteredEmail);
         setEmailLocked(true);
-        setStatus("Your email isn’t verified yet. We sent a fresh 6-digit code to your inbox.");
+        setStatusKey({ kind: "unverifiedSent" });
         switchMode("verify", true);
       } else if (e instanceof ApiError && e.status === 429) {
-        setError("Too many sign-in attempts. Wait 15 minutes and try again.");
+        setErrorKey("tooManySignin");
       } else if (e instanceof ApiError && e.status === 401) {
-        setError("Incorrect email or password.");
+        setErrorKey("invalidCredentials");
       } else {
-        setError("Couldn’t sign in. Please try again.");
+        setErrorKey("signinFailed");
       }
     } finally {
       inFlightRef.current = false;
@@ -167,39 +206,40 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     const password = String(data.get("password") ?? "");
     const consent = data.get("consent") === "on";
     if (!name) {
-      setError("Enter your display name.");
+      setErrorKey("enterName");
       return;
     }
     if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
+      setErrorKey("passwordTooShort");
       return;
     }
     if (!consent) {
-      setError("Accept the Terms of Service and Privacy Policy to continue.");
+      setErrorKey("acceptConsent");
       return;
     }
     inFlightRef.current = true;
     setBusyAction("signup");
-    setError("");
-    setStatus("");
+    setErrorKey(null);
+    setStatusKey(null);
     try {
       await api("/auth/signup", "POST", {
         name,
         email: enteredEmail,
         password,
         consent: true,
+        locale,
       });
       setEmail(enteredEmail);
       setEmailLocked(true);
-      setStatus(`We sent a 6-digit verification code to ${enteredEmail}.`);
+      setStatusKey({ kind: "verificationSent", email: enteredEmail });
       switchMode("verify", true);
     } catch (e) {
       if (e instanceof ApiError && e.status === 429) {
-        setError("Too many requests. Please wait a moment and try again.");
+        setErrorKey("tooManyRequests");
       } else if (e instanceof ApiError && e.status === 400) {
-        setError("Check your details and try again.");
+        setErrorKey("checkDetails");
       } else {
-        setError("Couldn’t create your account. Please try again.");
+        setErrorKey("signupFailed");
       }
     } finally {
       inFlightRef.current = false;
@@ -213,9 +253,9 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
       e.status === 401 &&
       e.code === "pending_expired"
     ) {
-      setStatus("");
+      setStatusKey(null);
       setPendingExpired(true);
-      setError("Verification window expired. Sign in or sign up again to get a new code.");
+      setErrorKey("pendingExpired");
       return true;
     }
     return false;
@@ -228,7 +268,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     const code = verifyCode.trim();
     inFlightRef.current = true;
     setBusyAction("verify");
-    setError("");
+    setErrorKey(null);
     try {
       await api("/auth/verify-email", "POST", { email: targetEmail, code });
       broadcastSession();
@@ -238,11 +278,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
       if (isPendingExpired(e)) {
         return;
       } else if (e instanceof ApiError && e.status === 429) {
-        setError("Too many attempts. Please wait a moment and try again.");
+        setErrorKey("tooManyAttempts");
       } else if (e instanceof ApiError && e.status === 401) {
-        setError("That code is invalid or expired. Check it or request a new one.");
+        setErrorKey("invalidCode");
       } else {
-        setError("Couldn’t verify your email. Please try again.");
+        setErrorKey("verifyFailed");
       }
     } finally {
       inFlightRef.current = false;
@@ -254,23 +294,23 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     if (inFlightRef.current) return;
     const targetEmail = email.trim().toLowerCase();
     if (!targetEmail) {
-      setError("Enter your email before requesting a new code.");
+      setErrorKey("enterEmailFirst");
       return;
     }
     inFlightRef.current = true;
     setBusyAction("resend");
-    setError("");
-    setStatus("");
+    setErrorKey(null);
+    setStatusKey(null);
     try {
-      await api("/auth/resend-verification", "POST", { email: targetEmail });
-      setStatus("We sent a fresh 6-digit code to your inbox.");
+      await api("/auth/resend-verification", "POST", { email: targetEmail, locale });
+      setStatusKey({ kind: "freshCodeSent" });
     } catch (e) {
       if (isPendingExpired(e)) {
         return;
       } else if (e instanceof ApiError && e.status === 429) {
-        setError("Too many code requests. Please wait a moment.");
+        setErrorKey("tooManyCodeRequests");
       } else {
-        setError("Couldn’t send a new code. Please try again.");
+        setErrorKey("resendFailed");
       }
     } finally {
       inFlightRef.current = false;
@@ -285,21 +325,21 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     const enteredEmail = String(data.get("email") ?? "").trim().toLowerCase();
     inFlightRef.current = true;
     setBusyAction("forgot-email");
-    setError("");
-    setStatus("");
+    setErrorKey(null);
+    setStatusKey(null);
     try {
-      await api("/auth/forgot-password", "POST", { email: enteredEmail });
+      await api("/auth/forgot-password", "POST", { email: enteredEmail, locale });
       userTransitionedRef.current = true;
       setEmail(enteredEmail);
       setResetCode("");
       setForgotCodeInput("");
       setForgotStep("code");
-      setStatus("If an account exists for that email, we sent a 6-digit code.");
+      setStatusKey({ kind: "forgotSent" });
     } catch (e) {
       if (e instanceof ApiError && e.status === 429) {
-        setError("Too many requests. Please wait a moment and try again.");
+        setErrorKey("tooManyRequests");
       } else {
-        setError("Couldn’t send a reset code. Please try again.");
+        setErrorKey("forgotSendFailed");
       }
     } finally {
       inFlightRef.current = false;
@@ -313,21 +353,21 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     const code = forgotCodeInput.trim();
     inFlightRef.current = true;
     setBusyAction("forgot-code");
-    setError("");
+    setErrorKey(null);
     try {
       await api("/auth/verify-reset-code", "POST", { email, code });
       userTransitionedRef.current = true;
       setResetCode(code);
       setShowPassword(false);
       setForgotStep("password");
-      setStatus("Code verified. Choose a new password to sign in.");
+      setStatusKey({ kind: "codeVerified" });
     } catch (e) {
       if (e instanceof ApiError && e.status === 429) {
-        setError("Too many attempts. Please wait a moment and try again.");
+        setErrorKey("tooManyAttempts");
       } else if (e instanceof ApiError && e.status === 401) {
-        setError("That code is invalid or expired. Check it or request a new one.");
+        setErrorKey("invalidCode");
       } else {
-        setError("Couldn’t check your code. Please try again.");
+        setErrorKey("checkCodeFailed");
       }
     } finally {
       inFlightRef.current = false;
@@ -341,12 +381,12 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     const data = new FormData(event.currentTarget);
     const password = String(data.get("password") ?? "");
     if (password.length < 8) {
-      setError("Password must be at least 8 characters.");
+      setErrorKey("passwordTooShort");
       return;
     }
     inFlightRef.current = true;
     setBusyAction("forgot-reset");
-    setError("");
+    setErrorKey(null);
     try {
       await api("/auth/reset-password", "POST", {
         email,
@@ -360,11 +400,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
       if (e instanceof ApiError && e.status === 401) {
         userTransitionedRef.current = true;
         setForgotStep("code");
-        setError("Code expired or already used. Request a new code.");
+        setErrorKey("resetCodeExpired");
       } else if (e instanceof ApiError && e.status === 429) {
-        setError("Too many attempts. Please wait a moment and try again.");
+        setErrorKey("tooManyAttempts");
       } else {
-        setError("Couldn’t save your new password. Please try again.");
+        setErrorKey("savePasswordFailed");
       }
     } finally {
       inFlightRef.current = false;
@@ -377,14 +417,15 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
       <GuestRedirect />
       <div className="pulse-auth-card">
         <div className="pulse-auth-brand">
-          <PulseBrand href="/" label="WhatSubb home" />
+          <PulseBrand href="/" label={t.homeLabel} />
+          <LanguageSwitch variant="compact" />
         </div>
 
         {mode === "signin" && (
           <>
             <header key="signin" className="pulse-auth-heading pulse-auth-step-enter">
-              <h1>Know every bill before it hits</h1>
-              <p>Sign in with your email or Google. Syncs across mobile and desktop.</p>
+              <h1>{t.signinTitle}</h1>
+              <p>{t.signinSubtitle}</p>
             </header>
             {status && (
               <p role="status" className="pulse-banner pulse-banner-notice">
@@ -402,14 +443,14 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
               onClick={() => rememberPendingNext(destinationAfterSignIn())}
             >
               <GoogleMark />
-              Continue with Google
+              {t.continueWithGoogle}
             </a>
             <div className="pulse-divider-or" role="separator">
-              <span>or sign in with email</span>
+              <span>{t.orSignInEmail}</span>
             </div>
             <form className="pulse-auth-form" onSubmit={handleSignIn}>
               <div className="pulse-field">
-                <label htmlFor="signin-email">Email address</label>
+                <label htmlFor="signin-email">{t.emailLabel}</label>
                 <input
                   ref={primaryInputRef}
                   id="signin-email"
@@ -417,13 +458,13 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                   name="email"
                   type="email"
                   autoComplete="email"
-                  placeholder="you@example.com"
+                  placeholder={t.emailPlaceholder}
                   defaultValue={email}
                   required
                 />
               </div>
               <div className="pulse-field">
-                <label htmlFor="signin-password">Password</label>
+                <label htmlFor="signin-password">{t.passwordLabel}</label>
                 <div className="pulse-password-wrap">
                   <input
                     id="signin-password"
@@ -436,7 +477,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                   <button
                     type="button"
                     className="pulse-password-toggle"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-label={showPassword ? t.hidePassword : t.showPassword}
                     aria-pressed={showPassword}
                     onClick={() => setShowPassword((value) => !value)}
                   >
@@ -453,7 +494,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                 className="pulse-btn pulse-btn-accent pulse-btn-full"
                 disabled={busy}
               >
-                <ActionLabel idle="Sign in" busy="Signing in…" isBusy={busyAction === "signin"} />
+                <ActionLabel
+                  idle={t.signIn}
+                  busy={t.signingIn}
+                  isBusy={busyAction === "signin"}
+                />
               </button>
             </form>
             <div className="pulse-auth-links">
@@ -462,16 +507,16 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                 className="pulse-text-link"
                 onClick={() => switchMode("forgot")}
               >
-                Forgot password?
+                {t.forgotPassword}
               </button>
               <p style={{ margin: 0 }}>
-                New to WhatSubb?{" "}
+                {t.newToWhatSubb}{" "}
                 <button
                   type="button"
                   className="pulse-text-link"
                   onClick={() => switchMode("signup")}
                 >
-                  Create account
+                  {t.createAccount}
                 </button>
               </p>
             </div>
@@ -481,8 +526,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
         {mode === "signup" && (
           <>
             <header key="signup" className="pulse-auth-heading pulse-auth-step-enter">
-              <h1>Create your account</h1>
-              <p>Track recurring bills, free trials, and monthly averages in one place.</p>
+              <h1>{t.signupTitle}</h1>
+              <p>{t.signupSubtitle}</p>
             </header>
             {status && (
               <p role="status" className="pulse-banner pulse-banner-notice">
@@ -496,7 +541,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
             )}
             <form className="pulse-auth-form" onSubmit={handleSignUp}>
               <div className="pulse-field">
-                <label htmlFor="signup-name">Display name</label>
+                <label htmlFor="signup-name">{t.nameLabel}</label>
                 <input
                   ref={primaryInputRef}
                   id="signup-name"
@@ -504,26 +549,26 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                   name="name"
                   type="text"
                   autoComplete="name"
-                  placeholder="Your name"
+                  placeholder={t.namePlaceholder}
                   maxLength={120}
                   required
                 />
               </div>
               <div className="pulse-field">
-                <label htmlFor="signup-email">Email address</label>
+                <label htmlFor="signup-email">{t.emailLabel}</label>
                 <input
                   id="signup-email"
                   className="pulse-input"
                   name="email"
                   type="email"
                   autoComplete="email"
-                  placeholder="you@example.com"
+                  placeholder={t.emailPlaceholder}
                   defaultValue={email}
                   required
                 />
               </div>
               <div className="pulse-field">
-                <label htmlFor="signup-password">Password</label>
+                <label htmlFor="signup-password">{t.passwordLabel}</label>
                 <div className="pulse-password-wrap">
                   <input
                     id="signup-password"
@@ -538,7 +583,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                   <button
                     type="button"
                     className="pulse-password-toggle"
-                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-label={showPassword ? t.hidePassword : t.showPassword}
                     aria-pressed={showPassword}
                     onClick={() => setShowPassword((value) => !value)}
                   >
@@ -549,7 +594,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                     )}
                   </button>
                 </div>
-                <small className="pulse-field-hint">At least 8 characters</small>
+                <small className="pulse-field-hint">{t.passwordHint}</small>
               </div>
               <label className="pulse-consent-row">
                 <input
@@ -560,13 +605,13 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                   onChange={(e) => setSignupConsent(e.target.checked)}
                 />
                 <span>
-                  I agree to the{" "}
+                  {t.consentBefore}
                   <a href="/terms/" target="_blank" rel="noopener noreferrer">
-                    Terms of Service
-                  </a>{" "}
-                  and{" "}
+                    {t.terms}
+                  </a>
+                  {t.consentAnd}
                   <a href="/privacy/" target="_blank" rel="noopener noreferrer">
-                    Privacy Policy
+                    {t.privacy}
                   </a>
                 </span>
               </label>
@@ -576,14 +621,14 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                 disabled={busy}
               >
                 <ActionLabel
-                  idle="Create account"
-                  busy="Creating…"
+                  idle={t.createAccount}
+                  busy={t.creatingAccount}
                   isBusy={busyAction === "signup"}
                 />
               </button>
             </form>
             <div className="pulse-divider-or" role="separator">
-              <span>or</span>
+              <span>{t.or}</span>
             </div>
             <button
               type="button"
@@ -595,17 +640,17 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
               }}
             >
               <GoogleMark />
-              Sign up with Google
+              {t.signUpWithGoogle}
             </button>
             <div className="pulse-auth-links">
               <p style={{ margin: 0 }}>
-                Already have an account?{" "}
+                {t.alreadyHaveAccount}{" "}
                 <button
                   type="button"
                   className="pulse-text-link"
                   onClick={() => switchMode("signin")}
                 >
-                  Sign in
+                  {t.signIn}
                 </button>
               </p>
             </div>
@@ -615,10 +660,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
         {mode === "verify" && (
           <>
             <header key="verify" className="pulse-auth-heading pulse-auth-step-enter">
-              <h1>Verify your email</h1>
+              <h1>{t.verifyTitle}</h1>
               <p>
-                Enter the 6-digit code sent to{" "}
-                <strong>{emailLocked ? email : "your email"}</strong> within 10 minutes.
+                {t.verifyLeadBefore}
+                <strong>{emailLocked ? email : t.verifyLeadFallback}</strong>
+                {t.verifyLeadAfter}
               </p>
             </header>
             {status && (
@@ -634,7 +680,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
             <form className="pulse-auth-form" onSubmit={handleVerifyEmail}>
               {!emailLocked && (
                 <div className="pulse-field">
-                  <label htmlFor="verify-email">Email address</label>
+                  <label htmlFor="verify-email">{t.emailLabel}</label>
                   <input
                     id="verify-email"
                     className="pulse-input"
@@ -648,7 +694,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                 </div>
               )}
               <div className="pulse-field">
-                <label htmlFor="verify-code">6-digit verification code</label>
+                <label htmlFor="verify-code">{t.codeLabel}</label>
                 <input
                   ref={primaryInputRef}
                   id="verify-code"
@@ -670,8 +716,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                 disabled={busy}
               >
                 <ActionLabel
-                  idle="Verify and sign in"
-                  busy="Verifying…"
+                  idle={t.verifyAndSignIn}
+                  busy={t.verifying}
                   isBusy={busyAction === "verify"}
                 />
               </button>
@@ -684,14 +730,14 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                     className="pulse-text-link"
                     onClick={() => switchMode("signin")}
                   >
-                    Sign in
+                    {t.signIn}
                   </button>
                   <button
                     type="button"
                     className="pulse-text-link"
                     onClick={() => switchMode("signup")}
                   >
-                    Create account
+                    {t.createAccount}
                   </button>
                 </>
               ) : (
@@ -703,8 +749,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                     onClick={() => void handleResendVerify()}
                   >
                     <ActionLabel
-                      idle="Resend code"
-                      busy="Sending…"
+                      idle={t.resendCode}
+                      busy={t.sending}
                       isBusy={busyAction === "resend"}
                     />
                   </button>
@@ -713,7 +759,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                     className="pulse-text-link"
                     onClick={() => switchMode("signin")}
                   >
-                    Back to sign in
+                    {t.backToSignIn}
                   </button>
                 </>
               )}
@@ -728,20 +774,22 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
               className="pulse-auth-heading pulse-auth-step-enter"
             >
               <span className="pulse-auth-step">
-                Step {forgotStep === "email" ? 1 : forgotStep === "code" ? 2 : 3} of 3
+                {t.forgotStep(forgotStep === "email" ? 1 : forgotStep === "code" ? 2 : 3)}
               </span>
-              <h1>Reset your password</h1>
-              {forgotStep === "email" && (
-                <p>Enter your email address and we’ll send a 6-digit verification code.</p>
-              )}
+              <h1>{t.forgotTitle}</h1>
+              {forgotStep === "email" && <p>{t.forgotEmailLead}</p>}
               {forgotStep === "code" && (
                 <p>
-                  Enter the 6-digit code sent to <strong>{email}</strong>.
+                  {t.forgotCodeLead}{" "}
+                  <strong>{email}</strong>
+                  {locale === "en" ? "." : ""}
                 </p>
               )}
               {forgotStep === "password" && (
                 <p>
-                  Choose a new password for <strong>{email}</strong>. Other signed-in devices will be signed out.
+                  {t.forgotPasswordLeadBefore}
+                  <strong>{email}</strong>
+                  {t.forgotPasswordLeadAfter}
                 </p>
               )}
             </header>
@@ -759,7 +807,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
             {forgotStep === "email" && (
               <form className="pulse-auth-form" onSubmit={handleForgotEmail}>
                 <div className="pulse-field">
-                  <label htmlFor="forgot-email">Email address</label>
+                  <label htmlFor="forgot-email">{t.emailLabel}</label>
                   <input
                     ref={primaryInputRef}
                     id="forgot-email"
@@ -777,8 +825,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                   disabled={busy}
                 >
                   <ActionLabel
-                    idle="Send 6-digit code"
-                    busy="Sending…"
+                    idle={t.sendCode}
+                    busy={t.sending}
                     isBusy={busyAction === "forgot-email"}
                   />
                 </button>
@@ -788,7 +836,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
             {forgotStep === "code" && (
               <form className="pulse-auth-form" onSubmit={handleForgotCode}>
                 <div className="pulse-field">
-                  <label htmlFor="forgot-code">6-digit verification code</label>
+                  <label htmlFor="forgot-code">{t.codeLabel}</label>
                   <input
                     ref={primaryInputRef}
                     id="forgot-code"
@@ -812,8 +860,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                   disabled={busy}
                 >
                   <ActionLabel
-                    idle="Continue"
-                    busy="Checking…"
+                    idle={t.continueBtn}
+                    busy={t.checking}
                     isBusy={busyAction === "forgot-code"}
                   />
                 </button>
@@ -824,11 +872,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                   onClick={() => {
                     userTransitionedRef.current = true;
                     setForgotStep("email");
-                    setError("");
-                    setStatus("");
+                    setErrorKey(null);
+                    setStatusKey(null);
                   }}
                 >
-                  Change email or resend
+                  {t.changeEmailOrResend}
                 </button>
               </form>
             )}
@@ -836,7 +884,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
             {forgotStep === "password" && (
               <form className="pulse-auth-form" onSubmit={handleForgotReset}>
                 <div className="pulse-field">
-                  <label htmlFor="reset-password">New password</label>
+                  <label htmlFor="reset-password">{t.newPasswordLabel}</label>
                   <div className="pulse-password-wrap">
                     <input
                       ref={primaryInputRef}
@@ -852,7 +900,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                     <button
                       type="button"
                       className="pulse-password-toggle"
-                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      aria-label={showPassword ? t.hidePassword : t.showPassword}
                       aria-pressed={showPassword}
                       onClick={() => setShowPassword((value) => !value)}
                     >
@@ -863,7 +911,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                       )}
                     </button>
                   </div>
-                  <small className="pulse-field-hint">At least 8 characters</small>
+                  <small className="pulse-field-hint">{t.passwordHint}</small>
                 </div>
                 <button
                   type="submit"
@@ -871,8 +919,8 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                   disabled={busy}
                 >
                   <ActionLabel
-                    idle="Save new password and sign in"
-                    busy="Saving…"
+                    idle={t.savePasswordAndSignIn}
+                    busy={t.saving}
                     isBusy={busyAction === "forgot-reset"}
                   />
                 </button>
@@ -885,7 +933,7 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
                 className="pulse-text-link"
                 onClick={() => switchMode("signin")}
               >
-                Back to sign in
+                {t.backToSignIn}
               </button>
             </div>
           </>
