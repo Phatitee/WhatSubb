@@ -23,6 +23,8 @@ import { currentLocation, loginUrl } from "../lib/app-actions";
 import { BILLS_CHANGED_EVENT } from "../lib/review-api";
 import { getCachedAccountBills } from "../lib/session-cache";
 import type { AccountProfile } from "../lib/tracker-api";
+import { billsCatalog } from "../lib/i18n/messages/bills";
+import { useCatalog, useMessages } from "../lib/i18n/react";
 import {
   AddFlowContext,
   type AddFlowContextValue,
@@ -85,6 +87,7 @@ export function AddFlowProvider({
   pathname: string | null;
   children: ReactNode;
 }) {
+  const flowT = useCatalog(billsCatalog).addFlow;
   const [state, setState] = useState<FlowState>(CLOSED);
   const [pageAdapters, setPageAdapters] = useState<ReadonlyArray<[symbol, ManualFormAdapter]>>([]);
   const [dirty, setDirty] = useState(false);
@@ -229,9 +232,9 @@ export function AddFlowProvider({
 
   /** X, Escape, the backdrop and the form's Cancel: asks first when a manual draft changed. */
   const requestClose = useCallback(() => {
-    if (adapterRef.current.open && dirty && !window.confirm(DISCARD_MESSAGE)) return;
+    if (adapterRef.current.open && dirty && !window.confirm(flowT.discardConfirm)) return;
     close();
-  }, [dirty, close]);
+  }, [dirty, close, flowT.discardConfirm]);
 
   const openChooser = useCallback((opener?: HTMLElement | null) => {
     if (!account) return;
@@ -450,6 +453,8 @@ function AddBillOverlay({
   onFinish: (message?: string) => void;
   onOpenPendingReview: () => void;
 }) {
+  const common = useMessages();
+  const flowT = useCatalog(billsCatalog).addFlow;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
@@ -513,6 +518,25 @@ function AddBillOverlay({
   }
 
   const showBack = state.step !== "choose" && state.mode !== "edit";
+  const currentTitle =
+    state.step === "choose"
+      ? flowT.addBillTitle
+      : state.step === "manual"
+        ? state.mode === "edit"
+          ? flowT.editBillTitle
+          : flowT.addManuallyTitle
+        : state.step === "scan"
+          ? flowT.scanTitle
+          : state.step === "gmail"
+            ? flowT.gmailTitle
+            : flowT.reviewTitle;
+
+  const choiceText = (step: "manual" | "scan" | "gmail") =>
+    step === "manual"
+      ? { title: flowT.addManuallyTitle, description: flowT.addManuallyDesc }
+      : step === "scan"
+        ? { title: flowT.scanTitle, description: flowT.scanDesc }
+        : { title: flowT.gmailTitle, description: flowT.gmailDesc };
 
   return (
     <dialog
@@ -534,25 +558,26 @@ function AddBillOverlay({
       <div className="pulse-flow-sheet">
         <div className="pulse-flow-bar">
           {showBack ? (
-            <button type="button" className="pulse-btn-icon" aria-label="Back" onClick={goBack}>
+            <button type="button" className="pulse-btn-icon" aria-label={common.actions.back} onClick={goBack}>
               <ArrowLeftIcon size={18} aria-hidden="true" />
             </button>
           ) : (
             <span className="pulse-flow-bar-spacer" aria-hidden="true" />
           )}
           <h2 id={titleId} ref={titleRef} tabIndex={-1} className="pulse-flow-title">
-            {stepTitle(state)}
+            {currentTitle}
           </h2>
-          <button type="button" className="pulse-btn-icon" aria-label="Close" onClick={onRequestClose}>
+          <button type="button" className="pulse-btn-icon" aria-label={common.actions.close} onClick={onRequestClose}>
             <XIcon size={18} aria-hidden="true" />
           </button>
         </div>
 
         <div className="pulse-flow-body">
           {state.step === "choose" && (
-            <ul className="pulse-flow-choices" aria-label="Ways to add a bill">
+            <ul className="pulse-flow-choices" aria-label={flowT.waysToAddAria}>
               {CHOICES.map((choice) => {
                 const ChoiceIcon = choice.icon;
+                const copy = choiceText(choice.step);
                 const hasDraft = choice.step === "manual" && adapter.open && !adapter.editing;
                 return (
                   <li key={choice.step}>
@@ -561,9 +586,9 @@ function AddBillOverlay({
                         <ChoiceIcon size={22} weight="bold" />
                       </span>
                       <span className="pulse-flow-choice-text">
-                        <span className="pulse-flow-choice-title">{choice.title}</span>
+                        <span className="pulse-flow-choice-title">{copy.title}</span>
                         <span className="pulse-flow-choice-desc">
-                          {hasDraft ? "Continue your draft." : choice.description}
+                          {hasDraft ? flowT.continueDraft : copy.description}
                         </span>
                       </span>
                       <CaretRightIcon size={18} weight="bold" className="pulse-flow-choice-chevron" aria-hidden="true" />
@@ -614,7 +639,7 @@ function AddBillOverlay({
           {state.step === "review" && state.candidateId && (
             <CandidateReview
               candidateId={state.candidateId}
-              backLabel="Back to receipts"
+              backLabel={flowT.backToReceipts}
               showBack={false}
               onBack={goBack}
               onDone={(message) => onFinish(message)}
@@ -625,7 +650,7 @@ function AddBillOverlay({
       {state.step === "choose" && (
         // Drawn over the dock's + while the phone menu is open, in its open state, so tapping
         // the same spot closes the menu. Hidden wherever the chooser is not anchored to the dock.
-        <button type="button" className="pulse-flow-dock-close" aria-label="Close" onClick={onRequestClose}>
+        <button type="button" className="pulse-flow-dock-close" aria-label={common.actions.close} onClick={onRequestClose}>
           <PlusIcon size={26} weight="bold" aria-hidden="true" />
         </button>
       )}

@@ -9,6 +9,8 @@ import {
   type ReactNode,
 } from "react";
 import { CaretDownIcon, CheckIcon } from "@phosphor-icons/react";
+import { billsCatalog } from "../lib/i18n/messages/bills";
+import { useCatalog } from "../lib/i18n/react";
 
 export type PickerOption = { key: string; label: string; icon?: ReactNode; count?: number };
 
@@ -47,6 +49,7 @@ export function OptionPicker({
   /** A short note under the list, such as a failed load with its retry. */
   footer?: ReactNode;
 }) {
+  const spacesT = useCatalog(billsCatalog).spaces;
   const ids = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -213,7 +216,7 @@ export function OptionPicker({
             className="pulse-space-list"
             onKeyDown={onListKey}
           >
-            {visible.length === 0 && <li className="pulse-space-empty">Nothing matches.</li>}
+            {visible.length === 0 && <li className="pulse-space-empty">{spacesT.nothingMatches}</li>}
             {visible.map((option, index) => (
               <li
                 key={option.key}

@@ -16,12 +16,13 @@ import {
   VEHICLE_MAKE_MODEL_MAX,
   VEHICLE_NAME_MAX,
   VEHICLE_REGISTRATION_MAX,
-  VEHICLE_RENEWAL_SHORT_LABELS,
   vehicleSummary,
   type Vehicle,
   type VehicleSummary,
 } from "../lib/vehicles";
 import { SPACE_NAME_MAX, billsInSpace, cleanSpaceName, type BillSpace, type Space } from "../lib/spaces";
+import { billsCatalog } from "../lib/i18n/messages/bills";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
 import { spacesApi } from "../lib/spaces-api";
 import { vehiclesApi } from "../lib/vehicles-api";
 import { billDate, billMoney } from "./bill-dashboard";
@@ -56,10 +57,12 @@ export function SpacePicker({
   onChange: (space: Space) => void;
   onManage: (trigger: HTMLButtonElement | null) => void;
 }) {
+  const common = useMessages();
+  const t = useCatalog(billsCatalog).spaces;
   const choices: { space: Space; label: string; icon: ReactNode }[] = [
-    { space: { kind: "all" }, label: "All Bills", icon: <ListBulletsIcon size={16} aria-hidden="true" /> },
-    { space: { kind: "vehicles" }, label: "Vehicles", icon: <CarProfileIcon size={16} aria-hidden="true" /> },
-    { space: { kind: "home" }, label: "Home", icon: <HouseIcon size={16} aria-hidden="true" /> },
+    { space: { kind: "all" }, label: t.allBills, icon: <ListBulletsIcon size={16} aria-hidden="true" /> },
+    { space: { kind: "vehicles" }, label: t.vehicles, icon: <CarProfileIcon size={16} aria-hidden="true" /> },
+    { space: { kind: "home" }, label: t.home, icon: <HouseIcon size={16} aria-hidden="true" /> },
     ...(spaces ?? []).map((s) => ({
       space: { kind: "custom" as const, spaceId: s.id },
       label: s.name,
@@ -71,9 +74,9 @@ export function SpacePicker({
   const selected = choices.find((c) => spaceKey(c.space) === selectedKey);
   return (
     <OptionPicker
-      name="Show bills"
-      listName="Bill groups"
-      searchLabel="Find a group"
+      name={t.pickerName}
+      listName={t.pickerListName}
+      searchLabel={t.pickerSearchLabel}
       options={choices.map((c) => ({
         key: spaceKey(c.space),
         label: c.label,
@@ -81,19 +84,19 @@ export function SpacePicker({
         count: billsInSpace(bills, c.space).length,
       }))}
       selectedKey={selectedKey}
-      selectedLabel={selected?.label ?? "Space"}
+      selectedLabel={selected?.label ?? t.spaceFallback}
       selectedIcon={selected?.icon}
       onChoose={(key) => {
         const next = choices.find((c) => spaceKey(c.space) === key);
         if (next) onChange(next.space);
       }}
-      action={{ label: "Manage spaces", icon: <PencilSimpleIcon size={14} aria-hidden="true" />, onAction: onManage }}
+      action={{ label: t.manageSpaces, icon: <PencilSimpleIcon size={14} aria-hidden="true" />, onAction: onManage }}
       footer={
         loadError && (
           <p className="pulse-field-hint pulse-space-note" role="alert">
-            Couldn’t load your spaces.{" "}
+            {t.loadError}{" "}
             <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onRetry}>
-              Try again
+              {common.actions.retry}
             </button>
           </p>
         )
@@ -122,6 +125,9 @@ export function ManageSpacesDialog({
   onClose: () => void;
   onArchived: (space: BillSpace, billCount: number) => void;
 }) {
+  const { locale } = useLocale();
+  const common = useMessages();
+  const t = useCatalog(billsCatalog).spaces;
   const { dialog, closeProps } = useModal(onClose, trigger);
   const [mode, setMode] = useState<{ kind: "create" } | { kind: "rename" | "archive"; id: string } | null>(null);
   const [name, setName] = useState("");
@@ -154,7 +160,7 @@ export function ManageSpacesDialog({
     try {
       await action();
     } catch (e) {
-      setError(spaceSaveError(e));
+      setError(spaceSaveError(e, locale));
       // A space changed elsewhere: show what is true now, so the next try can work.
       if (e instanceof ApiError && (e.status === 412 || e.status === 404)) onRetry();
     } finally {
@@ -165,7 +171,7 @@ export function ManageSpacesDialog({
 
   function rename(event: FormEvent, space: BillSpace) {
     event.preventDefault();
-    const problem = spaceNameProblem(name, own.filter((s) => s.id !== space.id));
+    const problem = spaceNameProblem(name, own.filter((s) => s.id !== space.id), locale);
     if (problem) {
       setError(problem);
       return;
@@ -173,7 +179,7 @@ export function ManageSpacesDialog({
     void run(async () => {
       const saved = await spacesApi.rename(space, cleanSpaceName(name)!);
       storeSpace(saved);
-      setAnnouncement(`Renamed to ${saved.name}.`);
+      setAnnouncement(t.renamedTo(saved.name));
       back(saved.id);
     });
   }
@@ -182,7 +188,7 @@ export function ManageSpacesDialog({
     void run(async () => {
       await spacesApi.archive(space);
       forgetSpace(space.id);
-      setAnnouncement(`${space.name} archived.`);
+      setAnnouncement(t.archivedNotice(space.name));
       back();
       onArchived(space, count);
     });
@@ -193,30 +199,28 @@ export function ManageSpacesDialog({
       <div className="pulse-dialog-sheet">
         <div className="pulse-dialog-bar">
           <h2 id="manage-spaces-title" className="pulse-dialog-title">
-            Manage spaces
+            {t.manageTitle}
           </h2>
-          <button type="button" className="pulse-btn-icon" aria-label="Close" onClick={() => dialog.current?.close()}>
+          <button type="button" className="pulse-btn-icon" aria-label={common.actions.close} onClick={() => dialog.current?.close()}>
             <XIcon size={17} aria-hidden="true" />
           </button>
         </div>
-        <p className="pulse-detail-lead">
-          Group bills your way. A bill can be in one space, and every bill stays in All Bills.
-        </p>
-        {loading && <p role="status">Loading your spaces…</p>}
+        <p className="pulse-detail-lead">{t.manageLead}</p>
+        {loading && <p role="status">{t.loadingSpaces}</p>}
         {loadError && (
           <p role="alert">
-            Couldn’t load your spaces.{" "}
+            {t.loadError}{" "}
             <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onRetry}>
-              Try again
+              {common.actions.retry}
             </button>
           </p>
         )}
-        <ul className="pulse-manage-spaces" aria-label="Spaces">
-          {["Vehicles", "Home"].map((label) => (
+        <ul className="pulse-manage-spaces" aria-label={t.spacesListAria}>
+          {[t.vehicles, t.home].map((label) => (
             <li key={label}>
               <div className="pulse-manage-space-row">
                 <span className="pulse-manage-space-name">{label}</span>
-                <span className="pulse-field-hint">Built in</span>
+                <span className="pulse-field-hint">{t.builtIn}</span>
               </div>
             </li>
           ))}
@@ -233,20 +237,20 @@ export function ManageSpacesDialog({
                         <button
                           type="button"
                           className="pulse-btn pulse-btn-sm pulse-btn-surface"
-                          aria-label={`Rename ${space.name}`}
+                          aria-label={t.renameAria(space.name)}
                           disabled={saving}
                           onClick={() => start({ kind: "rename", id: space.id }, space.name)}
                         >
-                          Rename
+                          {t.rename}
                         </button>
                         <button
                           type="button"
                           className="pulse-btn pulse-btn-sm pulse-btn-surface"
-                          aria-label={`Archive ${space.name}`}
+                          aria-label={t.archiveAria(space.name)}
                           disabled={saving}
                           onClick={() => start({ kind: "archive", id: space.id })}
                         >
-                          Archive
+                          {common.actions.archive}
                         </button>
                       </div>
                     )}
@@ -255,7 +259,7 @@ export function ManageSpacesDialog({
                 {editing === "rename" && (
                   <form noValidate onSubmit={(event) => rename(event, space)}>
                     <label className="pulse-field">
-                      <span>Space name</span>
+                      <span>{t.spaceNameLabel}</span>
                       <input
                         className="pulse-input"
                         name="spaceName"
@@ -274,21 +278,19 @@ export function ManageSpacesDialog({
                     )}
                     <div className="pulse-form-actions">
                       <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={() => back(space.id)}>
-                        Cancel
+                        {common.actions.cancel}
                       </button>
                       <button type="submit" className="pulse-btn pulse-btn-sm pulse-btn-accent" disabled={saving}>
-                        <ActionLabel idle="Save name" busy="Saving…" isBusy={saving} />
+                        <ActionLabel idle={t.saveName} busy={common.actions.saving} isBusy={saving} />
                       </button>
                     </div>
                   </form>
                 )}
                 {editing === "archive" && (
-                  <div role="group" aria-label={`Archive ${space.name}?`}>
+                  <div role="group" aria-label={t.archiveGroupAria(space.name)}>
                     <p className="pulse-field-hint">
-                      {count === 0
-                        ? "It has no bills. "
-                        : `Its ${count === 1 ? "bill becomes a General bill" : `${count} bills become General bills`}. Due dates, reminders and payment history stay the same. `}
-                      You can’t bring the space back, but you can create a new one with the same name.
+                      {count === 0 ? t.archiveNoBills : t.archiveBillsNotice(count)}
+                      {t.archiveCannotUndo}
                     </p>
                     {error && (
                       <p className="pulse-field-hint pulse-field-error" role="alert">
@@ -302,7 +304,7 @@ export function ManageSpacesDialog({
                         className="pulse-btn pulse-btn-sm pulse-btn-surface"
                         onClick={() => back(space.id)}
                       >
-                        Keep space
+                        {t.keepSpace}
                       </button>
                       <button
                         type="button"
@@ -310,7 +312,7 @@ export function ManageSpacesDialog({
                         disabled={saving}
                         onClick={() => archive(space, count)}
                       >
-                        <ActionLabel idle="Archive space" busy="Archiving…" isBusy={saving} />
+                        <ActionLabel idle={t.archiveSpace} busy={t.archiving} isBusy={saving} />
                       </button>
                     </div>
                   </div>
@@ -324,7 +326,7 @@ export function ManageSpacesDialog({
             spaces={own}
             onCancel={() => back()}
             onCreated={(space, existed) => {
-              setAnnouncement(existed ? `${space.name} already exists.` : `${space.name} created.`);
+              setAnnouncement(existed ? t.alreadyExists(space.name) : t.createdNotice(space.name));
               back();
             }}
           />
@@ -337,7 +339,7 @@ export function ManageSpacesDialog({
             onClick={() => start({ kind: "create" })}
           >
             <PlusIcon size={14} weight="bold" aria-hidden="true" />
-            Create space
+            {t.createSpace}
           </button>
         )}
         <span className="pulse-sr-only" role="status" aria-live="polite">
@@ -348,20 +350,27 @@ export function ManageSpacesDialog({
   );
 }
 
-function renewalLine(summary: VehicleSummary) {
-  if (!summary.next) return summary.activeCount ? "No upcoming renewal date" : "No active bills";
-  const type = summary.next.renewalType ? VEHICLE_RENEWAL_SHORT_LABELS[summary.next.renewalType] : "Next bill";
-  return `${type} · ${billDate(summary.next.date)}`;
+function useVehicleSummaryFormat() {
+  const { locale } = useLocale();
+  const v = useCatalog(billsCatalog).vehicles;
+  const renewalLine = (summary: VehicleSummary) => {
+    if (!summary.next) return summary.activeCount ? v.noUpcomingRenewal : v.noActiveBills;
+    const type = summary.next.renewalType ? v.renewalShortLabels[summary.next.renewalType] : v.nextBill;
+    return `${type} · ${billDate(summary.next.date, locale)}`;
+  };
+  return { locale, v, renewalLine };
 }
 
 function AnnualLine({ summary }: { summary: VehicleSummary }) {
+  const { locale } = useLocale();
+  const v = useCatalog(billsCatalog).vehicles;
   if (!summary.annual.length) return null;
   return (
     <span className="pulse-tabular">
       {summary.annual
-        .map((t) => `${billMoney(t.amountInMinorUnits, t.currency)}${t.estimated ? " est." : ""}`)
+        .map((t) => `${billMoney(t.amountInMinorUnits, t.currency, locale)}${t.estimated ? v.estShort : ""}`)
         .join(" + ")}{" "}
-      a year
+      {v.perYear}
     </span>
   );
 }
@@ -388,15 +397,17 @@ export function VehiclesView({
   onAdd: (trigger: HTMLButtonElement) => void;
   onRestore: (vehicle: Vehicle) => void;
 }) {
-  const active = (vehicles ?? []).filter((v) => v.archivedAt === null);
-  const archived = (vehicles ?? []).filter((v) => v.archivedAt !== null);
+  const common = useMessages();
+  const { v, renewalLine } = useVehicleSummaryFormat();
+  const active = (vehicles ?? []).filter((item) => item.archivedAt === null);
+  const archived = (vehicles ?? []).filter((item) => item.archivedAt !== null);
 
   if (error) {
     return (
       <div className="pulse-card pulse-vehicle-empty" role="alert">
-        <p className="pulse-page-sub">Couldn’t load your vehicles.</p>
+        <p className="pulse-page-sub">{v.loadError}</p>
         <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onRetry}>
-          Try again
+          {common.actions.retry}
         </button>
       </div>
     );
@@ -404,28 +415,26 @@ export function VehiclesView({
   if (loading) {
     return (
       <p role="status" className="pulse-loading-card">
-        Loading vehicles…
+        {v.loading}
       </p>
     );
   }
 
   return (
-    <section className="pulse-vehicles" aria-label="Vehicles">
+    <section className="pulse-vehicles" aria-label={v.title}>
       <div className="pulse-vehicles-head">
-        <h2>Vehicles</h2>
+        <h2>{v.title}</h2>
         <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-accent" onClick={(e) => onAdd(e.currentTarget)}>
           <PlusIcon size={14} weight="bold" aria-hidden="true" />
-          Add vehicle
+          {v.addVehicle}
         </button>
       </div>
       {active.length === 0 ? (
         <div className="pulse-card pulse-vehicle-empty">
           <CarProfileIcon size={28} aria-hidden="true" />
-          <p className="pulse-page-sub">
-            Add a vehicle to keep its tax, insurance and inspection dates together.
-          </p>
+          <p className="pulse-page-sub">{v.emptyBody}</p>
           <button type="button" className="pulse-btn pulse-btn-accent" onClick={(e) => onAdd(e.currentTarget)}>
-            Add your first vehicle
+            {v.addFirstVehicle}
           </button>
         </div>
       ) : (
@@ -444,7 +453,7 @@ export function VehiclesView({
                   <span className="pulse-vehicle-card-next">{renewalLine(summary)}</span>
                   <span className="pulse-vehicle-card-foot">
                     {summary.overdueCount > 0 && (
-                      <span className="pulse-badge pulse-badge-overdue">{summary.overdueCount} overdue</span>
+                      <span className="pulse-badge pulse-badge-overdue">{v.overdueBadge(summary.overdueCount)}</span>
                     )}
                     <AnnualLine summary={summary} />
                   </span>
@@ -456,17 +465,17 @@ export function VehiclesView({
       )}
       {archived.length > 0 && (
         <details className="pulse-vehicle-archived">
-          <summary>Archived ({archived.length})</summary>
+          <summary>{v.archivedSummary(archived.length)}</summary>
           <ul>
             {archived.map((vehicle) => (
               <li key={vehicle.id}>
                 <span>{vehicle.name}</span>
                 <span className="pulse-vehicle-archived-actions">
                   <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={() => onOpen(vehicle)}>
-                    View bills
+                    {v.viewBills}
                   </button>
                   <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={() => onRestore(vehicle)}>
-                    Restore
+                    {common.actions.restore}
                   </button>
                 </span>
               </li>
@@ -502,19 +511,21 @@ export function VehicleHeader({
   onRestore: () => void;
   onAddBill: (trigger: HTMLButtonElement) => void;
 }) {
+  const common = useMessages();
+  const { v, renewalLine } = useVehicleSummaryFormat();
   const summary = vehicleSummary(bills, vehicle.id, today);
   const archived = vehicle.archivedAt !== null;
   return (
     <section className="pulse-card pulse-vehicle-header" aria-labelledby="vehicle-heading">
       <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onBack}>
         <ArrowLeftIcon size={14} aria-hidden="true" />
-        All vehicles
+        {v.allVehicles}
       </button>
       <div className="pulse-vehicle-header-main">
         <div>
           <h2 id="vehicle-heading" className="pulse-detail-heading">
             {vehicle.name}
-            {archived && <span className="pulse-badge pulse-badge-soft">Archived</span>}
+            {archived && <span className="pulse-badge pulse-badge-soft">{v.archivedBadge}</span>}
           </h2>
           {(vehicle.registration || vehicle.makeModel) && (
             <p className="pulse-detail-lead">
@@ -526,7 +537,7 @@ export function VehicleHeader({
           {!archived && (
             <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-accent" disabled={busy} onClick={(e) => onAddBill(e.currentTarget)}>
               <PlusIcon size={14} weight="bold" aria-hidden="true" />
-              Add bill
+              {common.nav.addBill}
             </button>
           )}
           <button
@@ -536,40 +547,38 @@ export function VehicleHeader({
             onClick={(e) => onEdit(e.currentTarget)}
           >
             <PencilSimpleIcon size={14} aria-hidden="true" />
-            Edit
+            {common.actions.edit}
           </button>
           {archived ? (
             <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={busy} onClick={onRestore}>
-              Restore
+              {common.actions.restore}
             </button>
           ) : summary.billCount === 0 ? (
             <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-danger-outline" disabled={busy} onClick={onDelete}>
-              Delete vehicle
+              {v.deleteVehicle}
             </button>
           ) : (
             <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={busy} onClick={(e) => onArchive(e.currentTarget)}>
-              Archive
+              {common.actions.archive}
             </button>
           )}
         </div>
       </div>
       <dl className="pulse-vehicle-facts">
         <div>
-          <dt>Next renewal</dt>
+          <dt>{v.nextRenewal}</dt>
           <dd>{renewalLine(summary)}</dd>
         </div>
         <div>
-          <dt>Overdue</dt>
+          <dt>{v.overdue}</dt>
           <dd className="pulse-tabular">{summary.overdueCount}</dd>
         </div>
         <div>
-          <dt>Yearly estimate</dt>
-          <dd>{summary.annual.length ? <AnnualLine summary={summary} /> : "None yet"}</dd>
+          <dt>{v.yearlyEstimate}</dt>
+          <dd>{summary.annual.length ? <AnnualLine summary={summary} /> : v.noneYet}</dd>
         </div>
       </dl>
-      <p className="pulse-field-hint">
-        The yearly estimate counts active repeating bills only. Payments already made are in each bill’s history.
-      </p>
+      <p className="pulse-field-hint">{v.yearlyHint}</p>
     </section>
   );
 }
@@ -605,6 +614,9 @@ export function VehicleEditorDialog({
   onClose: () => void;
   onSaved: (vehicle: Vehicle, created: boolean) => void;
 }) {
+  const common = useMessages();
+  const billsT = useCatalog(billsCatalog);
+  const v = billsT.vehicles;
   const { dialog, closeProps } = useModal(onClose, trigger);
   const [name, setName] = useState(vehicle?.name ?? "");
   const [registration, setRegistration] = useState(vehicle?.registration ?? "");
@@ -616,7 +628,7 @@ export function VehicleEditorDialog({
     event.preventDefault();
     if (saving) return;
     if (!name.trim()) {
-      setError("Enter a name for this vehicle.");
+      setError(v.enterVehicleName);
       return;
     }
     setSaving(true);
@@ -628,11 +640,11 @@ export function VehicleEditorDialog({
       onSaved(saved, !vehicle);
       dialog.current?.close();
     } catch (e) {
-      if (e instanceof ApiError && e.code === "vehicle_name_taken") setError("You already have a vehicle with this name.");
+      if (e instanceof ApiError && e.code === "vehicle_name_taken") setError(v.duplicateVehicleName);
       else if (e instanceof ApiError && (e.status === 412 || e.status === 404))
-        setError("This vehicle changed on another device. Close this and open it again to see the latest details.");
-      else if (e instanceof ApiError && e.status === 400) setError("Check the vehicle details and try again.");
-      else setError("Couldn’t save. Check your connection and try again.");
+        setError(v.vehicleChangedElsewhere);
+      else if (e instanceof ApiError && e.status === 400) setError(v.checkVehicleDetails);
+      else setError(billsT.mutations.saveFailed);
     } finally {
       setSaving(false);
     }
@@ -643,32 +655,32 @@ export function VehicleEditorDialog({
       <form className="pulse-dialog-sheet" onSubmit={submit}>
         <div className="pulse-dialog-bar">
           <h2 id="vehicle-editor-title" className="pulse-dialog-title">
-            {vehicle ? "Edit vehicle" : "Add vehicle"}
+            {vehicle ? v.editVehicle : v.addVehicle}
           </h2>
-          <button type="button" className="pulse-btn-icon" aria-label="Close" onClick={() => dialog.current?.close()}>
+          <button type="button" className="pulse-btn-icon" aria-label={common.actions.close} onClick={() => dialog.current?.close()}>
             <XIcon size={17} aria-hidden="true" />
           </button>
         </div>
         <label className="pulse-field">
-          <span>Name</span>
+          <span>{v.nameLabel}</span>
           <input
             className="pulse-input"
             name="vehicleName"
             autoFocus
             required
             maxLength={VEHICLE_NAME_MAX}
-            placeholder="e.g. Family car"
+            placeholder={v.namePlaceholder}
             autoComplete="off"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
         </label>
         <label className="pulse-field">
-          <span>Registration (optional)</span>
+          <span>{v.registrationLabel}</span>
           <input className="pulse-input" name="vehicleRegistration" maxLength={VEHICLE_REGISTRATION_MAX} autoComplete="off" value={registration} onChange={(e) => setRegistration(e.target.value)} />
         </label>
         <label className="pulse-field">
-          <span>Make and model (optional)</span>
+          <span>{v.makeModelLabel}</span>
           <input className="pulse-input" name="vehicleMakeModel" maxLength={VEHICLE_MAKE_MODEL_MAX} autoComplete="off" value={makeModel} onChange={(e) => setMakeModel(e.target.value)} />
         </label>
         {error && (
@@ -678,10 +690,10 @@ export function VehicleEditorDialog({
         )}
         <div className="pulse-form-actions">
           <button type="button" className="pulse-btn pulse-btn-surface" onClick={() => dialog.current?.close()}>
-            Cancel
+            {common.actions.cancel}
           </button>
           <button type="submit" className="pulse-btn pulse-btn-accent" disabled={saving}>
-            <ActionLabel idle={vehicle ? "Save changes" : "Add vehicle"} busy="Saving…" isBusy={saving} />
+            <ActionLabel idle={vehicle ? v.saveChanges : v.addVehicle} busy={common.actions.saving} isBusy={saving} />
           </button>
         </div>
       </form>
@@ -708,6 +720,9 @@ export function ArchiveVehicleDialog({
   onArchived: (vehicle: Vehicle, cancelled: boolean) => void;
   onBillsChanged: () => void;
 }) {
+  const common = useMessages();
+  const billsT = useCatalog(billsCatalog);
+  const v = billsT.vehicles;
   const { dialog, closeProps } = useModal(onClose, trigger);
   const [choice, setChoice] = useState<"keep" | "cancel" | "">(activeBills.length ? "" : "keep");
   const [saving, setSaving] = useState(false);
@@ -725,12 +740,12 @@ export function ArchiveVehicleDialog({
       dialog.current?.close();
     } catch (e) {
       if (e instanceof ApiError && e.code === "active_bills_changed") {
-        setError("This vehicle’s bills changed. The list is updated; check it and confirm again.");
+        setError(v.activeBillsChanged);
         onBillsChanged();
       } else if (e instanceof ApiError && (e.status === 412 || e.status === 404)) {
-        setError("This vehicle changed on another device. Close this and try again.");
+        setError(v.archiveChangedElsewhere);
       } else {
-        setError("Couldn’t archive. Check your connection and try again.");
+        setError(v.archiveFailed);
       }
     } finally {
       setSaving(false);
@@ -742,15 +757,15 @@ export function ArchiveVehicleDialog({
       <div className="pulse-dialog-sheet">
         <div className="pulse-dialog-bar">
           <h2 id="archive-vehicle-title" className="pulse-dialog-title">
-            Archive {vehicle.name}?
+            {v.archiveTitle(vehicle.name)}
           </h2>
-          <button type="button" className="pulse-btn-icon" aria-label="Close" onClick={() => dialog.current?.close()}>
+          <button type="button" className="pulse-btn-icon" aria-label={common.actions.close} onClick={() => dialog.current?.close()}>
             <XIcon size={17} aria-hidden="true" />
           </button>
         </div>
         <p id="archive-vehicle-desc" className="pulse-detail-lead">
-          The vehicle leaves your Vehicles list. No bill or payment history is deleted, and you can restore it later.
-          {count > 0 && ` It has ${count} active ${count === 1 ? "bill" : "bills"}. Choose what happens to ${count === 1 ? "it" : "them"}:`}
+          {v.archiveDescBase}
+          {count > 0 && v.archiveDescActive(count)}
         </p>
         {count > 0 && (
           <>
@@ -760,14 +775,14 @@ export function ArchiveVehicleDialog({
               ))}
             </ul>
             <fieldset className="pulse-fieldset">
-              <legend>Active bills</legend>
+              <legend>{v.activeBillsLegend}</legend>
               <label className="pulse-check-label">
                 <input type="radio" name="activeBills" value="keep" checked={choice === "keep"} onChange={() => setChoice("keep")} />
-                <span>Keep them active. They stay on your schedule and keep sending reminders.</span>
+                <span>{v.keepActiveChoice}</span>
               </label>
               <label className="pulse-check-label">
                 <input type="radio" name="activeBills" value="cancel" checked={choice === "cancel"} onChange={() => setChoice("cancel")} />
-                <span>Stop tracking them. They are marked Cancelled, leave your schedule and stop reminders. Their payment history stays.</span>
+                <span>{v.cancelActiveChoice}</span>
               </label>
             </fieldset>
           </>
@@ -779,10 +794,10 @@ export function ArchiveVehicleDialog({
         )}
         <div className="pulse-form-actions">
           <button type="button" className="pulse-btn pulse-btn-surface" onClick={() => dialog.current?.close()}>
-            Cancel
+            {common.actions.cancel}
           </button>
           <button type="button" className="pulse-btn pulse-btn-accent" disabled={!choice || saving} onClick={() => void confirm()}>
-            <ActionLabel idle="Archive vehicle" busy="Archiving…" isBusy={saving} />
+            <ActionLabel idle={v.archiveVehicle} busy={billsT.spaces.archiving} isBusy={saving} />
           </button>
         </div>
       </div>

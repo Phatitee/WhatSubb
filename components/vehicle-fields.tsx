@@ -5,11 +5,12 @@ import {
   VEHICLE_MAKE_MODEL_MAX,
   VEHICLE_NAME_MAX,
   VEHICLE_REGISTRATION_MAX,
-  VEHICLE_RENEWAL_LABELS,
   NEW_BILL_RENEWAL_TYPES,
   type Vehicle,
   type VehicleRenewalType,
 } from "../lib/vehicles";
+import { billsCatalog } from "../lib/i18n/messages/bills";
+import { useCatalog, useMessages } from "../lib/i18n/react";
 import { vehiclesApi } from "../lib/vehicles-api";
 import { storeVehicle } from "./use-vehicles";
 import { ActionLabel } from "./loading-ui";
@@ -55,6 +56,10 @@ export function VehicleFields({
   /** A new vehicle is being entered, so the bill has no saved vehicle to point at yet. */
   onAddingChange: (adding: boolean) => void;
 }) {
+  const common = useMessages();
+  const billsT = useCatalog(billsCatalog);
+  const t = billsT.vehicles;
+  const pageT = billsT.page;
   const ids = useId();
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState({ name: "", registration: "", makeModel: "" });
@@ -106,7 +111,7 @@ export function VehicleFields({
     if (savingRef.current) return;
     const name = draft.name.trim();
     if (!name) {
-      setError("Enter a name for this vehicle.");
+      setError(t.enterVehicleName);
       nameRef.current?.focus();
       return;
     }
@@ -129,7 +134,7 @@ export function VehicleFields({
         registration: draft.registration.trim() || null,
         makeModel: draft.makeModel.trim() || null,
       });
-      select(created, `${created.name} added and selected.`);
+      select(created, t.vehicleAddedSelected(created.name));
     } catch (e) {
       if (e instanceof ApiError && e.code === "vehicle_name_taken") {
         // A repeat of a save that already went through: use the vehicle that exists.
@@ -138,14 +143,14 @@ export function VehicleFields({
           (v) => v.archivedAt === null && v.name.toLowerCase() === name.toLowerCase(),
         );
         if (existing) {
-          select(existing, `${existing.name} is already in your vehicles and is now selected.`);
+          select(existing, t.vehicleExistsSelected(existing.name));
           return;
         }
-        setError("You already have a vehicle with this name.");
+        setError(t.duplicateVehicleName);
       } else if (e instanceof ApiError && e.status === 400) {
-        setError("Check the vehicle details and try again.");
+        setError(t.checkVehicleDetails);
       } else {
-        setError("Couldn’t add the vehicle. Check your connection and try again. Your bill details are kept.");
+        setError(t.addVehicleFailed);
       }
     } finally {
       savingRef.current = false;
@@ -170,7 +175,7 @@ export function VehicleFields({
   return (
     <>
       <label className="pulse-field pulse-form-span-2">
-        <span id={`${ids}-vehicle-label`}>Vehicle</span>
+        <span id={`${ids}-vehicle-label`}>{t.vehicleLabel}</span>
         <select
           ref={vehicleSelectRef}
           className="pulse-select"
@@ -191,22 +196,22 @@ export function VehicleFields({
             onVehicle(choices.find((v) => v.id === value) ?? null);
           }}
         >
-          <option value="">{loading ? "Loading vehicles…" : "Choose a vehicle"}</option>
-          {missingChoice && <option value={vehicleId}>{loading ? "Loading vehicle…" : "Selected vehicle"}</option>}
+          <option value="">{loading ? t.loading : t.chooseVehicle}</option>
+          {missingChoice && <option value={vehicleId}>{loading ? t.loadingVehicle : t.selectedVehicle}</option>}
           {choices.map((v) => (
             <option key={v.id} value={v.id}>
-              {v.archivedAt ? `${v.name} (archived)` : v.name}
+              {v.archivedAt ? pageT.archivedSuffix(v.name) : v.name}
             </option>
           ))}
-          <option value={NEW_VEHICLE}>Add new vehicle…</option>
+          <option value={NEW_VEHICLE}>{t.addNewVehicleOption}</option>
         </select>
       </label>
 
       {loadError && (
         <p className="pulse-field-hint pulse-form-span-2" id={`${ids}-load`} role="alert">
-          Couldn’t load your vehicles.{" "}
+          {t.loadError}{" "}
           <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={onRetry}>
-            Try again
+            {common.actions.retry}
           </button>
         </p>
       )}
@@ -218,15 +223,15 @@ export function VehicleFields({
           aria-labelledby={`${ids}-legend`}
         >
           <p className="pulse-inline-vehicle-title" id={`${ids}-legend`}>
-            New vehicle
+            {t.newVehicleTitle}
           </p>
           <label className="pulse-field">
-            <span>Name</span>
+            <span>{t.nameLabel}</span>
             <input
               ref={nameRef}
               className="pulse-input"
               name="newVehicleName"
-              placeholder="e.g. Family car"
+              placeholder={t.namePlaceholder}
               maxLength={VEHICLE_NAME_MAX}
               autoComplete="off"
               value={draft.name}
@@ -236,7 +241,7 @@ export function VehicleFields({
             />
           </label>
           <label className="pulse-field">
-            <span>Registration (optional)</span>
+            <span>{t.registrationLabel}</span>
             <input
               className="pulse-input"
               name="newVehicleRegistration"
@@ -248,7 +253,7 @@ export function VehicleFields({
             />
           </label>
           <label className="pulse-field">
-            <span>Make and model (optional)</span>
+            <span>{t.makeModelLabel}</span>
             <input
               className="pulse-input"
               name="newVehicleMakeModel"
@@ -266,7 +271,7 @@ export function VehicleFields({
           )}
           <div className="pulse-inline-vehicle-actions">
             <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={closeAdd}>
-              Cancel
+              {common.actions.cancel}
             </button>
             <button
               type="button"
@@ -274,13 +279,13 @@ export function VehicleFields({
               disabled={saving}
               onClick={() => void saveVehicle()}
             >
-              <ActionLabel idle="Save vehicle" busy="Saving vehicle…" isBusy={saving} />
+              <ActionLabel idle={t.saveVehicle} busy={t.savingVehicle} isBusy={saving} />
             </button>
           </div>
         </div>
       )}
       <fieldset className="pulse-renewal-types pulse-form-span-2">
-        <legend>Renewal type</legend>
+        <legend>{t.renewalTypeLegend}</legend>
         {types.map((type) => (
           <label key={type} className="pulse-renewal-chip">
             <input
@@ -291,7 +296,7 @@ export function VehicleFields({
               checked={renewalType === type}
               onChange={() => onRenewalType(type)}
             />
-            <span>{VEHICLE_RENEWAL_LABELS[type]}</span>
+            <span>{t.renewalLabels[type]}</span>
           </label>
         ))}
       </fieldset>
