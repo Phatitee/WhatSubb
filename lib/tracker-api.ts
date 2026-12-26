@@ -4,6 +4,7 @@ import {
   type BillCategory,
   type CustomDueDate,
 } from "./bills";
+import { isLocale, type Locale } from "./i18n";
 import type { VehicleRenewalType } from "./vehicles";
 
 export class ApiError extends Error {
@@ -22,6 +23,7 @@ export interface AccountProfile {
   emailVerified: boolean;
   timezone: string;
   remindersEnabled?: boolean;
+  locale?: Locale | null;
 }
 
 export interface PaymentRecord {
@@ -56,6 +58,7 @@ export function normalizeAccountProfile(
     emailVerified: Boolean(me.emailVerified),
     timezone: me.timezone || "Asia/Bangkok",
     remindersEnabled: me.remindersEnabled ?? true,
+    locale: isLocale(me.locale) ? me.locale : null,
   };
 }
 

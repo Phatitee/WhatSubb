@@ -100,6 +100,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881617000_bill_spaces" },
       { name: "1795881618000_feed" },
       { name: "1795881619000_bill_splits" },
+      { name: "1795881620000_account_locale" },
     ]);
   });
 
@@ -137,8 +138,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
         dir: migrationsDirectory,
         migrationsTable: "pgmigrations",
         direction: "down",
-        // Bill spaces, Feed and bill splits were added after vehicles, so all four go to get back before them.
-        count: 4,
+        // Bill spaces, Feed, bill splits and account locale were added after vehicles, so all five go to get back before them.
+        count: 5,
         singleTransaction: true,
         log: () => {},
       });
@@ -234,8 +235,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
         dir: migrationsDirectory,
         migrationsTable: "pgmigrations",
         direction: "down",
-        // Feed and bill splits were added after bill spaces, so all three go.
-        count: 3,
+        // Feed, bill splits and account locale were added after bill spaces, so all four go.
+        count: 4,
         singleTransaction: true,
         log: () => {},
       });
@@ -382,7 +383,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
           version: 1,
         },
       ]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(20);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(21);
       const { rows: offsetRows } = await upgradeClient.query(
         "SELECT days_before FROM reminder_offsets WHERE account_id = $1 ORDER BY subscription_id",
         [id],
@@ -698,8 +699,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
       await confirm(account);
       await runner({
         databaseUrl: postgres.getConnectionUri(), schema: "feed_upgrade", migrationsSchema: "feed_upgrade", dir: migrationsDirectory,
-        // Bill splits were added after Feed, so both go.
-        migrationsTable: "pgmigrations", direction: "down", count: 2, singleTransaction: true, log: () => {},
+        // Bill splits and account locale were added after Feed, so all three go.
+        migrationsTable: "pgmigrations", direction: "down", count: 3, singleTransaction: true, log: () => {},
       });
       expect(await feedTables()).toBe(0);
       expect(await snapshot()).toEqual(before);
@@ -749,7 +750,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
 
       await runner({
         databaseUrl: postgres.getConnectionUri(), schema: "splits_upgrade", migrationsSchema: "splits_upgrade", dir: migrationsDirectory,
-        migrationsTable: "pgmigrations", direction: "down", count: 1, singleTransaction: true, log: () => {},
+        migrationsTable: "pgmigrations", direction: "down", count: 2, singleTransaction: true, log: () => {},
       });
       expect(await splitTables()).toBe(0);
       expect(await snapshot()).toEqual(before);
@@ -977,5 +978,17 @@ describe("Phase 2 PostgreSQL migrations", () => {
       "SELECT account_id, target_subscription_id FROM candidate_decisions WHERE id = $1",
       [decisionId],
     )).rows).toEqual([{ account_id: account, target_subscription_id: null }]);
+  });
+
+  it("enforces accounts.locale values (null, en, th) and rolls back cleanly", async () => {
+    const account = await addAccount("locale-check@example.test");
+    expect(
+      (await client.query("SELECT locale FROM accounts WHERE id = $1", [account])).rows,
+    ).toEqual([{ locale: null }]);
+    await client.query("UPDATE accounts SET locale = 'th' WHERE id = $1", [account]);
+    await client.query("UPDATE accounts SET locale = 'en' WHERE id = $1", [account]);
+    await expect(
+      client.query("UPDATE accounts SET locale = 'fr' WHERE id = $1", [account]),
+    ).rejects.toMatchObject({ code: "23514" });
   });
 });

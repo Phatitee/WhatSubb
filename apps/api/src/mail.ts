@@ -3,12 +3,14 @@ import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import nodemailer from "nodemailer";
 import { formatMinorUnits } from "../../../lib/cycles";
+import { formatDate, formatMoney, type Locale } from "../../../lib/i18n";
 import type { CodePurpose } from "./shared";
 
 export type SendCode = (
   email: string,
   code: string,
   purpose?: CodePurpose,
+  locale?: Locale,
 ) => Promise<void>;
 
 export interface EmailMessage {
@@ -41,6 +43,7 @@ export interface ReminderEmailInput {
   targetKind: "due_date" | "trial_end";
   origin: string;
   idempotencyKey: string;
+  locale?: Locale;
 }
 
 function escapeHtml(value: string): string {
@@ -53,9 +56,42 @@ function escapeHtml(value: string): string {
 }
 
 export function formatReminderEmail(input: ReminderEmailInput): EmailMessage {
-  const formattedAmount = formatMinorUnits(input.amountInMinorUnits, input.currency);
   const appUrl = new URL("/app/", new URL(input.origin).origin).toString();
   const isTrial = input.targetKind === "trial_end";
+
+  if (input.locale === "th") {
+    const formattedAmount = formatMoney(input.amountInMinorUnits, input.currency, "th");
+    const formattedDate = formatDate(input.dueDate, "th") || input.dueDate;
+    const subject = isTrial
+      ? `แจ้งเตือน WhatSubb: ช่วงทดลองใช้ ${input.billName} สิ้นสุดวันที่ ${formattedDate}`
+      : `แจ้งเตือน WhatSubb: ${input.billName} ครบกำหนดวันที่ ${formattedDate}`;
+    const headline = isTrial
+      ? `ช่วงทดลองใช้ ${input.billName} จะสิ้นสุดวันที่ ${formattedDate}`
+      : `${input.billName} ครบกำหนดจ่ายวันที่ ${formattedDate}`;
+
+    const text = [
+      headline,
+      `ยอดชำระ: ${formattedAmount}`,
+      `วันครบกำหนด: ${formattedDate}`,
+      `จัดการบิลนี้ใน WhatSubb: ${appUrl}`,
+    ].join("\n");
+
+    const html = [
+      `<p><strong>${escapeHtml(headline)}</strong></p>`,
+      `<p>ยอดชำระ: ${escapeHtml(formattedAmount)}<br>วันครบกำหนด: ${escapeHtml(formattedDate)}</p>`,
+      `<p><a href="${escapeHtml(appUrl)}">เปิด WhatSubb</a></p>`,
+    ].join("\n");
+
+    return {
+      to: input.to,
+      subject,
+      text,
+      html,
+      idempotencyKey: input.idempotencyKey,
+    };
+  }
+
+  const formattedAmount = formatMinorUnits(input.amountInMinorUnits, input.currency);
   const subject = isTrial
     ? `WhatSubb reminder: ${input.billName} trial ends on ${input.dueDate}`
     : `WhatSubb reminder: ${input.billName} due on ${input.dueDate}`;
@@ -94,6 +130,7 @@ export interface SplitReminderEmailInput {
   currency: "THB" | "USD";
   origin: string;
   idempotencyKey: string;
+  locale?: Locale;
 }
 
 /**
@@ -101,8 +138,28 @@ export interface SplitReminderEmailInput {
  * names (removing a friend must remove the name everywhere) and the PromptPay number.
  */
 export function formatSplitReminderEmail(input: SplitReminderEmailInput): EmailMessage {
-  const amount = formatMinorUnits(input.outstandingInMinorUnits, input.currency);
   const appUrl = new URL("/app/bills/", new URL(input.origin).origin).toString();
+  if (input.locale === "th") {
+    const amount = formatMoney(input.outstandingInMinorUnits, input.currency, "th");
+    const formattedDate = formatDate(input.dueDate, "th") || input.dueDate;
+    const headline = `${input.billName} ยังมีส่วนแบ่งที่รอเก็บอีก ${input.unpaidCount} รายการ`;
+    const detail = `รอบบิลวันที่: ${formattedDate}`;
+    const next = "เปิดบิลนี้เพื่อส่ง QR พร้อมเพย์อีกครั้งหรือทำเครื่องหมายว่าจ่ายแล้ว WhatSubb ไม่ส่งข้อความหาเพื่อนของคุณ";
+    return {
+      to: input.to,
+      subject: `แจ้งเตือน WhatSubb: ${headline}`,
+      text: [headline, `ยอดค้างเก็บ: ${amount}`, detail, next, appUrl].join("\n"),
+      html: [
+        `<p><strong>${escapeHtml(headline)}</strong></p>`,
+        `<p>ยอดค้างเก็บ: ${escapeHtml(amount)}<br>${escapeHtml(detail)}</p>`,
+        `<p>${escapeHtml(next)}</p>`,
+        `<p><a href="${escapeHtml(appUrl)}">เปิด WhatSubb</a></p>`,
+      ].join("\n"),
+      idempotencyKey: input.idempotencyKey,
+    };
+  }
+
+  const amount = formatMinorUnits(input.outstandingInMinorUnits, input.currency);
   const shares = input.unpaidCount === 1 ? "1 share is" : `${input.unpaidCount} shares are`;
   const headline = `${shares} still unpaid for ${input.billName}`;
   const detail = `Charge date: ${input.dueDate}`;
@@ -121,13 +178,33 @@ export function formatSplitReminderEmail(input: SplitReminderEmailInput): EmailM
   };
 }
 
-function subjectFor(purpose?: CodePurpose) {
+function subjectFor(purpose?: CodePurpose, locale?: Locale) {
+  if (locale === "th") {
+    if (purpose === "verify_email") return "รหัสยืนยันอีเมล WhatSubb";
+    if (purpose === "reset_password") return "รหัสรีเซ็ตรหัสผ่าน WhatSubb";
+    return "รหัสเข้าสู่ระบบ WhatSubb";
+  }
   if (purpose === "verify_email") return "WhatSubb verification code";
   if (purpose === "reset_password") return "WhatSubb password reset code";
   return "WhatSubb sign-in code";
 }
 
-function textFor(code: string, purpose?: CodePurpose) {
+function textFor(code: string, purpose?: CodePurpose, locale?: Locale) {
+  if (locale === "th") {
+    if (purpose === "reset_password") {
+      return (
+        "กรอกรหัสรีเซ็ตรหัสผ่าน 6 หลักนี้ใน WhatSubb ภายใน 10 นาที:\n\n" +
+        code
+      );
+    }
+    if (purpose === "verify_email") {
+      return (
+        "กรอกรหัสยืนยันอีเมล 6 หลักนี้ใน WhatSubb ภายใน 10 นาที:\n\n" +
+        code
+      );
+    }
+    return "กรอกรหัสใช้ครั้งเดียวนี้ใน WhatSubb ภายใน 10 นาที:\n\n" + code;
+  }
   if (purpose === "reset_password") {
     return (
       "Enter this 6-digit password reset code in WhatSubb within 10 minutes:\n\n" +
@@ -191,11 +268,11 @@ export function brevoSender(
   fetchImpl: typeof fetch = fetch,
 ): SendCode {
   const sendEmail = brevoEmailSender(apiKey, from, fetchImpl);
-  return async (email, code, purpose) => {
+  return async (email, code, purpose, locale) => {
     await sendEmail({
       to: email,
-      subject: subjectFor(purpose),
-      text: textFor(code, purpose),
+      subject: subjectFor(purpose, locale),
+      text: textFor(code, purpose, locale),
     });
   };
 }
@@ -237,11 +314,11 @@ export function mailerFromEnv(env: Record<string, string | undefined>): Mailer {
     return {
       kind: "outbox",
       sendEmail,
-      async sendCode(email, code, purpose) {
+      async sendCode(email, code, purpose, locale) {
         await sendEmail({
           to: email,
-          subject: subjectFor(purpose),
-          text: textFor(code, purpose),
+          subject: subjectFor(purpose, locale),
+          text: textFor(code, purpose, locale),
         });
       },
       close() {},
@@ -253,11 +330,11 @@ export function mailerFromEnv(env: Record<string, string | undefined>): Mailer {
     return {
       kind: "brevo",
       sendEmail,
-      async sendCode(email, code, purpose) {
+      async sendCode(email, code, purpose, locale) {
         await sendEmail({
           to: email,
-          subject: subjectFor(purpose),
-          text: textFor(code, purpose),
+          subject: subjectFor(purpose, locale),
+          text: textFor(code, purpose, locale),
         });
       },
       close() {},

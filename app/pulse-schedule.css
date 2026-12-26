@@ -6427,3 +6427,224 @@ button.pulse-section-link {
 .pulse-dialog textarea.pulse-input {
   resize: vertical;
 }
+
+/* ============================================================================
+   Language Switcher & Thai Typography Polish
+   ============================================================================ */
+
+.pulse-lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px 3px 9px;
+  border-radius: var(--r-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 1px 2px rgba(13, 20, 14, 0.04);
+  flex-shrink: 0;
+}
+
+.pulse-lang-switch-full {
+  padding: 4px 5px 4px 12px;
+  gap: 8px;
+  background: var(--bg-subtle);
+  border-color: var(--border);
+}
+
+.pulse-lang-globe {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-green);
+  flex-shrink: 0;
+}
+
+.pulse-lang-globe[data-spun="true"] {
+  animation: pulseLangSpin 260ms var(--ease);
+}
+
+@keyframes pulseLangSpin {
+  from {
+    transform: rotate(-32deg) scale(0.92);
+  }
+  to {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+.pulse-lang-track {
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 2px;
+}
+
+.pulse-lang-thumb {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: var(--r-pill);
+  background: var(--bg-dark);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  will-change: transform, width;
+}
+
+.pulse-lang-thumb[data-ready="true"] {
+  opacity: 1;
+}
+
+.pulse-lang-thumb[data-animate="true"] {
+  transition: transform 220ms var(--ease), width 220ms var(--ease);
+}
+
+.pulse-lang-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 11px;
+  border-radius: var(--r-pill);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  transition: color 160ms var(--ease);
+}
+
+.pulse-lang-switch-full .pulse-lang-btn {
+  min-height: 38px;
+  padding: 6px 15px;
+  font-size: 14px;
+}
+
+.pulse-lang-btn:hover:not([aria-pressed="true"]) {
+  color: var(--ink);
+}
+
+.pulse-lang-btn[aria-pressed="true"] {
+  background: var(--bg-dark);
+  color: var(--accent);
+}
+
+.pulse-lang-track[data-thumb-ready="true"] .pulse-lang-btn[aria-pressed="true"] {
+  background: transparent;
+}
+
+.pulse-lang-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: rgba(13, 20, 14, 0.08);
+  color: var(--ink-secondary);
+  line-height: 1.3;
+  transition: background-color 160ms var(--ease), color 160ms var(--ease);
+}
+
+.pulse-lang-btn[aria-pressed="true"] .pulse-lang-badge {
+  background: rgba(198, 255, 61, 0.18);
+  color: var(--accent);
+}
+
+.pulse-auth-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  max-width: 440px;
+  margin-bottom: 14px;
+}
+
+.pulse-account-lang-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pulse-account-lang-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-green);
+  animation: pulseRowFadeIn 220ms var(--ease);
+}
+
+/* Thai typography adjustments:
+   Thai vowels and tone marks sit above and below consonants, so tight negative
+   letter-spacing and sub-1.25 line-heights clip or crowd Thai glyphs. */
+html[lang="th"] .pulse-app {
+  font-family: "Noto Sans Thai Variable", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  line-height: 1.6;
+}
+
+html[lang="th"] .pulse-app h1,
+html[lang="th"] .pulse-app h2,
+html[lang="th"] .pulse-app h3,
+html[lang="th"] .pulse-app .pulse-landing-hero-copy h1,
+html[lang="th"] .pulse-app .pulse-landing-title,
+html[lang="th"] .pulse-app .pulse-page-title,
+html[lang="th"] .pulse-app .pulse-card-title,
+html[lang="th"] .pulse-app .pulse-section-title,
+html[lang="th"] .pulse-app .pulse-auth-title {
+  letter-spacing: -0.01em;
+  line-height: 1.32;
+}
+
+html[lang="th"] .pulse-app .pulse-eyebrow-label,
+html[lang="th"] .pulse-app .pulse-landing-eyebrow {
+  letter-spacing: 0.04em;
+}
+
+html[lang="th"] .pulse-app .pulse-tab,
+html[lang="th"] .pulse-app .pulse-btn,
+html[lang="th"] .pulse-app .pulse-badge,
+html[lang="th"] .pulse-app .pulse-pill,
+html[lang="th"] .pulse-app .pulse-chip {
+  line-height: 1.35;
+}
+
+html[lang="th"] .pulse-app .pulse-mobile-tab-label {
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+
+html[lang="th"] .pulse-app .pulse-landing-hero-copy h1 {
+  font-size: clamp(34px, 5vw, 56px);
+}
+
+@media (max-width: 360px) {
+  .pulse-lang-switch-compact {
+    padding: 2px 3px 2px 7px;
+    gap: 4px;
+  }
+  .pulse-lang-switch-compact .pulse-lang-btn {
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-lang-thumb,
+  .pulse-lang-btn,
+  .pulse-lang-badge {
+    transition: none !important;
+  }
+  .pulse-lang-globe[data-spun="true"],
+  .pulse-account-lang-saved {
+    animation: none !important;
+  }
+}
