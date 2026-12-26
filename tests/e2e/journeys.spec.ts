@@ -37,3 +37,17 @@ test("C-17 scrolling updates the current Account location without adding history
   await page.goBack();
   await expect(current).toHaveAttribute("href", "#money");
 });
+
+test("C-01 the manual name example fits the field at 320px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await mockApp(page);
+  await page.goto("/app/");
+  await openManualAddBill(page);
+  const space = await page.getByLabel("Bill name").evaluate((input: HTMLInputElement) => {
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    const style = getComputedStyle(input);
+    ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - ctx.measureText(input.placeholder).width;
+  });
+  expect(space).toBeGreaterThan(16);
+});
