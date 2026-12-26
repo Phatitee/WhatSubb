@@ -15,6 +15,7 @@ import {
   HttpException,
   Inject,
   Injectable,
+  OnApplicationShutdown,
   Patch,
   Post,
   Query,
@@ -251,8 +252,30 @@ function formatAccount(row: {
 }
 
 @Injectable()
-export class Identity {
+export class Identity implements OnApplicationShutdown {
+  private readonly pendingDeliveries = new Set<Promise<unknown>>();
+
   constructor(@Inject(API_OPTIONS) private readonly options: ApiOptions) {}
+
+  async onApplicationShutdown(): Promise<void> {
+    if (this.pendingDeliveries.size === 0) return;
+    await Promise.allSettled([...this.pendingDeliveries]);
+  }
+
+  private scheduleDeliverCode(
+    codeId: string,
+    email: string,
+    code: string,
+    purpose: CodePurpose,
+    locale?: Locale,
+  ): void {
+    const task = this.deliverCode(codeId, email, code, purpose, locale).finally(
+      () => {
+        this.pendingDeliveries.delete(task);
+      },
+    );
+    this.pendingDeliveries.add(task);
+  }
 
   now(): Date {
     return this.options.now ? this.options.now() : new Date();
@@ -373,7 +396,7 @@ export class Identity {
       return { ...code, locale: resolvedLocale };
     });
     if (!issued) return newPendingCookie(now);
-    void this.deliverCode(issued.id, email, issued.code, "verify_email", issued.locale);
+    this.scheduleDeliverCode(issued.id, email, issued.code, "verify_email", issued.locale);
     return issued.pendingToken!;
   }
 
@@ -414,7 +437,7 @@ export class Identity {
       return { id: refreshed.rows[0].id, code, locale };
     });
     if (issued) {
-      void this.deliverCode(issued.id, email, issued.code, "verify_email", issued.locale);
+      this.scheduleDeliverCode(issued.id, email, issued.code, "verify_email", issued.locale);
     }
     return nextPendingCookie;
   }
@@ -576,7 +599,7 @@ export class Identity {
       return { ...code, locale };
     });
     if (issued) {
-      void this.deliverCode(issued.id, email, issued.code, "reset_password", issued.locale);
+      this.scheduleDeliverCode(issued.id, email, issued.code, "reset_password", issued.locale);
     }
   }
 
