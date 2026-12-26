@@ -189,3 +189,15 @@ Feature: ค้นหา subscription อัตโนมัติจากอี
     Then 0 items are waiting for review
     And "StreamBox" has 2 payments totalling 29800 satang
     And "StreamBox" is next billed on "2027-02-01"
+
+  @TRK-08 @C-31
+  Scenario: ใบเสร็จ Stripe, Apple, Google Play และค่าไฟพบชื่อบริการและราคาถูก ส่วนปุ่มจัดการหรือโฆษณาในใบเสร็จทั่วไปไม่เปิดการ์ด
+    Given a user with Gmail connected
+    And Gmail holds realistic one-off receipts with membership CTAs and hotel dates
+    And Gmail holds realistic Stripe, Apple, Google Play and Thai electricity receipts
+    When the mailbox is synced
+    Then the items waiting for review are "Claude Pro, MEA, YouTube Premium, iCloud+"
+    And "Claude Pro" waiting for review has amount 2000 satang USD
+    And "iCloud+" waiting for review has amount 9900 satang THB
+    And "YouTube Premium" waiting for review has amount 17900 satang THB
+    And "MEA" waiting for review has amount 124550 satang THB

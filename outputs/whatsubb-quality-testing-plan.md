@@ -310,7 +310,7 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 - ผลบนชุดอีเมลสังเคราะห์ก่อนแก้: กลุ่มใบเสร็จซื้อครั้งเดียวเปิดการ์ดผิด **6/6** (รวม Grab 21 ฉบับ, My Lotus's, Upwork, OpenRouter, Inc), บิลสมาชิกจริงพลาดราคา **10/11** → หลังแก้: การ์ดผิด **0/6**, บิลจริงที่พลาด **0/11**, ราคาที่พลาด **0/11**
 
 **การเปลี่ยนแปลง**
-- `lib/email-evidence.ts`: ตัดฟุตเตอร์ เมนู ลิงก์ตั้งค่าการรับข่าวสาร/unsubscribe และโฆษณาแฝง (เช่น โฆษณา GrabUnlimited ในใบเสร็จเรียกรถ) ก่อนตรวจคำที่ชี้ถึงการจ่ายซ้ำ (`recurringSignal`) รองรับคำไทยและอังกฤษสำหรับสมาชิก ต่ออายุอัตโนมัติ รอบบิล และบิลประจำ (โทรศัพท์ เน็ตบ้าน น้ำ ไฟ ประกัน ค่าเช่า) โดยไม่สับสนกับคำว่าสมาชิกสะสมแต้ม; อ่านยอดรวมจากบรรทัดติดกันของอีเมล HTML และไม่เดาเมื่อมียอดขัดแย้งกัน
+- `lib/email-evidence.ts`: ตัดฟุตเตอร์ เมนู ลิงก์ตั้งค่าการรับข่าวสาร/ปุ่มจัดการ (`Manage your membership`, `Manage your subscriptions`, `จัดการการสมัครรับข้อมูล`) และโฆษณา/CTA (`Renew your subscription today`, `You saved ...`, `Become a member`, `สมัครเลย`) ก่อนตรวจคำที่ชี้ถึงการจ่ายซ้ำ (`recurringSignal`) โดยบังคับให้คำว่าสมาชิก/subscription ต้องบอกข้อเท็จจริงของการเรียกเก็บเงินรอบนี้ ไม่นับคำลอย ๆ; รองรับช่วงเวลาบริการแบบ Stripe (`Dec 5, 2026 – Jan 5, 2027`, `1-30 พ.ย. 2569`, `01/11/2569 - 30/11/2569`) พร้อมแยกช่วงวันโรงแรม/ที่พัก/เช่ารถ/เที่ยวบิน/อีเวนต์/ประกันสินค้าออก; รองรับใบเสร็จ Apple (`(Monthly)` + `Renews Jan 3, 2027` และดึงชื่อรายการ `iCloud+` แทน `Apple`), Google Play (`รวม: ฿179.00/เดือน` และดึงชื่อรายการ `YouTube Premium` แทน `Google Play`), วันต่ออายุเดือนไทยเต็ม (`14 มกราคม 2570`), และยอดรวมไทย (`รวมเงินทั้งสิ้น`, `รวม:`); อ่านยอดรวมจากบรรทัดติดกันของอีเมล HTML และไม่เดาเมื่อมียอดขัดแย้งกัน
 - `lib/discovery.ts` (`detectRecurringPattern`): ตรวจรูปแบบการจ่ายซ้ำตามช่วงเวลาสม่ำเสมอและยอดเงินใกล้เคียงกัน (ปฏิเสธใบเสร็จเรียกรถ/ซื้อของที่วันและราคาไม่สม่ำเสมอ)
 - `apps/api/src/discovery/discovery-core.ts` & `discovery-service.ts`: ตัด `"order"` ออกจาก `GMAIL_SEARCH_TERMS` และเพิ่มคำบิล/สมาชิกไทย-อังกฤษ; ใบเสร็จ Gmail ที่ยังไม่มีหลักฐานจ่ายซ้ำเก็บไว้เงียบ ๆ ใน `detection_sources` (`candidate_id = NULL`, ไม่นับในป้ายแจ้งเตือน/รายการรอตรวจสอบ/ยอดพบใน Gmail) และเปิดการ์ดเมื่อมีรูปแบบจ่ายซ้ำในภายหลัง; การจับคู่ต่ออายุ/เปลี่ยนราคากับบิลที่ติดตามอยู่แล้วและใบเสร็จจากการสแกน/ส่งต่อ (OCR) ทำงานเหมือนเดิม
 - Migration `1795881622000_gmail_recurring_evidence.sql` (additive ปลอดภัยขณะ API รุ่นเก่ายังทำงาน): เพิ่ม `detection_sources.parser_version`, `email_accounts.rules_version` และ `subscription_candidates.rules_version` (ค่าเริ่มต้น `1`); ล้างการ์ด Gmail เดิมที่ยังไม่ได้ตัดสินใจและไม่มีหลักฐานจ่ายซ้ำอัตโนมัติทันทีเมื่อผู้ใช้เปิดดู (ไม่แตะการ์ดที่ตัดสินใจแล้ว, การ์ด OCR, การ์ดเปลี่ยนราคา หรือการ์ดที่มีหลักฐานจ่ายซ้ำ) และอ่านอีเมล Gmail เดิมซ้ำ 1 ครั้งในซิงก์ถัดไปเพื่ออัปเกรดเป็นกฎรุ่น 2
@@ -321,10 +321,10 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 | ชุด | ผล |
 |---|---|
 | TypeScript (`npm run test:types`) | ผ่าน (0 errors) |
-| Unit (`npm run test:unit`) | ผ่าน 32 ไฟล์ 414 กรณี (`email-evidence.test.ts`, `discovery.test.ts`, `splits.test.ts`, `i18n.test.ts`) |
-| BDD (`npm run test:bdd`) | ผ่าน 64 scenarios, 433 steps (รวมฉากภาษาไทยเพิ่ม 3 ฉากใน `subscription-discovery.feature`) |
-| Production build (`unset NODE_ENV && npm run build`) | ผ่าน |
-| Integration (`npm run test:integration`) | ผ่าน 12 ไฟล์ 176 กรณีบน PostgreSQL 16 (รวม `migrations.test.ts` 23/23 และ `subscription-discovery.test.ts` 24/24 ทดสอบการล้างการ์ดเดิมและซิงก์อ่านซ้ำ) |
-| Playwright E2E (`npm run test:e2e`) | ผ่าน 318 กรณี, ข้าม 82 ตามเงื่อนไข project, ล้ม 0 (รวมเทสต์เงื่อนไขการแชร์ภาษาไทยใน `split-bill.spec.ts`, `review-center.spec.ts`, `gmail-sync.spec.ts`, `thai-ui.spec.ts`) |
+| Unit (`npm run test:unit`) | ผ่าน 32 ไฟล์ 450 กรณี (รวม `email-evidence.test.ts` 47 กรณี ครอบคลุมชุดเมลจริงสังเคราะห์ 36 ฉบับ: ซื้อครั้งเดียว 18/18 ไม่เปิดการ์ดผิด และบิลซ้ำ/ค่าบริการ 18/18 พบครบทุกยอด, `discovery.test.ts`, `splits.test.ts`, `i18n.test.ts`) |
+| BDD (`npm run test:bdd`) | ผ่าน 65 scenarios, 444 steps (รวมฉากภาษาไทยเพิ่ม 4 ฉากใน `subscription-discovery.feature`) |
+| Production build (`unset NODE_ENV && npm run build`) | ผ่าน (14/14 static pages) |
+| Integration (`npm run test:integration` และ `subscription-discovery.test.ts`) | ผ่านครบ 12 ไฟล์ 176 กรณี และรันซ้ำ `subscription-discovery.test.ts` 24/24 หลังปรับกฎข้อความ |
+| Playwright E2E | รันเต็มชุดผ่าน 318 กรณี (ข้าม 82, ล้ม 0) และรันซ้ำ `gmail-sync.spec.ts` + `review-center.spec.ts` ผ่าน 24 กรณี (ข้าม 6, ล้ม 0) หลังปรับกฎข้อความ |
 
 **ยังไม่ได้ตรวจ** กล่องจดหมาย Gmail และข้อมูลโปรดักชันจริง (ใช้เฉพาะอีเมลสังเคราะห์ทั้งหมด), เครื่องจริง iOS/Android, Safari/Firefox จริง และ CI บน GitHub

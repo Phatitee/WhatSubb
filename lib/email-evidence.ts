@@ -41,6 +41,8 @@ export interface EmailLineItem {
 const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
   "ม.ค.": 1, "ก.พ.": 2, "มี.ค.": 3, "เม.ย.": 4, "พ.ค.": 5, "มิ.ย.": 6, "ก.ค.": 7, "ส.ค.": 8, "ก.ย.": 9, "ต.ค.": 10, "พ.ย.": 11, "ธ.ค.": 12,
+  "มกราคม": 1, "กุมภาพันธ์": 2, "มีนาคม": 3, "เมษายน": 4, "พฤษภาคม": 5, "มิถุนายน": 6,
+  "กรกฎาคม": 7, "สิงหาคม": 8, "กันยายน": 9, "ตุลาคม": 10, "พฤศจิกายน": 11, "ธันวาคม": 12,
 };
 
 function pad(n: number): string {
@@ -53,6 +55,23 @@ function toIso(year: number, month: number, day: number): string | null {
   return isValidIsoDate(iso) ? iso : null;
 }
 
+function lookupMonth(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (/^[A-Za-z]/.test(trimmed)) {
+    const low = trimmed.toLowerCase();
+    const key = low.startsWith("sept") ? "sept" : low.slice(0, 3);
+    return MONTHS[key] ?? null;
+  }
+  return MONTHS[trimmed] ?? null;
+}
+
+function daysBetween(a: string, b: string): number {
+  return Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86_400_000);
+}
+
+const SINGLE_DATE_PATTERN =
+  /(\d{4}-\d{2}-\d{2}|\b\d{1,2}\/\d{1,2}\/\d{4}\b|\b[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}\b|\b\d{1,2}\s+(?:[A-Za-z]{3,9}|[ก-๙]{1,3}\.[ก-๙]{1,2}\.|[ก-๙]{4,12})\s+\d{4}\b)/g;
+
 export function parseEmailDate(text: string): string | null {
   const iso = text.match(/(\d{4})-(\d{2})-(\d{2})/);
   if (iso) return toIso(Number(iso[1]), Number(iso[2]), Number(iso[3]));
@@ -60,14 +79,112 @@ export function parseEmailDate(text: string): string | null {
   if (dmy) return toIso(Number(dmy[3]), Number(dmy[2]), Number(dmy[1]));
   const mdy = text.match(/\b([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b/);
   if (mdy) {
-    const month = MONTHS[mdy[1].slice(0, mdy[1].toLowerCase() === "sept" ? 4 : 3).toLowerCase()];
+    const month = lookupMonth(mdy[1]);
     if (month) return toIso(Number(mdy[3]), month, Number(mdy[2]));
   }
-  const dmyText = text.match(/\b(\d{1,2})\s+([A-Za-z]{3,9}|[ก-๙]{1,3}\.[ก-๙]{1,2}\.)\s+(\d{4})\b/);
+  const dmyText = text.match(/\b(\d{1,2})\s+([A-Za-z]{3,9}|[ก-๙]{1,3}\.[ก-๙]{1,2}\.|[ก-๙]{4,12})\s+(\d{4})\b/);
   if (dmyText) {
-    const key = /^[A-Za-z]/.test(dmyText[2]) ? dmyText[2].slice(0, 3).toLowerCase() : dmyText[2];
-    const month = MONTHS[key];
+    const month = lookupMonth(dmyText[2]);
     if (month) return toIso(Number(dmyText[3]), month, Number(dmyText[1]));
+  }
+  return null;
+}
+
+interface ServicePeriodMatch {
+  lineIndex: number;
+  start: string;
+  end: string;
+  days: number;
+  cycle: DiscoveryCycle;
+  cycleInterval: number | null;
+}
+
+function cycleForPeriodDays(days: number): { cycle: DiscoveryCycle; cycleInterval: number | null } | null {
+  if (days >= 6 && days <= 8) return { cycle: "weekly", cycleInterval: null };
+  if (days >= 27 && days <= 33) return { cycle: "monthly", cycleInterval: null };
+  if (days >= 85 && days <= 95) return { cycle: "every_n_months", cycleInterval: 3 };
+  if (days >= 175 && days <= 190) return { cycle: "every_n_months", cycleInterval: 6 };
+  if (days >= 355 && days <= 376) return { cycle: "annual", cycleInterval: null };
+  return null;
+}
+
+const SAME_MONTH_DMY_RANGE =
+  /\b(\d{1,2})\s*[-–—]\s*(\d{1,2})\s+([A-Za-z]{3,9}|[ก-๙]{1,3}\.[ก-๙]{1,2}\.|[ก-๙]{4,12})\s+(\d{4})\b/;
+const SAME_MONTH_MDY_RANGE =
+  /\b([A-Za-z]{3,9})\.?\s+(\d{1,2})\s*[-–—]\s*(\d{1,2}),?\s+(\d{4})\b/;
+
+/** Parses a date range such as `Dec 5, 2026 – Jan 5, 2027` or `1-30 พ.ย. 2569`. */
+function parseDateRangeOnLine(line: string): { start: string; end: string; days: number } | null {
+  const matches = [...line.matchAll(SINGLE_DATE_PATTERN)];
+  if (matches.length >= 2) {
+    for (let i = 0; i < matches.length - 1; i += 1) {
+      const first = matches[i];
+      const second = matches[i + 1];
+      const between = line.slice((first.index ?? 0) + first[0].length, second.index ?? 0).trim();
+      if (!/^(?:[-–—]|to|ถึง)$/i.test(between)) continue;
+      const start = parseEmailDate(first[0]);
+      const end = parseEmailDate(second[0]);
+      if (start && end && end > start) {
+        return { start, end, days: daysBetween(start, end) };
+      }
+    }
+  }
+  const sameDmy = line.match(SAME_MONTH_DMY_RANGE);
+  if (sameDmy) {
+    const month = lookupMonth(sameDmy[3]);
+    if (month) {
+      const start = toIso(Number(sameDmy[4]), month, Number(sameDmy[1]));
+      const end = toIso(Number(sameDmy[4]), month, Number(sameDmy[2]));
+      if (start && end && end > start) {
+        return { start, end, days: daysBetween(start, end) };
+      }
+    }
+  }
+  const sameMdy = line.match(SAME_MONTH_MDY_RANGE);
+  if (sameMdy) {
+    const month = lookupMonth(sameMdy[1]);
+    if (month) {
+      const start = toIso(Number(sameMdy[4]), month, Number(sameMdy[2]));
+      const end = toIso(Number(sameMdy[4]), month, Number(sameMdy[3]));
+      if (start && end && end > start) {
+        return { start, end, days: daysBetween(start, end) };
+      }
+    }
+  }
+  return null;
+}
+
+/** Travel, lodging, rental and event bookings carry date ranges that are NOT billing cycles. */
+const TRAVEL_OR_EVENT_CONTEXT =
+  /\b(?:check[\s-]?in|check[\s-]?out|hotel|resort|hostel|villa|airbnb|homestay|accommodation|stay\s+dates|per\s+night|\d+\s+nights?|room\s+type|guests?|booking\s+(?:confirmation|reference)|reservation|itinerary|e-?ticket|flight\b|airline|depart(?:ure)?|arrival|boarding|passenger|pnr\b|car\s+rental|vehicle\s+rental|rental\s+period|pick[\s-]?up|picked\s+up|drop[\s-]?off|event\s+date|concert|admission|conference|workshop)\b|เช็คอิน|เช็คเอาท์|เข้าพัก|โรงแรม|ที่พัก|คืนละ|จำนวนคืน|ผู้เข้าพัก|เที่ยวบิน|สายการบิน|ผู้โดยสาร|ตั๋วเครื่องบิน|บัตรเข้าชม|คอนเสิร์ต|เช่ารถ|เช่าอุปกรณ์/i;
+
+const NON_BILLING_RANGE_LINE =
+  /\b(?:warranty|guarantee|valid(?:ity)?|expir(?:es|ation|y)|voucher|coupon|gift\s+card)\b|รับประกัน|ใช้ได้ถึง|หมดอายุ|คูปอง/i;
+
+const BILLING_PERIOD_CONTEXT =
+  /\b(?:receipt\s+(?:number|no\.?|#)|invoice|qty\b|billing\s+period|service\s+period|subscription|membership|plan\b|auto-?renew)\b|รอบบิล|ค่าบริการ|ใบเสร็จ/i;
+
+function extractServicePeriod(subject: string, lines: readonly string[]): ServicePeriodMatch | null {
+  const allText = `${subject}\n${lines.join("\n")}`;
+  if (TRAVEL_OR_EVENT_CONTEXT.test(allText)) return null;
+
+  const hasBillingContext = BILLING_PERIOD_CONTEXT.test(allText);
+  for (let i = 0; i < lines.length; i += 1) {
+    if (NON_BILLING_RANGE_LINE.test(lines[i])) continue;
+    const range = parseDateRangeOnLine(lines[i]);
+    if (!range) continue;
+    const cycleInfo = cycleForPeriodDays(range.days);
+    if (!cycleInfo) continue;
+    // A 7-day range requires invoice/billing context so casual one-week date windows don't trigger.
+    if (cycleInfo.cycle === "weekly" && !hasBillingContext) continue;
+    return {
+      lineIndex: i,
+      start: range.start,
+      end: range.end,
+      days: range.days,
+      cycle: cycleInfo.cycle,
+      cycleInterval: cycleInfo.cycleInterval,
+    };
   }
   return null;
 }
@@ -101,9 +218,16 @@ function parseCycle(text: string): { cycle: DiscoveryCycle; cycleInterval: numbe
   if (everyMonths) return { cycle: "every_n_months", cycleInterval: Number(everyMonths[1]) };
   const everyYears = text.match(/(?:every|ทุก)\s*(\d+)\s*(?:years?|ปี)/i);
   if (everyYears) return { cycle: "every_n_years", cycleInterval: Number(everyYears[1]) };
-  if (/\b(?:monthly|per month|\/\s?month|\/\s?mo)\b|รายเดือน|ประจำเดือน/i.test(text)) return { cycle: "monthly", cycleInterval: null };
-  if (/\b(?:annual|annually|yearly|per year|\/\s?year|\/\s?yr)\b|รายปี|ประจำปี/i.test(text)) return { cycle: "annual", cycleInterval: null };
-  if (/\b(?:weekly|per week|\/\s?week)\b|รายสัปดาห์/i.test(text)) return { cycle: "weekly", cycleInterval: null };
+  if (/\bquarterly\b|รายไตรมาส/i.test(text)) return { cycle: "every_n_months", cycleInterval: 3 };
+  if (/\b(?:monthly|per month|\/\s?month|\/\s?mo)\b|รายเดือน|ประจำเดือน|\/\s*เดือน|ต่อเดือน/i.test(text)) {
+    return { cycle: "monthly", cycleInterval: null };
+  }
+  if (/\b(?:annual|annually|yearly|per year|\/\s?year|\/\s?yr)\b|รายปี|ประจำปี|\/\s*ปี|ต่อปี/i.test(text)) {
+    return { cycle: "annual", cycleInterval: null };
+  }
+  if (/\b(?:weekly|per week|\/\s?week)\b|รายสัปดาห์|\/\s*สัปดาห์|ต่อสัปดาห์/i.test(text)) {
+    return { cycle: "weekly", cycleInterval: null };
+  }
   return null;
 }
 
@@ -117,14 +241,14 @@ function cleanLines(text: string): string[] {
 
 /** Markers that begin an email footer (copyright, unsubscribe, automated-sender boilerplate). */
 const FOOTER_START =
-  /^(?:©|copyright\b|all\s+rights\s+reserved\b|you(?:'re| are)?\s+receiv(?:ing|ed)\s+this\s+e?-?mail\b|this\s+(?:e?-?mail|message)\s+was\s+sent\s+to\b|to\s+unsubscribe\b|unsubscribe\b|manage\s+(?:your\s+)?(?:e?-?mail|notification|communication|marketing|subscription)\s+preferences\b|update\s+(?:your\s+)?(?:e?-?mail|communication|subscription)\s+preferences\b|หากไม่ต้องการรับอีเมล|ยกเลิกการรับข่าวสาร|จัดการการตั้งค่าอีเมล|ตั้งค่าการรับอีเมล|อีเมลนี้ส่งโดยระบบอัตโนมัติ\s*กรุณาอย่าตอบกลับ)/i;
+  /^(?:©|copyright\b|all\s+rights\s+reserved\b|you(?:'re| are)?\s+receiv(?:ing|ed)\s+this\s+e?-?mail\b|this\s+(?:e?-?mail|message)\s+was\s+sent\s+to\b|to\s+unsubscribe\b|unsubscribe\b|manage\s+(?:your\s+)?(?:e?-?mail|notification|communication|marketing|subscription|billing)\s+preferences\b|update\s+(?:your\s+)?(?:e?-?mail|communication|subscription)\s+preferences\b|หากไม่ต้องการรับอีเมล|ยกเลิกการรับข่าวสาร|จัดการการตั้งค่าอีเมล|ตั้งค่าการรับอีเมล|อีเมลนี้ส่งโดยระบบอัตโนมัติ\s*กรุณาอย่าตอบกลับ)/i;
 
-/** Boilerplate lines (menus, email/newsletter preferences, unsubscribe links) that never prove a recurring bill. */
+/** Boilerplate, account-management links and newsletter preferences that never prove a recurring bill. */
 const BOILERPLATE_LINE =
-  /\b(?:unsubscribe|opt[\s-]?out|mailing\s+list|email\s+preferences|notification\s+preferences|communication\s+preferences|subscription\s+preferences|email\s+subscriptions?|newsletter\s+subscriptions?)\b|subscribe\s+to\s+(?:our\s+)?(?:newsletter|updates|blog|deals|offers|mailing\s+list)|ยกเลิกการรับข่าวสาร|สมัครรับข่าวสาร|ตั้งค่าการรับอีเมล|จัดการการรับข่าวสาร/i;
+  /\b(?:unsubscribe|opt[\s-]?out|mailing\s+list|email\s+preferences|notification\s+preferences|communication\s+preferences|subscription\s+preferences|billing\s+preferences|email\s+subscriptions?|newsletter\s+subscriptions?)\b|subscribe\s+to\s+(?:our\s+)?(?:newsletter|updates|blog|deals|offers|mailing\s+list)|\b(?:manage|view|update|change|edit|check)\s+(?:your\s+)?(?:subscriptions?|memberships?|plans?|billing)\b|ยกเลิกการรับข่าวสาร|สมัคร(?:สมาชิก)?รับข่าวสาร|ตั้งค่าการรับอีเมล|จัดการ(?:การรับข่าวสาร|การสมัคร(?:รับข้อมูล|สมาชิก)?|สมาชิก|แพ็กเกจ)/i;
 
 /** Navigation bars like `Home | Orders | Subscriptions | Help`. */
-const NAV_MENU_WORD = /\b(?:home|orders?|subscriptions?|account|help|support|privacy|terms|contact|settings|shop|deals|unsubscribe|preferences)\b|หน้าหลัก|ช่วยเหลือ|ตั้งค่า|ความเป็นส่วนตัว|เงื่อนไข/i;
+const NAV_MENU_WORD = /\b(?:home|orders?|rides?|food|subscriptions?|account|help|support|privacy|terms|contact|settings|shop|deals|unsubscribe|preferences|lazmall)\b|หน้าหลัก|ช่วยเหลือ|ตั้งค่า|ความเป็นส่วนตัว|เงื่อนไข/i;
 
 function isNavMenuLine(line: string): boolean {
   const parts = line.split(/\s*[|•·]\s*/).filter(Boolean);
@@ -133,9 +257,9 @@ function isNavMenuLine(line: string): boolean {
   return shortNavCount >= 2;
 }
 
-/** Promotional banners and upsell ads inside an email (e.g. a GrabUnlimited advert in a ride receipt). */
+/** Promotional banners, calls-to-action and upsell ads inside an email (e.g. a GrabUnlimited advert in a ride receipt). */
 const PROMO_AD_LINE =
-  /%\s*off\b|\b(?:special\s+offer|limited[\s-]time|promo(?:tion|tional)?|coupon|voucher|cashback)\b|\b(?:subscribe\s+now|subscribe\s+to\b|upgrade\s+(?:now|today|to)\b|switch\s+to\s+(?:annual|yearly|monthly)\b|try\s+.{0,40}\s+free\b|start\s+(?:your\s+)?free\s+trial\b|join\s+.{0,30}\s+(?:today|now|for)\b|get\s+(?:unlimited|free\s+delivery)|free\s+delivery|ride\s+discounts?|member\s+discounts?|exclusive\s+(?:perks|deals|benefits|offers)|for\s+only\b|starting\s+at\b|as\s+low\s+as\b|save\s+(?:more|up\s+to|\d+%)\b|unlock\s+.{0,30}\s+(?:benefits|perks|discounts|savings))\b|(?:ข้อเสนอพิเศษ|โปรโมชั่น|โปรโมชัน|ส่วนลดพิเศษ|สมัครวันนี้|สมัครเลย|ประหยัดเพิ่ม|ประหยัดสูงสุด|รับสิทธิ์พิเศษ|อัปเกรดเลย|ส่งฟรีไม่จำกัด|ฟรีค่าส่ง|รับส่วนลด|เริ่มต้นเพียง|เพียง\s*[\d,.]+\s*(?:บาท|THB))/i;
+  /%\s*off\b|\b(?:special\s+offer|limited[\s-]time|promo(?:tion|tional)?|coupon|voucher|cashback)\b|\b(?:subscribe\s+(?:now|today|to\b)|upgrade\s+(?:now|today|to\b)|switch\s+to\s+(?:annual|yearly|monthly)\b|renew\s+(?:your\s+)?(?:subscription|membership|plan)(?:\s+(?:today|now))?\b|start\s+(?:your\s+)?(?:subscription|membership|free\s+trial)\b|try\s+.{0,40}\s+free\b|join\s+.{0,40}\b(?:today|now|for|membership|club|plus|rewards?)\b|become\s+a\s+member\b|member\s+prices?\b|get\s+(?:unlimited|free\s+delivery|your\s+(?:subscription|membership))|free\s+delivery|ride\s+discounts?|member\s+discounts?|exclusive\s+(?:perks|deals|benefits|offers)|for\s+only\b|starting\s+at\b|as\s+low\s+as\b|you\s+saved\b|save\s+(?:more|up\s+to|\d+%)\b|unlock\s+.{0,40}\b(?:benefits|perks|discounts|savings|member)\b)\b|(?:ข้อเสนอพิเศษ|โปรโมชั่น|โปรโมชัน|ส่วนลดพิเศษ|สมัคร(?:สมาชิก)?(?:วันนี้|เลย)|ต่ออายุ(?:สมาชิก|แพ็กเกจ)(?:วันนี้|เลย)|ประหยัด(?:ไป|ค่าส่ง|เพิ่ม|สูงสุด)|คุณประหยัด|รับสิทธิ์พิเศษ|อัปเกรดเลย|ส่งฟรีไม่จำกัด|ฟรีค่าส่ง|รับส่วนลด|รับคูปอง|เริ่มต้นเพียง|เพียง\s*[\d,.]+\s*(?:บาท|THB))/i;
 
 const TRIAL_END_EXCLUSION = /\b(?:trial\s+ends?|end(?:s|ing)?\s+on)\b|วันสิ้นสุดทดลอง|สิ้นสุด(?:ช่วง)?ทดลอง/i;
 
@@ -146,7 +270,7 @@ function isPromoAdLine(line: string): boolean {
   return false;
 }
 
-/** Strips footers, menus, unsubscribe/preference lines and promotional ads from email lines. */
+/** Strips footers, menus, unsubscribe/preference links and promotional ads from email lines. */
 function billingLines(lines: readonly string[]): string[] {
   const kept: string[] = [];
   for (let i = 0; i < lines.length; i += 1) {
@@ -170,7 +294,7 @@ function senderDisplayName(from: string): string | null {
 }
 
 const PAYMENT_WORDS =
-  /\be?-?receipt\b|payment\s+(?:received|successful|confirmation|confirmed|processed|complete(?:d)?)|thank\s+you\s+for\s+your\s+(?:payment|purchase|order|subscription|renewal)|(?:invoice\s+paid|paid\s+invoice)|(?:you(?:'ve| have)|has\s+been|was)\s+(?:been\s+)?charged|charged\s+to\s+your|amount\s+paid|has\s+been\s+renewed|(?:subscription|membership)\s+renewed|auto-?renewed|renewal\s+confirmation|ใบเสร็จ|ชำระ(?:เงิน|ค่าบริการ|ยอด)?(?:สำเร็จ|เรียบร้อย|แล้ว)|ได้รับ(?:การ)?ชำระ(?:เงิน|ค่าบริการ)|หัก(?:บัญชี|เงิน|บัตร)(?:อัตโนมัติ)?(?:สำเร็จ|เรียบร้อย)|ตัด(?:เงิน|บัตร|ยอด)(?:อัตโนมัติ)?(?:สำเร็จ|เรียบร้อย)|ต่ออายุ(?:สมาชิก|แพ็กเกจ|บริการ)(?:สำเร็จ|เรียบร้อย|แล้ว)/i;
+  /\be?-?receipt\b|payment\s+(?:received|successful|confirmation|confirmed|processed|complete(?:d)?)|thank\s+you\s+for\s+your\s+(?:payment|purchase|order|subscription|renewal)|(?:invoice\s+(?:is\s+)?paid|paid\s+invoice)|(?:you(?:'ve| have)|has\s+been|was)\s+(?:been\s+)?charged|charged\s+to\s+your|amount\s+paid|has\s+been\s+renewed|(?:subscription|membership)\s+renewed|auto-?renewed|renewal\s+confirmation|ใบเสร็จ|ชำระ(?:เงิน|ค่าบริการ|ยอด)?(?:สำเร็จ|เรียบร้อย|แล้ว)|ได้รับ(?:การ)?ชำระ(?:เงิน|ค่าบริการ)|หัก(?:บัญชี|เงิน|บัตร)(?:อัตโนมัติ)?(?:สำเร็จ|เรียบร้อย)|ตัด(?:เงิน|บัตร|ยอด)(?:อัตโนมัติ)?(?:สำเร็จ|เรียบร้อย)|ต่ออายุ(?:สมาชิก|แพ็กเกจ|บริการ)(?:สำเร็จ|เรียบร้อย|แล้ว)/i;
 
 const PROMO_WORDS =
   /%\s*off|special\s+offer|limited[\s-]time|promo(?:tion)?\b|\bdeal\b|upgrade\s+now|subscribe\s+now|ข้อเสนอพิเศษ|โปรโมชั่น|โปรโมชัน|ส่วนลด/i;
@@ -202,15 +326,20 @@ function labelled(lines: readonly string[], labels: RegExp): string | null {
   return null;
 }
 
-/** Reads `Label: value` or neighbouring-line `Label\nvalue` when `validate(next)` accepts the value. */
+/**
+ * Reads `Label: value`, `Label value` (when `parse(value)` succeeds), or neighbouring-line
+ * `Label\nvalue` when `parse(next)` succeeds.
+ */
 function labelledOrNext<T>(
   lines: readonly string[],
   labels: RegExp,
   parse: (value: string) => T | null,
 ): T | null {
-  const inline = labelled(lines, labels);
-  if (inline) {
-    const parsed = parse(inline);
+  const sameLine = new RegExp(`^(?:${labels.source})(?:\\s*[:：]\\s*|\\s+)(.+)$`, "i");
+  for (const line of lines) {
+    const match = line.match(sameLine);
+    if (!match) continue;
+    const parsed = parse(match[1].trim());
     if (parsed !== null) return parsed;
   }
   const bareLabel = new RegExp(`^(?:${labels.source})\\s*[:：]?\\s*$`, "i");
@@ -223,7 +352,7 @@ function labelledOrNext<T>(
 }
 
 const PRIMARY_TOTAL_SOURCE =
-  "(?:grand\\s+|net\\s+)?total(?:\\s+(?:paid|charged|amount|due|billed))?|amount\\s+(?:paid|charged|billed|due)|payment\\s+amount|charge\\s+amount|ยอดชำระ(?:ทั้งสิ้น|สุทธิ)?|ยอดรวม(?:ทั้งสิ้น|สุทธิ)?|ยอดเงินที่ชำระ|จำนวนเงินที่ชำระ|รวมทั้งสิ้น|รวมสุทธิ|ราคารวม";
+  "(?:grand\\s+|net\\s+)?total(?:\\s+(?:paid|charged|amount|due|billed))?|amount\\s+(?:paid|charged|billed|due)|payment\\s+amount|charge\\s+amount|ยอดชำระ(?:ทั้งสิ้น|สุทธิ)?|ยอดรวม(?:ทั้งสิ้น|สุทธิ)?|ยอดเงิน(?:ที่ชำระ|รวม)|จำนวนเงินที่ชำระ|รวม(?:เงิน|เป็นเงิน)?(?:ทั้งสิ้น|สุทธิ)?|ราคารวม";
 
 const SECONDARY_TOTAL_SOURCE = "total\\s+price|amount|price|จำนวนเงิน(?:ทั้งสิ้น|สุทธิ)?";
 
@@ -335,22 +464,37 @@ function extractTotalAmount(lines: readonly string[]): {
   return null;
 }
 
-/** Explicit recurring, membership, or recurring utility-bill wording tied to the charge (not footers/ads). */
+/** Parenthesized billing cycle on an item/plan line, e.g. `iCloud+ with 200 GB (Monthly)` or `YouTube Premium (รายเดือน)`. */
+const BRACKETED_CYCLE =
+  /\((?:monthly|annual|annually|yearly|weekly|quarterly|รายเดือน|รายปี|รายสัปดาห์|รายไตรมาส)\)/i;
+
+/** Per-period charge rate on a billing line (promo ads are already stripped). */
+const PERIOD_RATE =
+  /(?:(?:THB|฿|US\$|USD|\$)\s*[\d,]+(?:\.\d{1,2})?|[\d,]+(?:\.\d{1,2})?\s*(?:THB|บาท|USD))\s*(?:\/\s*(?:month|mo|year|yr|week|เดือน|ปี|สัปดาห์)|\bper\s+(?:month|year|week)\b|ต่อ(?:เดือน|ปี|สัปดาห์))/i;
+
+/**
+ * Explicit recurring, paid membership, or recurring utility-bill wording tied to THIS charge
+ * (never bare calls to action like "Manage your membership" or "Renew your subscription today").
+ */
 const RECURRING_WORDING =
-  /\bsubscription\b(?!\s+preferences\b)|\b(?:auto-?renew(?:al|s|ed|ing)?|renews?\s+(?:automatically|every|on|monthly|annually|yearly|weekly)|automatic\s+(?:renewal|billing|payment)|auto-?pay|recurring\s+(?:payment|charge|bill|billing|plan|invoice))\b|\b(?:billing\s+cycle|billing\s+period|next\s+(?:billing|payment|charge)\s+date|renewal\s+date|trial\s+ends?)\b|\bmembership\s+(?:fee|payment|receipt|renewal|plan|billing|invoice|charge)\b|\b(?:monthly|annual|yearly|weekly|paid|plus|pro|premium|family|individual)\s+membership\b|\byour\s+(?:[a-z0-9+]+\s+){0,3}membership\b|\b(?:monthly|annual|yearly|weekly)\s+(?:plan|bill|statement|charge|fee|service)\b|\bbilled\s+(?:monthly|annually|yearly|weekly)\b|\b(?:utility|electric(?:ity)?|water|phone|mobile|internet|broadband|fiber|fibre|postpaid)\s+(?:bill|statement|service\s+charge|invoice)\b|\b(?:insurance\s+(?:premium|renewal|policy\s+renewal)|policy\s+renewal|monthly\s+rent|rent\s+(?:bill|invoice|receipt|payment))\b|ค่าสมาชิก|ต่ออายุ(?:สมาชิก|แพ็กเกจ|บริการ|อัตโนมัติ)|การสมัครสมาชิก|บิลสมาชิก|รอบบิล|รอบการเรียกเก็บ|วันต่ออายุ|ตัด(?:เงิน|บัตร|ยอด)อัตโนมัติ|หักบัญชีอัตโนมัติ|เรียกเก็บ(?:เงิน)?อัตโนมัติ|ชำระอัตโนมัติ|วันสิ้นสุดทดลอง|ทดลองใช้.*สิ้นสุด|(?:แพ็กเกจ|ค่าบริการ|บิล|แผน|สมาชิก)(?:แบบ)?(?:รายเดือน|รายปี|รายสัปดาห์|รายไตรมาส|ประจำเดือน|ประจำปี)|ใบแจ้ง(?:ค่าบริการ|ยอดค่าบริการ|หนี้ค่าบริการ)|ค่าบริการโทรศัพท์|ค่าโทรศัพท์(?:รายเดือน)?|ค่ามือถือ|ค่าอินเทอร์เน็ต|ค่าเน็ตบ้าน|ค่าไฟฟ้า|ค่าไฟประจำเดือน|ค่าน้ำประปา|ค่าส่วนกลาง|ค่าเช่า(?:ห้อง|บ้าน|คอนโด|รายเดือน)?|เบี้ยประกัน|ต่ออายุกรมธรรม์/i;
+  /\b(?:subscription|membership)\s+(?:receipt|invoice|payment|charge|fee|renewal|billing|plan|order|confirmed|renewed)\b|\b(?:your\s+)?(?:[\p{L}\p{N}+' -]{1,36}\s+)?(?:subscription|membership)\s+(?:has\s+been\s+|was\s+|is\s+)?(?:renewed|charged|billed|paid|activated|confirmed)\b|\b(?:paid|billed|charged|payment(?:\s+(?:received|for))?|receipt\s+for|thank\s+you\s+for)\b.{0,40}\b(?:subscription|membership)\b|\b(?:monthly|annual|yearly|weekly|quarterly|paid|plus|pro|premium|family|individual)\s+(?:subscription|membership)\b|\b(?:subscription|membership)\s*(?:\(|[:：—–-])\s*(?:monthly|annual|yearly|weekly|auto-?renew)|^(?:subscription|membership)\s*[:：]|\b(?:auto-?renew(?:al|s|ed|ing)?|renews?\s+(?:automatically|every|on\b|[A-Z][a-z]{2,8}\.?\s+\d{1,2}|\d{1,2}\s+[A-Za-zก-๙]|\d{4}-\d{2}-\d{2})|automatic(?:ally)?\s+(?:renew(?:al|s|ed)?|billing|payment)|auto-?pay|recurring\s+(?:payment|charge|bill|billing|plan|invoice))\b|\b(?:billing\s+cycle|billing\s+period|service\s+period|next\s+(?:billing|payment|charge)\s+date|renewal\s+date|trial\s+ends?)\b|\b(?:monthly|annual|yearly|weekly)\s+(?:plan|bill|statement|charge|fee|service)\b|\bbilled\s+(?:monthly|annually|yearly|weekly)\b|\b(?:utility|electric(?:ity)?|water|phone|mobile|internet|broadband|fiber|fibre|postpaid)\s+(?:bill|statement|service\s+charge|invoice)\b|\b(?:insurance\s+(?:premium|renewal|policy\s+renewal)|policy\s+renewal|monthly\s+rent|rent\s+(?:bill|invoice|receipt|payment))\b|ค่าสมาชิก|ต่ออายุ(?:สมาชิก|แพ็กเกจ|บริการ|อัตโนมัติ)|การสมัครสมาชิก|บิลสมาชิก|รอบบิล|รอบการเรียกเก็บ|วันต่ออายุ|วันที่เรียกเก็บเงินครั้งถัดไป|ตัด(?:เงิน|บัตร|ยอด)อัตโนมัติ|หักบัญชีอัตโนมัติ|เรียกเก็บ(?:เงิน)?อัตโนมัติ|ชำระอัตโนมัติ|วันสิ้นสุดทดลอง|ทดลองใช้.*สิ้นสุด|(?:แพ็กเกจ|ค่าบริการ|บิล|แผน|สมาชิก)(?:แบบ)?(?:รายเดือน|รายปี|รายสัปดาห์|รายไตรมาส|ประจำเดือน|ประจำปี)|ใบแจ้ง(?:ค่าบริการ|ยอดค่าบริการ|หนี้ค่าบริการ)|ค่าบริการโทรศัพท์|ค่าโทรศัพท์(?:รายเดือน)?|ค่ามือถือ|ค่าอินเทอร์เน็ต|ค่าเน็ตบ้าน|ค่าไฟฟ้า|ค่าไฟประจำเดือน|ค่าน้ำประปา|ค่าส่วนกลาง|ค่าเช่า(?:ห้อง|บ้าน|คอนโด|รายเดือน)?|เบี้ยประกัน|ต่ออายุกรมธรรม์/iu;
+
+function isRecurringLine(line: string): boolean {
+  return RECURRING_WORDING.test(line) || BRACKETED_CYCLE.test(line) || PERIOD_RATE.test(line);
+}
 
 function hasRecurringWording(subject: string, lines: readonly string[]): boolean {
-  if (!isPromoAdLine(subject) && !BOILERPLATE_LINE.test(subject) && RECURRING_WORDING.test(subject)) {
+  if (!isPromoAdLine(subject) && !BOILERPLATE_LINE.test(subject) && isRecurringLine(subject)) {
     return true;
   }
-  return lines.some((line) => RECURRING_WORDING.test(line));
+  return lines.some((line) => isRecurringLine(line));
 }
 
 function inferUnambiguousBodyCycle(subject: string, lines: readonly string[]): { cycle: DiscoveryCycle; cycleInterval: number | null } | null {
   const candidates = new Map<string, { cycle: DiscoveryCycle; cycleInterval: number | null }>();
   const sources = [
     ...(!isPromoAdLine(subject) && !BOILERPLATE_LINE.test(subject) ? [subject] : []),
-    ...lines.filter((line) => RECURRING_WORDING.test(line)),
+    ...lines.filter((line) => isRecurringLine(line)),
   ];
   for (const text of sources) {
     const found = parseCycle(text);
@@ -368,33 +512,112 @@ function escapeRegExp(value: string): string {
 
 function stripCycleWords(value: string): string {
   return value
-    .replace(/\s*\((?:monthly|annual|annually|yearly|weekly|รายเดือน|รายปี|รายสัปดาห์)\)\s*/gi, " ")
+    .replace(/\s*\((?:monthly|annual|annually|yearly|weekly|quarterly|รายเดือน|รายปี|รายสัปดาห์|รายไตรมาส)\)\s*/gi, " ")
+    .replace(/\s*[-–—:]\s*(?:monthly|annual|annually|yearly|weekly)\s*(?:plan|subscription)?\s*$/i, "")
     .replace(/\s+\b(?:monthly|annual|annually|yearly|weekly)\b\s*$/i, "")
     .replace(/\s*(?:รายเดือน|รายปี|รายสัปดาห์)\s*$/i, "")
     .trim();
 }
 
+const STOREFRONT_SENDER = /^(?:apple|google\s+play|app\s+store)$/i;
+const METADATA_OR_GREETING_LINE =
+  /^(?:receipt|e-?receipt|invoice|order\b|date\b|paid\b|total\b|subtotal|tax\b|vat\b|qty\b|quantity|amount\b|payment\b|billing\b|renews?\b|thank\s+you|hello|hi\b|dear\b|ใบเสร็จ|ขอบคุณ|วันที่|ยอด|รวม|ชำระ|ต่ออายุ)/i;
+
+function isCleanItemTitle(line: string | undefined): line is string {
+  if (!line) return false;
+  const trimmed = line.trim();
+  if (trimmed.length < 2 || trimmed.length > 80) return false;
+  if (METADATA_OR_GREETING_LINE.test(trimmed)) return false;
+  if (parseAllAmounts(trimmed).length > 0) return false;
+  if (/^[\d\s.,:/-]+$/.test(trimmed)) return false;
+  return true;
+}
+
+/**
+ * Extracts the actual subscribed item name from storefront receipts (Apple, Google Play)
+ * or Stripe-style receipts with a service period above the item line.
+ */
+function extractItemServiceName(input: {
+  sender: string | null;
+  lines: readonly string[];
+  servicePeriod: ServicePeriodMatch | null;
+}): { merchantName: string; plan: string | null } | null {
+  const { sender, lines, servicePeriod } = input;
+
+  // 1. Storefront receipts (Apple, Google Play): name the subscribed app/service, not the store.
+  if (sender && STOREFRONT_SENDER.test(sender)) {
+    const bracketIndex = lines.findIndex((line) => BRACKETED_CYCLE.test(line));
+    if (bracketIndex >= 0) {
+      const cleaned = stripCycleWords(lines[bracketIndex]);
+      if (isCleanItemTitle(cleaned)) {
+        const prev = lines[bracketIndex - 1];
+        if (
+          isCleanItemTitle(prev) &&
+          prev.length < cleaned.length &&
+          cleaned.toLowerCase().startsWith(prev.toLowerCase())
+        ) {
+          return { merchantName: prev, plan: cleaned };
+        }
+        return { merchantName: cleaned, plan: null };
+      }
+    }
+    const renewsIndex = lines.findIndex((line) => /^renews?\b/i.test(line));
+    if (renewsIndex > 0) {
+      const above = stripCycleWords(lines[renewsIndex - 1]);
+      if (isCleanItemTitle(above)) return { merchantName: above, plan: null };
+    }
+  }
+
+  // 2. Stripe-style receipts: service period line (`Dec 5, 2026 – Jan 5, 2027`) immediately above the item (`Claude Pro` / `Qty 1`).
+  if (servicePeriod && servicePeriod.lineIndex + 1 < lines.length) {
+    const nextLine = stripCycleWords(lines[servicePeriod.lineIndex + 1]);
+    if (isCleanItemTitle(nextLine)) {
+      const afterItem = lines[servicePeriod.lineIndex + 2] ?? "";
+      if (/^qty\b/i.test(afterItem) || parseAllAmounts(afterItem).length > 0) {
+        return { merchantName: nextLine, plan: null };
+      }
+    }
+  }
+
+  return null;
+}
+
 /**
  * Resolves a more specific product name for platform memberships (for example,
- * "GrabUnlimited" or "Upwork Freelancer Plus") so a subscription does not share
- * a merchant key with unrelated one-off orders from the same platform sender.
+ * "GrabUnlimited", "Upwork Freelancer Plus", "iCloud+", "YouTube Premium", "Claude Pro")
+ * so a subscription does not share a merchant key with unrelated one-off orders from the same sender.
  */
 function resolveMerchantName(input: {
   merchantLine: string | null;
   from: string;
   subject: string;
   plan: string | null;
+  lines: readonly string[];
+  servicePeriod: ServicePeriodMatch | null;
   recurringSignal: boolean;
-}): string | null {
-  if (input.merchantLine) return input.merchantLine.slice(0, 120);
+}): { merchantName: string | null; plan: string | null } {
+  if (input.merchantLine) return { merchantName: input.merchantLine.slice(0, 120), plan: input.plan };
   const sender = senderDisplayName(input.from);
-  if (!sender) return null;
+  if (!sender) return { merchantName: null, plan: input.plan };
+
   if (input.recurringSignal) {
+    const itemName = extractItemServiceName({
+      sender,
+      lines: input.lines,
+      servicePeriod: input.servicePeriod,
+    });
+    if (itemName) {
+      return {
+        merchantName: itemName.merchantName.slice(0, 120),
+        plan: input.plan ?? itemName.plan?.slice(0, 120) ?? null,
+      };
+    }
+
     const senderPattern = new RegExp(`^(${escapeRegExp(sender)}[\\p{L}\\p{N}+' -]{1,50})`, "iu");
     if (input.plan) {
       const cleanedPlan = stripCycleWords(input.plan);
       if (senderPattern.test(cleanedPlan) && cleanedPlan.length > sender.length) {
-        return cleanedPlan.slice(0, 120);
+        return { merchantName: cleanedPlan.slice(0, 120), plan: input.plan };
       }
     }
     const subjectMatch = input.subject.match(
@@ -402,10 +625,12 @@ function resolveMerchantName(input: {
     );
     if (subjectMatch) {
       const candidate = stripCycleWords(subjectMatch[1]);
-      if (candidate.length > sender.length) return candidate.slice(0, 120);
+      if (candidate.length > sender.length) {
+        return { merchantName: candidate.slice(0, 120), plan: input.plan };
+      }
     }
   }
-  return sender.slice(0, 120);
+  return { merchantName: sender.slice(0, 120), plan: input.plan };
 }
 
 const ITEM_LINE = /^(?:[-*•]\s*|item\s*[:：]\s*)(.+?)\s*(?:[:：—–-]\s*|\s{2,})((?:THB|฿|USD|US\$|\$)\s*[\d,]+(?:\.\d{1,2})?|[\d,]+(?:\.\d{1,2})?\s*(?:THB|บาท|USD))\s*(.*)$/i;
@@ -421,25 +646,33 @@ export function parseEmailEvidence(message: EmailMessageInput): EmailLineItem[] 
   const merchantLine = labelled(lines, /merchant|service|provider|seller|ผู้ให้บริการ|บริการ/);
   const billingAccount = labelled(lines, /account|billing\s+account|billed\s+to|บัญชี/)?.slice(0, 120) ?? null;
   const plan = labelled(lines, /plan|แพ็กเกจ|แผน/)?.slice(0, 120) ?? null;
-  const invoiceRef = labelled(lines, /(?:invoice|order|transaction|receipt)\s*(?:id|no\.?|number)?|เลขที่ใบเสร็จ|เลขที่รายการ/)
+  const invoiceRef = (
+    labelled(lines, /(?:invoice|order|transaction|receipt)\s*(?:id|no\.?|number)?|เลขที่ใบเสร็จ|เลขที่รายการ/) ??
+    labelledOrNext(
+      lines,
+      /(?:invoice|order|transaction|receipt)\s+(?:id|no\.?|number)|เลขที่ใบเสร็จ|เลขที่รายการ/,
+      (value) => (/^[A-Za-z0-9][A-Za-z0-9._-]{2,}$/.test(value.trim()) ? value.trim() : null),
+    )
+  )
     ?.split(/\s+/)[0]
     ?.slice(0, 120) ?? null;
   const paidOn =
-    labelledOrNext(lines, /(?:payment|paid|charge|transaction)\s*(?:date|on)?|date\s+paid|date|วันที่ชำระ|วันที่/, parseEmailDate) ??
+    labelledOrNext(lines, /(?:payment|paid|charge|transaction)\s*(?:date|on)?|date\s+paid|paid|date|วันที่ชำระ|วันที่/, parseEmailDate) ??
     parseEmailDate(message.receivedAt);
   const renewalDate = labelledOrNext(
     lines,
-    /next\s+(?:billing|payment|charge)\s+date|renews?\s+on|renewal\s+date|วันต่ออายุ|รอบบิลถัดไป/,
+    /next\s+(?:billing|payment|charge)\s+date|renews?(?:\s+on)?|renewal\s+date|วันต่ออายุ|วันที่เรียกเก็บเงินครั้งถัดไป|รอบบิลถัดไป/,
     parseEmailDate,
   );
   const trialEndDate = labelledOrNext(
     lines,
-    /(?:free\s+)?trial\s+ends?(?:\s+on)?|วันสิ้นสุดทดลอง/,
+    /(?:free\s+)?trial\s+ends?(?:\s+on)?|วันสิ้นสุดทดลอง(?:ใช้)?/,
     parseEmailDate,
   );
   const headerCycle =
     labelledOrNext(lines, /billing\s+cycle|billing\s+period|cycle|รอบบิล/, parseCycle) ??
     parseCycle(plan ?? "");
+  const servicePeriod = extractServicePeriod(message.subject, lines);
 
   const items: { name: string; amount: number; currency: Currency; rest: string }[] = [];
   for (const line of lines) {
@@ -461,11 +694,13 @@ export function parseEmailEvidence(message: EmailMessageInput): EmailLineItem[] 
   };
 
   if (items.length >= 2) {
-    const headerRecurring = Boolean(headerCycle || renewalDate || trialEndDate || hasRecurringWording(message.subject, []));
+    const headerRecurring = Boolean(
+      headerCycle || servicePeriod || renewalDate || trialEndDate || hasRecurringWording(message.subject, []),
+    );
     return items.slice(0, 20).map((item, index) => {
-      const cycle = parseCycle(item.rest) ?? headerCycle;
+      const cycle = parseCycle(item.rest) ?? headerCycle ?? (servicePeriod ? { cycle: servicePeriod.cycle, cycleInterval: servicePeriod.cycleInterval } : null);
       const recurringSignal = Boolean(
-        cycle || headerRecurring || RECURRING_WORDING.test(`${item.name} ${item.rest}`),
+        cycle || headerRecurring || isRecurringLine(`${item.name} ${item.rest}`),
       );
       return {
         ...base,
@@ -489,15 +724,21 @@ export function parseEmailEvidence(message: EmailMessageInput): EmailLineItem[] 
     : items[0]
       ? { amount: items[0].amount, currency: items[0].currency }
       : null;
-  const cycle = headerCycle ?? totalExtracted?.cycleHint ?? inferUnambiguousBodyCycle(message.subject, lines);
+  const cycle =
+    headerCycle ??
+    totalExtracted?.cycleHint ??
+    (servicePeriod ? { cycle: servicePeriod.cycle, cycleInterval: servicePeriod.cycleInterval } : null) ??
+    inferUnambiguousBodyCycle(message.subject, lines);
   const recurringSignal = Boolean(
-    cycle || renewalDate || trialEndDate || hasRecurringWording(message.subject, lines),
+    cycle || servicePeriod || renewalDate || trialEndDate || hasRecurringWording(message.subject, lines),
   );
-  const merchantName = resolveMerchantName({
+  const resolved = resolveMerchantName({
     merchantLine,
     from: message.from,
     subject: message.subject,
     plan,
+    lines,
+    servicePeriod,
     recurringSignal,
   });
 
@@ -505,8 +746,8 @@ export function parseEmailEvidence(message: EmailMessageInput): EmailLineItem[] 
     {
       ...base,
       lineItemKey: "",
-      merchantName,
-      plan,
+      merchantName: resolved.merchantName,
+      plan: resolved.plan,
       amountInMinorUnits: amount?.amount ?? null,
       currency: amount?.currency ?? null,
       cycle: cycle?.cycle ?? null,

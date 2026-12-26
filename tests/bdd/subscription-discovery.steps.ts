@@ -299,6 +299,68 @@ Given("Gmail holds real recurring subscription and Thai bill receipts with HTML 
   );
 });
 
+Given("Gmail holds realistic one-off receipts with membership CTAs and hotel dates", function (this: DiscoveryWorld) {
+  deliver(
+    this,
+    "Your Grab E-Receipt",
+    "Grab <no-reply@grab.example>",
+    "2026-12-03T08:00:00Z",
+    "Hope you enjoyed your ride!\nTotal Paid\nTHB 123.00\nBooking ID: A-7X\nPicked up on 3 December 2026\nSubscribe to GrabUnlimited and save up to 20% every month\nManage your membership\nThis is your receipt.",
+  );
+  deliver(
+    this,
+    "Your Grab E-Receipt",
+    "Grab <no-reply@grab.example>",
+    "2026-12-04T08:00:00Z",
+    "Order from Somtam Shop\n1x Somtam ฿ 60.00\nDelivery fee ฿ 10.00\nTotal ฿ 70.00\nYou saved ฿15 with GrabUnlimited. Renew your subscription today.\nreceipt",
+  );
+  deliver(
+    this,
+    "Booking confirmation - payment received",
+    "Agoda <no-reply@agoda.example>",
+    "2026-12-05T08:00:00Z",
+    "Payment received\nCheck-in: Dec 1, 2026 – Dec 31, 2026\n30 nights\nTotal THB 24,000.00\nBecome a member, member prices every month",
+  );
+  deliver(
+    this,
+    "Your receipt from Apple.",
+    "Apple <no_reply@email.apple.example>",
+    "2026-12-06T08:00:00Z",
+    "Receipt\nDate Dec 6, 2026\nOrder ID M9981\nPixel Quest Game\nStarter Pack (In-App Purchase)\n฿179.00\nTOTAL\n฿179.00\nManage your subscriptions at apple.com/billing",
+  );
+});
+
+Given("Gmail holds realistic Stripe, Apple, Google Play and Thai electricity receipts", function (this: DiscoveryWorld) {
+  deliver(
+    this,
+    "Your receipt from Anthropic, PBC #2345-1111",
+    "\"Anthropic, PBC\" <invoice+statements@mail.example>",
+    "2026-12-05T03:00:00Z",
+    "Receipt from Anthropic, PBC\n$20.00\nPaid December 5, 2026\nReceipt number 2345-1111\nDec 5, 2026 – Jan 5, 2027\nClaude Pro\nQty 1\n$20.00\nTotal\n$20.00\nAmount paid\n$20.00",
+  );
+  deliver(
+    this,
+    "Your receipt from Apple.",
+    "Apple <no_reply@email.apple.example>",
+    "2026-12-03T03:00:00Z",
+    "Receipt\nDate Dec 3, 2026\nOrder ID MXYZ\niCloud+\niCloud+ with 200 GB (Monthly)\nRenews Jan 3, 2027\n฿99.00\nTOTAL\n฿99.00",
+  );
+  deliver(
+    this,
+    "ใบเสร็จคำสั่งซื้อ Google Play ของคุณ",
+    "Google Play <googleplay-noreply@google.example>",
+    "2026-12-04T03:00:00Z",
+    "ขอบคุณ\nใบเสร็จ\nYouTube Premium (รายเดือน)\n฿179.00/เดือน\nรวม: ฿179.00/เดือน\nต่ออายุอัตโนมัติจนกว่าจะยกเลิก",
+  );
+  deliver(
+    this,
+    "ใบเสร็จรับเงินค่าไฟฟ้า",
+    "MEA <noreply@mea.example>",
+    "2026-12-05T03:00:00Z",
+    "ใบเสร็จรับเงินค่าไฟฟ้า ประจำเดือน พฤศจิกายน 2569\nรวมเงินทั้งสิ้น 1,245.50 บาท",
+  );
+});
+
 Given("Gmail holds these other emails:", function (this: DiscoveryWorld, table: DataTable) {
   for (const row of table.hashes()) {
     deliver(this, row.subject, "StreamBox <billing@streambox.example>", "2026-12-06T02:00:00Z", row.body);
