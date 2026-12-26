@@ -910,4 +910,118 @@ describe("email evidence", () => {
       expect(item.renewalDate).toBe(renewal);
     });
   });
+
+  describe("ambiguous numeric slash dates and non-product Stripe line items", () => {
+    it("resolves ambiguous USD renewal date using billing cycle instead of guessing DMY", () => {
+      const [item] = parseEmailEvidence({
+        id: "dropbox-mdy",
+        from: "Dropbox <no-reply@dropbox.com>",
+        subject: "Your Dropbox receipt",
+        receivedAt: "2026-12-05T03:00:00Z",
+        text: "Dropbox Plus\nBilled yearly\nTotal: $119.88\nNext billing date: 12/5/2027",
+      });
+      expect(item).toMatchObject({
+        eventKind: "payment",
+        recurringSignal: true,
+        merchantName: "Dropbox",
+        amountInMinorUnits: 11988,
+        currency: "USD",
+        cycle: "annual",
+        renewalDate: "2027-12-05",
+      });
+    });
+
+    it("leaves an ambiguous USD renewal date empty when no date, cycle, or Thai/THB evidence resolves it", () => {
+      const [item] = parseEmailEvidence({
+        id: "ambiguous-renewal",
+        from: "CloudApp <billing@cloudapp.example>",
+        subject: "Your CloudApp receipt",
+        receivedAt: "2026-12-05T03:00:00Z",
+        text: "Payment received\nTotal: $15.00\nNext billing date: 12/5/2027",
+      });
+      expect(item).toMatchObject({
+        eventKind: "payment",
+        recurringSignal: true,
+        amountInMinorUnits: 1500,
+        currency: "USD",
+        cycle: null,
+        renewalDate: null,
+      });
+    });
+
+    it("uses another date in the mail with a part above 12 to disambiguate slash dates", () => {
+      const [item] = parseEmailEvidence({
+        id: "other-date-mdy",
+        from: "ToolBox <billing@toolbox.example>",
+        subject: "Your ToolBox receipt",
+        receivedAt: "2026-12-25T03:00:00Z",
+        text: "Payment received\nPaid date: 12/25/2026\nTotal: $12.00\nNext billing date: 1/5/2027",
+      });
+      expect(item.paidOn).toBe("2026-12-25");
+      expect(item.renewalDate).toBe("2027-01-05");
+    });
+
+    it("uses receivedAt to disambiguate payment date and leaves unclear USD payment dates empty", () => {
+      const [resolved] = parseEmailEvidence({
+        id: "paid-mdy-by-received",
+        from: "ToolBox <billing@toolbox.example>",
+        subject: "Your ToolBox subscription receipt",
+        receivedAt: "2026-12-05T03:00:00Z",
+        text: "Subscription payment received\nPayment date: 12/5/2026\nTotal: $12.00",
+      });
+      expect(resolved.paidOn).toBe("2026-12-05");
+
+      const [unclear] = parseEmailEvidence({
+        id: "paid-ambiguous",
+        from: "ToolBox <billing@toolbox.example>",
+        subject: "Your ToolBox subscription receipt",
+        receivedAt: "2026-08-20T03:00:00Z",
+        text: "Subscription payment received\nPayment date: 3/4/2026\nTotal: $12.00",
+      });
+      expect(unclear.paidOn).toBeNull();
+    });
+
+    it("defaults ambiguous numeric dates to day-first for Thai senders and THB receipts", () => {
+      const [thbMail] = parseEmailEvidence({
+        id: "psplus-thb-dmy",
+        from: "PlayStation <sony@txn-email.playstation.com>",
+        subject: "Thank You For Your Purchase",
+        receivedAt: "2026-12-05T03:00:00Z",
+        text: "Receipt\nPlayStation Plus Essential: 1 Month Subscription\nTotal: ฿229.00\nYour subscription renews on 5/1/2027 at ฿229.00",
+      });
+      expect(thbMail.renewalDate).toBe("2027-01-05");
+
+      const [thaiSender] = parseEmailEvidence({
+        id: "thai-sender-dmy",
+        from: "CloudTH <billing@cloud.co.th>",
+        subject: "Subscription payment receipt",
+        receivedAt: "2026-08-20T03:00:00Z",
+        text: "Subscription payment received\nPayment date: 5/6/2026\nTotal: $10.00\nNext billing date: 5/7/2026",
+      });
+      expect(thaiSender.paidOn).toBe("2026-06-05");
+      expect(thaiSender.renewalDate).toBe("2026-07-05");
+    });
+
+    it("falls back to the merchant name when a Stripe line item is a seat, user, or capacity unit", () => {
+      const cases: [string, string, string, string][] = [
+        ["Figma <invoice+statements@stripe.com>", "Full seat (Professional)", "Figma", "Full seat (Professional)"],
+        ["Slack <invoice+statements@stripe.com>", "Active user (Pro)", "Slack", "Active user (Pro)"],
+        ["GitHub <invoice+statements@stripe.com>", "5 seats (Team)", "GitHub", "5 seats (Team)"],
+        ["Dropbox <invoice+statements@stripe.com>", "2 TB storage add-on", "Dropbox", "2 TB storage add-on"],
+      ];
+      for (const [from, lineItem, expectedMerchant, expectedPlan] of cases) {
+        const [item] = parseEmailEvidence({
+          id: "stripe-seat",
+          from,
+          subject: "Your receipt #1",
+          receivedAt: "2026-12-05T03:00:00Z",
+          text: `Receipt\n$15.00\nPaid Dec 5, 2026\nDec 5, 2026 – Jan 5, 2027\n${lineItem}\nQty 1\n$15.00\nTotal\n$15.00`,
+        });
+        expect(item.merchantName).toBe(expectedMerchant);
+        expect(item.plan).toBe(expectedPlan);
+        expect(item.cycle).toBe("monthly");
+        expect(item.recurringSignal).toBe(true);
+      }
+    });
+  });
 });

@@ -75,11 +75,53 @@ const THAI_OR_EN_MONTH = "(?:[A-Za-z]{3,9}\\.?|[ก-๙]{1,3}\\.[ก-๙]{1,2}\\
 const SINGLE_DATE_PATTERN =
   /(\d{4}-\d{2}-\d{2}|\b\d{1,2}\/\d{1,2}\/\d{4}\b|\b\d{1,2}-[A-Za-z]{3,9}-\d{4}\b|\b[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}\b|\b\d{1,2}\s+(?:[A-Za-z]{3,9}|[ก-๙]{1,3}\.[ก-๙]{1,2}\.|[ก-๙]{4,12})\s+\d{4}\b)/g;
 
-export function parseEmailDate(text: string): string | null {
+export type NumericDateOrder = "dmy" | "mdy";
+
+export interface ParseEmailDateOptions {
+  /** Preferred order for ambiguous numeric slash dates (both parts <= 12). Omit to disallow guessing. */
+  slashOrder?: NumericDateOrder | null;
+  /** Disambiguate ambiguous slash dates by choosing the one that fits this predicate. */
+  disambiguate?: (dmyIso: string, mdyIso: string) => NumericDateOrder | null;
+}
+
+function parseSlashDateWithOptions(
+  a: number,
+  b: number,
+  year: number,
+  options?: ParseEmailDateOptions,
+): string | null {
+  if (a < 1 || b < 1) return null;
+  // Buddhist-era years are always Thai day-first.
+  if (year >= 2400) return toIso(year, b, a);
+  if (a > 12 && b <= 12) return toIso(year, b, a);
+  if (b > 12 && a <= 12) return toIso(year, a, b);
+  if (a > 12 || b > 12) return null;
+  if (a === b) return toIso(year, a, b);
+
+  const dmy = toIso(year, b, a);
+  const mdy = toIso(year, a, b);
+  if (!dmy) return mdy;
+  if (!mdy) return dmy;
+
+  if (options?.disambiguate) {
+    const chosen = options.disambiguate(dmy, mdy);
+    if (chosen === "dmy") return dmy;
+    if (chosen === "mdy") return mdy;
+  }
+  if (options?.slashOrder === "dmy") return dmy;
+  if (options?.slashOrder === "mdy") return mdy;
+  return null;
+}
+
+export function parseEmailDate(text: string, options?: ParseEmailDateOptions): string | null {
   const iso = text.match(/(\d{4})-(\d{2})-(\d{2})/);
   if (iso) return toIso(Number(iso[1]), Number(iso[2]), Number(iso[3]));
-  const dmy = text.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
-  if (dmy) return toIso(Number(dmy[3]), Number(dmy[2]), Number(dmy[1]));
+  const slash = text.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
+  if (slash) {
+    // Direct callers with no options keep the historical DMY default; mail parsing passes explicit context.
+    const effectiveOptions = options ?? { slashOrder: "dmy" };
+    return parseSlashDateWithOptions(Number(slash[1]), Number(slash[2]), Number(slash[3]), effectiveOptions);
+  }
   const dmyHyphen = text.match(/\b(\d{1,2})-([A-Za-z]{3,9})-(\d{4})\b/);
   if (dmyHyphen) {
     const month = lookupMonth(dmyHyphen[2]);
@@ -96,6 +138,66 @@ export function parseEmailDate(text: string): string | null {
     if (month) return toIso(Number(dmyText[3]), month, Number(dmyText[1]));
   }
   return null;
+}
+
+const SLASH_DATE_GLOBAL = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/g;
+
+/** Infers DMY vs MDY from any unambiguous numeric slash date (part > 12 or Buddhist year) in the mail. */
+function inferMailSlashDateOrder(subject: string, lines: readonly string[]): NumericDateOrder | null {
+  let sawDmy = false;
+  let sawMdy = false;
+  for (const text of [subject, ...lines]) {
+    for (const match of text.matchAll(SLASH_DATE_GLOBAL)) {
+      const a = Number(match[1]);
+      const b = Number(match[2]);
+      const year = Number(match[3]);
+      if (year >= 2400 || (a > 12 && b <= 12)) sawDmy = true;
+      else if (b > 12 && a <= 12) sawMdy = true;
+    }
+  }
+  if (sawDmy && !sawMdy) return "dmy";
+  if (sawMdy && !sawDmy) return "mdy";
+  return null;
+}
+
+function isThaiOrThbMail(
+  from: string,
+  subject: string,
+  lines: readonly string[],
+  currency: Currency | null,
+): boolean {
+  if (currency === "THB") return true;
+  if (/@[a-z0-9.-]+\.th\b/i.test(from)) return true;
+  if (/[\u0E00-\u0E7F]/.test(subject)) return true;
+  return lines.some((line) => /[\u0E00-\u0E7F]/.test(line));
+}
+
+function fitsPaymentReceivedDate(candidate: string, receivedDate: string): boolean {
+  const diff = daysBetween(candidate, receivedDate);
+  // Receipt arrives on the payment day or shortly after (allowing small timezone offsets).
+  return diff >= -2 && diff <= 10;
+}
+
+function fitsRenewalCycle(
+  anchor: string,
+  candidate: string,
+  cycle: DiscoveryCycle,
+  cycleInterval: number | null,
+): boolean {
+  const days = daysBetween(anchor, candidate);
+  if (days <= 0) return false;
+  if (cycle === "weekly") return days >= 5 && days <= 9;
+  if (cycle === "monthly") return days >= 25 && days <= 35;
+  if (cycle === "annual") return days >= 350 && days <= 380;
+  if (cycle === "every_n_months" && cycleInterval) {
+    const target = cycleInterval * 30.44;
+    return days >= Math.round(target - 8) && days <= Math.round(target + 8);
+  }
+  if (cycle === "every_n_years" && cycleInterval) {
+    const target = cycleInterval * 365.25;
+    return days >= Math.round(target - 15) && days <= Math.round(target + 15);
+  }
+  return false;
 }
 
 interface ServicePeriodMatch {
@@ -148,7 +250,10 @@ const SHORT_DMY_RANGE = new RegExp(
 );
 
 /** Parses full and short date ranges in English and Thai. */
-function parseDateRangeOnLine(line: string): { start: string; end: string; days: number } | null {
+function parseDateRangeOnLine(
+  line: string,
+  dateOptions?: ParseEmailDateOptions,
+): { start: string; end: string; days: number } | null {
   const matches = [...line.matchAll(SINGLE_DATE_PATTERN)];
   if (matches.length >= 2) {
     for (let i = 0; i < matches.length - 1; i += 1) {
@@ -156,10 +261,28 @@ function parseDateRangeOnLine(line: string): { start: string; end: string; days:
       const second = matches[i + 1];
       const between = line.slice((first.index ?? 0) + first[0].length, second.index ?? 0).trim();
       if (!/^(?:[-–—]|to|ถึง)$/i.test(between)) continue;
-      const start = parseEmailDate(first[0]);
-      const end = parseEmailDate(second[0]);
+      const start = parseEmailDate(first[0], dateOptions);
+      const end = parseEmailDate(second[0], dateOptions);
       if (start && end && end > start) {
         return { start, end, days: daysBetween(start, end) };
+      }
+      // If both slash dates were ambiguous and no mail order was known, accept an order
+      // only when exactly one of DMY vs MDY forms a recognized billing-cycle length.
+      if (!start || !end) {
+        const dmyStart = parseEmailDate(first[0], { slashOrder: "dmy" });
+        const dmyEnd = parseEmailDate(second[0], { slashOrder: "dmy" });
+        const mdyStart = parseEmailDate(first[0], { slashOrder: "mdy" });
+        const mdyEnd = parseEmailDate(second[0], { slashOrder: "mdy" });
+        const dmyDays = dmyStart && dmyEnd && dmyEnd > dmyStart ? daysBetween(dmyStart, dmyEnd) : null;
+        const mdyDays = mdyStart && mdyEnd && mdyEnd > mdyStart ? daysBetween(mdyStart, mdyEnd) : null;
+        const dmyValid = dmyDays !== null && cycleForPeriodDays(dmyDays) !== null;
+        const mdyValid = mdyDays !== null && cycleForPeriodDays(mdyDays) !== null;
+        if (dmyValid && !mdyValid && dmyStart && dmyEnd && dmyDays !== null) {
+          return { start: dmyStart, end: dmyEnd, days: dmyDays };
+        }
+        if (mdyValid && !dmyValid && mdyStart && mdyEnd && mdyDays !== null) {
+          return { start: mdyStart, end: mdyEnd, days: mdyDays };
+        }
       }
     }
   }
@@ -216,14 +339,18 @@ const NON_BILLING_RANGE_LINE =
 const BILLING_PERIOD_CONTEXT =
   /\b(?:receipt\s+(?:number|no\.?|#)|invoice|qty\b|billing\s+period|service\s+period|subscription|membership|plan\b|auto-?renew)\b|รอบบิล|ค่าบริการ|ใบเสร็จ/i;
 
-function extractServicePeriod(subject: string, lines: readonly string[]): ServicePeriodMatch | null {
+function extractServicePeriod(
+  subject: string,
+  lines: readonly string[],
+  dateOptions?: ParseEmailDateOptions,
+): ServicePeriodMatch | null {
   const allText = `${subject}\n${lines.join("\n")}`;
   if (TRAVEL_OR_EVENT_CONTEXT.test(allText)) return null;
 
   const hasBillingContext = BILLING_PERIOD_CONTEXT.test(allText);
   for (let i = 0; i < lines.length; i += 1) {
     if (NON_BILLING_RANGE_LINE.test(lines[i])) continue;
-    const range = parseDateRangeOnLine(lines[i]);
+    const range = parseDateRangeOnLine(lines[i], dateOptions);
     if (!range) continue;
     const cycleInfo = cycleForPeriodDays(range.days);
     if (!cycleInfo) continue;
@@ -411,16 +538,20 @@ function labelledOrNext<T>(
 const RENEWAL_MARKER =
   /(?:next\s+(?:billing|payment|charge)\s+date|renews?(?:\s+on)?|renewal\s+date|will\s+(?:auto-?)?renew\s+on|will\s+be\s+(?:charged|billed)\s+(?:again\s+)?on|service\s+through|วัน(?:ที่)?ต่ออายุ|ต่ออายุ(?:อัตโนมัติ)?(?:ใน)?(?:วันที่)?|วัน(?:ที่)?เรียกเก็บ(?:เงิน)?ครั้งถัดไป|เรียกเก็บ(?:เงิน)?ครั้งถัดไป(?:ใน)?(?:วันที่)?|รอบบิลถัดไป|ตัด(?:เงิน|บัตร|ยอด)ครั้งถัดไป(?:ใน)?(?:วันที่)?)/i;
 
-function extractRenewalDate(lines: readonly string[], allowExpires = false): string | null {
+function extractRenewalDate(
+  lines: readonly string[],
+  allowExpires = false,
+  dateOptions?: ParseEmailDateOptions,
+): string | null {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     const match = line.match(RENEWAL_MARKER);
     if (!match || match.index === undefined) continue;
     const after = line.slice(match.index + match[0].length);
-    const sameLineDate = parseEmailDate(after);
+    const sameLineDate = parseEmailDate(after, dateOptions);
     if (sameLineDate) return sameLineDate;
     if (/^\s*[:：]?\s*$/.test(after) && i + 1 < lines.length) {
-      const nextLineDate = parseEmailDate(lines[i + 1]);
+      const nextLineDate = parseEmailDate(lines[i + 1], dateOptions);
       if (nextLineDate) return nextLineDate;
     }
   }
@@ -430,10 +561,10 @@ function extractRenewalDate(lines: readonly string[], allowExpires = false): str
       if (/\b(?:warranty|voucher|coupon|gift\s+card)\b|รับประกัน|คูปอง/i.test(line)) continue;
       const match = line.match(/^expires?(?:\s+on)?(?:\s*[:：]\s*|\s+)(.+)$/i);
       if (match) {
-        const parsed = parseEmailDate(match[1]);
+        const parsed = parseEmailDate(match[1], dateOptions);
         if (parsed) return parsed;
       } else if (/^expires?(?:\s+on)?\s*[:：]?\s*$/i.test(line) && i + 1 < lines.length) {
-        const parsed = parseEmailDate(lines[i + 1]);
+        const parsed = parseEmailDate(lines[i + 1], dateOptions);
         if (parsed) return parsed;
       }
     }
@@ -693,6 +824,10 @@ function stripCycleWords(value: string): string {
 const GENERIC_PLAN_NAME =
   /^(?:(?:basic|starter|standard|plus|pro|professional|premium|business|team|teams|enterprise|personal|individual|family|student|creator|growth|scale|hobby|core|essential|essentials|advanced|ultimate|ultra|max|lite|gold|silver|platinum)\s+)*(?:plan|tier|edition|subscription|membership|package|seat|seats|licen[cs]e)$|^(?:basic|starter|standard|plus|pro|professional|premium|business|team|teams|enterprise|personal|individual|family|student|creator|growth|scale|hobby|core|essential|essentials|advanced|ultimate|ultra|max|lite)$/i;
 
+/** Billing-unit, seat, user-role, capacity, or fee descriptions that are not product names on their own. */
+const NON_PRODUCT_ITEM_LINE =
+  /\b(?:seats?|users?|members?|licen[cs]es?|add-?ons?|overages?|quotas?|allowances?|fees?|charges?)\b|^\d+\s*(?:gb|tb|mb|seats?|users?|members?|licen[cs]es?|credits?|hours?|requests?|tokens?)\b/i;
+
 function cleanMerchantBrand(sender: string): string {
   const cleaned = sender
     .replace(/(?:\s*,?\s*\b(?:inc|llc|ltd|limited|corp|corporation|co|pbc|pte|gmbh|labs?|technologies|software|orbit)\b\.?)+$/i, "")
@@ -702,15 +837,20 @@ function cleanMerchantBrand(sender: string): string {
 }
 
 function qualifyGenericPlanName(sender: string | null, itemTitle: string): { merchantName: string; plan: string | null } {
-  if (!sender || !GENERIC_PLAN_NAME.test(itemTitle)) {
-    return { merchantName: itemTitle, plan: null };
-  }
+  if (!sender) return { merchantName: itemTitle, plan: null };
   const brand = cleanMerchantBrand(sender);
-  const tier = itemTitle.replace(/\s+(?:plan|tier|edition|subscription|membership|package)$/i, "").trim();
-  if (!tier || /^(?:plan|tier|edition|subscription|membership|package|seat|seats|licen[cs]e)$/i.test(tier)) {
+  if (GENERIC_PLAN_NAME.test(itemTitle)) {
+    const tier = itemTitle.replace(/\s+(?:plan|tier|edition|subscription|membership|package)$/i, "").trim();
+    if (!tier || /^(?:plan|tier|edition|subscription|membership|package|seat|seats|licen[cs]e)$/i.test(tier)) {
+      return { merchantName: brand, plan: itemTitle };
+    }
+    return { merchantName: `${brand} ${tier}`, plan: itemTitle };
+  }
+  // Seat/user/capacity/fee line items (e.g. `Full seat (Professional)`) do not name a standalone product: use the merchant.
+  if (NON_PRODUCT_ITEM_LINE.test(itemTitle) && !itemTitle.toLowerCase().includes(brand.toLowerCase())) {
     return { merchantName: brand, plan: itemTitle };
   }
-  return { merchantName: `${brand} ${tier}`, plan: itemTitle };
+  return { merchantName: itemTitle, plan: null };
 }
 
 const STOREFRONT_SENDER = /^(?:apple|google\s+play|app\s+store)$/i;
@@ -884,21 +1024,6 @@ export function parseEmailEvidence(message: EmailMessageInput): EmailLineItem[] 
   )
     ?.split(/\s+/)[0]
     ?.slice(0, 120) ?? null;
-  const paidOn =
-    labelledOrNext(lines, /(?:payment|paid|charge|transaction|order)\s*(?:date|on)?|date\s+paid|paid|date|วันที่ชำระ|วันที่/, parseEmailDate) ??
-    parseEmailDate(message.receivedAt);
-  const trialEndDate = labelledOrNext(
-    lines,
-    /(?:free\s+)?trial\s+ends?(?:\s+on)?|วันสิ้นสุดทดลอง(?:ใช้)?/,
-    parseEmailDate,
-  );
-  const headerCycle =
-    labelledOrNext(lines, /billing\s+cycle|billing\s+period|cycle|รอบบิล/, parseCycle) ??
-    parseCycle(plan ?? "");
-  const servicePeriod = extractServicePeriod(message.subject, lines);
-  const senderName = senderDisplayName(message.from);
-  const knownRecurringSender = isKnownRecurringOnlySender(message.from, merchantLine ?? senderName);
-
   const items: { name: string; amount: number; currency: Currency; rest: string }[] = [];
   for (const line of lines) {
     const match = line.match(ITEM_LINE);
@@ -913,10 +1038,89 @@ export function parseEmailEvidence(message: EmailMessageInput): EmailLineItem[] 
     ...(totalExtracted ? [{ amount: totalExtracted.amount, currency: totalExtracted.currency }] : []),
     ...items.map((item) => ({ amount: item.amount, currency: item.currency })),
   ];
+  const primaryCurrency = paidAmounts[0]?.currency ?? parseAmount(lines.join("\n"))?.currency ?? null;
+  const mailSlashOrder = inferMailSlashDateOrder(message.subject, lines);
+  const thaiOrThb = isThaiOrThbMail(message.from, message.subject, lines, primaryCurrency);
+  const defaultSlashOrder: NumericDateOrder | null = mailSlashOrder ?? (thaiOrThb ? "dmy" : null);
+  const receivedDate = parseEmailDate(message.receivedAt);
+
+  const paymentDateLabels = /(?:payment|paid|charge|transaction|order)\s*(?:date|on)?|date\s+paid|paid|date|วันที่ชำระ|วันที่/;
+  let inferredPaymentSlashOrder: NumericDateOrder | null = null;
+  const paymentDateOptions: ParseEmailDateOptions = {
+    slashOrder: defaultSlashOrder,
+    disambiguate: (dmy, mdy) => {
+      if (mailSlashOrder) return mailSlashOrder;
+      if (receivedDate) {
+        const dmyFits = fitsPaymentReceivedDate(dmy, receivedDate);
+        const mdyFits = fitsPaymentReceivedDate(mdy, receivedDate);
+        if (dmyFits && !mdyFits) {
+          inferredPaymentSlashOrder = "dmy";
+          return "dmy";
+        }
+        if (mdyFits && !dmyFits) {
+          inferredPaymentSlashOrder = "mdy";
+          return "mdy";
+        }
+      }
+      return thaiOrThb ? "dmy" : null;
+    },
+  };
+  const dateLike = new RegExp(SINGLE_DATE_PATTERN.source);
+  const hasExplicitPaymentDate = labelledOrNext(lines, paymentDateLabels, (value) =>
+    dateLike.test(value) ? value : null,
+  );
+  const parsedPaymentDate = labelledOrNext(lines, paymentDateLabels, (value) =>
+    parseEmailDate(value, paymentDateOptions),
+  );
+  const paidOn = parsedPaymentDate ?? (hasExplicitPaymentDate ? null : receivedDate);
+
+  const headerCycle =
+    labelledOrNext(lines, /billing\s+cycle|billing\s+period|cycle|รอบบิล/, parseCycle) ??
+    parseCycle(plan ?? "");
+  const effectiveDefaultSlashOrder: NumericDateOrder | null =
+    mailSlashOrder ?? inferredPaymentSlashOrder ?? (thaiOrThb ? "dmy" : null);
+  const servicePeriod = extractServicePeriod(message.subject, lines, { slashOrder: effectiveDefaultSlashOrder });
+  const senderName = senderDisplayName(message.from);
+  const knownRecurringSender = isKnownRecurringOnlySender(message.from, merchantLine ?? senderName);
+
   const evidenceLines = lines.filter((line) => !isMismatchedRecurringRateLine(line, paidAmounts, lines));
   const hasExplicitRenewalWording =
     EXPLICIT_RENEWAL_WORDING.test(message.subject) || evidenceLines.some((line) => EXPLICIT_RENEWAL_WORDING.test(line));
-  const renewalDate = extractRenewalDate(evidenceLines, hasExplicitRenewalWording);
+  const recurringWording = hasRecurringWording(message.subject, evidenceLines);
+  const resolvedCycle =
+    headerCycle ??
+    totalExtracted?.cycleHint ??
+    (servicePeriod ? { cycle: servicePeriod.cycle, cycleInterval: servicePeriod.cycleInterval } : null) ??
+    inferUnambiguousBodyCycle(message.subject, evidenceLines) ??
+    (recurringWording ? inferTermDurationCycle(evidenceLines) : null);
+
+  const renewalAnchor = paidOn ?? receivedDate;
+  const renewalDateOptions: ParseEmailDateOptions = {
+    slashOrder: effectiveDefaultSlashOrder,
+    disambiguate: (dmy, mdy) => {
+      if (mailSlashOrder) return mailSlashOrder;
+      if (renewalAnchor && resolvedCycle) {
+        const dmyFits = fitsRenewalCycle(renewalAnchor, dmy, resolvedCycle.cycle, resolvedCycle.cycleInterval);
+        const mdyFits = fitsRenewalCycle(renewalAnchor, mdy, resolvedCycle.cycle, resolvedCycle.cycleInterval);
+        if (dmyFits && !mdyFits) return "dmy";
+        if (mdyFits && !dmyFits) return "mdy";
+      }
+      if (inferredPaymentSlashOrder) return inferredPaymentSlashOrder;
+      if (renewalAnchor) {
+        const dmyFuture = dmy > renewalAnchor;
+        const mdyFuture = mdy > renewalAnchor;
+        if (dmyFuture && !mdyFuture) return "dmy";
+        if (mdyFuture && !dmyFuture) return "mdy";
+      }
+      return thaiOrThb ? "dmy" : null;
+    },
+  };
+  const renewalDate = extractRenewalDate(evidenceLines, hasExplicitRenewalWording, renewalDateOptions);
+  const trialEndDate = labelledOrNext(
+    evidenceLines,
+    /(?:free\s+)?trial\s+ends?(?:\s+on)?|วันสิ้นสุดทดลอง(?:ใช้)?/,
+    (value) => parseEmailDate(value, renewalDateOptions),
+  );
 
   const base = {
     eventKind,
@@ -958,13 +1162,7 @@ export function parseEmailEvidence(message: EmailMessageInput): EmailLineItem[] 
     : items[0]
       ? { amount: items[0].amount, currency: items[0].currency }
       : null;
-  const recurringWording = hasRecurringWording(message.subject, evidenceLines);
-  const cycle =
-    headerCycle ??
-    totalExtracted?.cycleHint ??
-    (servicePeriod ? { cycle: servicePeriod.cycle, cycleInterval: servicePeriod.cycleInterval } : null) ??
-    inferUnambiguousBodyCycle(message.subject, evidenceLines) ??
-    (recurringWording ? inferTermDurationCycle(evidenceLines) : null);
+  const cycle = resolvedCycle;
   const recurringSignal = Boolean(
     knownRecurringSender ||
       cycle ||
