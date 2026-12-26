@@ -25,7 +25,7 @@ import {
 } from "../lib/session-cache";
 import { receiptsCatalog } from "../lib/i18n/messages/receipts";
 import { useCatalog, useMessages } from "../lib/i18n/react";
-import { SectionRowsSkeleton, useDelayedVisible } from "./loading-ui";
+import { InlineRetryCard, SectionRowsSkeleton, useDelayedVisible } from "./loading-ui";
 
 /**
  * Account-level receipt settings: the private forwarding address and consent for AI reading.
@@ -193,7 +193,9 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
 
       {/* C-29: Unique unguessable receiving address — loads independently of inbox (L06) */}
       <div aria-busy={addressLoading}>
-        {addressLoading ? (
+        {addressError && !addressInfo ? (
+          <InlineRetryCard message={addressError} retrying={addressLoading} onRetry={() => void loadAddress()} />
+        ) : addressLoading ? (
           showAddressSkeleton ? (
             <SectionRowsSkeleton rows={1} testId="receipt-address-skeleton" />
           ) : null
@@ -271,11 +273,7 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
               </button>
             </div>
           </div>
-        ) : (
-          <p role="alert" className="pulse-banner pulse-banner-alert">
-            {addressError}
-          </p>
-        )}
+        ) : null}
       </div>
 
       {/* PDPA / AI OCR Consent switch */}

@@ -18,7 +18,7 @@ import {
 import { pickCatalog, type Locale } from "../lib/i18n";
 import { receiptsCatalog } from "../lib/i18n/messages/receipts";
 import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
-import { ActionLabel } from "./loading-ui";
+import { ActionLabel, InlineRetryCard } from "./loading-ui";
 
 function jobLabel(job: EmailSyncJob | null, locale: Locale): string {
   const t = pickCatalog(receiptsCatalog, locale).gmail;
@@ -69,6 +69,8 @@ export function EmailSyncSection() {
   const [range, setRange] = useState<90 | 365>(90);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -78,13 +80,13 @@ export function EmailSyncSection() {
       setTesting(result.gmailTesting === true);
       setAccounts(result.accounts);
       setRules(ruleList);
-      setError("");
+      setLoadFailed(false);
       return result.accounts;
     } catch {
-      setError(t.loadSettingsError);
+      setLoadFailed(true);
       return null;
     }
-  }, [t.loadSettingsError]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -203,6 +205,16 @@ export function EmailSyncSection() {
       {message && <p role="status" className="pulse-banner pulse-banner-notice">{message}</p>}
       {error && <p role="alert" className="pulse-banner pulse-banner-alert">{error}</p>}
 
+      {loadFailed && (
+        <InlineRetryCard
+          message={t.loadSettingsError}
+          retrying={retrying}
+          onRetry={() => {
+            setRetrying(true);
+            void load().finally(() => setRetrying(false));
+          }}
+        />
+      )}
       {available === false && (
         <p className="pulse-section-sub">{t.unavailableNote}</p>
       )}
@@ -266,20 +278,24 @@ export function EmailSyncSection() {
         </div>
       )}
 
-      <h3 className="pulse-subsection-title">{t.stoppedSuggestingHeading}</h3>
-      {activeRules.length === 0 ? (
-        <p className="pulse-section-sub">{t.stoppedSuggestingEmpty}</p>
-      ) : (
-        <ul className="pulse-rule-list">
-          {activeRules.map((rule) => (
-            <li key={rule.id}>
-              <span>{rule.serviceLabel}{rule.accountLabel ? ` · ${rule.accountLabel}` : ""}</span>
-              <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={busy === rule.id} onClick={() => void revoke(rule)} aria-label={t.suggestAgainAria(rule.serviceLabel)}>
-                {t.suggestAgain}
-              </button>
-            </li>
-          ))}
-        </ul>
+      {available !== null && (
+        <>
+          <h3 className="pulse-subsection-title">{t.stoppedSuggestingHeading}</h3>
+          {activeRules.length === 0 ? (
+            <p className="pulse-section-sub">{t.stoppedSuggestingEmpty}</p>
+          ) : (
+            <ul className="pulse-rule-list">
+              {activeRules.map((rule) => (
+                <li key={rule.id}>
+                  <span>{rule.serviceLabel}{rule.accountLabel ? ` · ${rule.accountLabel}` : ""}</span>
+                  <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={busy === rule.id} onClick={() => void revoke(rule)} aria-label={t.suggestAgainAria(rule.serviceLabel)}>
+                    {t.suggestAgain}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </section>
   );
