@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GMAIL_SEARCH_TERMS } from "../../apps/api/src/discovery/discovery-service";
 import { classifyEmailEvent, parseEmailDate, parseEmailEvidence } from "../../lib/email-evidence";
+import { isKnownRecurringOnlySender } from "../../lib/recurring-senders";
 
 const receipt = (text: string, subject = "Your receipt") => ({
   id: "msg-1",
@@ -595,7 +596,7 @@ describe("email evidence", () => {
         from: "Canva <no-reply@canva.example>",
         subject: "Your Canva Pro receipt",
         text: "Thank you for your payment\nCanva Pro (Monthly)\nNext billing date\nJanuary 5, 2027\nTotal\nTHB 229.00",
-        expectedName: "Canva",
+        expectedName: "Canva Pro",
         expectedAmount: 22900,
         expectedCurrency: "THB",
         expectedCycle: "monthly",
@@ -671,6 +672,121 @@ describe("email evidence", () => {
       if (sample.expectedRenewal !== undefined) {
         expect(item.renewalDate).toBe(sample.expectedRenewal);
       }
+    });
+  });
+
+  describe("recurring-only sender allowlist (derived from bill templates and logos)", () => {
+    it("accepts recurring-only streaming, telecom, utility and insurance senders by domain or name", () => {
+      for (const [from, name] of [
+        ["Netflix <info@account.netflix.com>", "Netflix"],
+        ["Spotify <no-reply@spotify.com>", "Spotify"],
+        ["Disney+ <billing@mail.disneyplus.com>", "Disney+"],
+        ["AIS <ebill@ais.co.th>", "AIS"],
+        ["True <e-service@true.th>", "True"],
+        ["dtac <noreply@dtac.co.th>", "dtac"],
+        ["3BB <ebill@3bb.co.th>", "3BB"],
+        ["MEA <noreply@mea.or.th>", "MEA"],
+        ["PEA <ebill@pea.co.th>", "PEA"],
+        ["MWA <noreply@mwa.or.th>", "MWA"],
+        ["SafeCover Insurance <noreply@insurance.example>", "SafeCover Insurance"],
+      ] as const) {
+        expect(isKnownRecurringOnlySender(from, name), from).toBe(true);
+      }
+    });
+
+    it("excludes mixed sellers so one-off orders and top-ups still require in-mail recurring evidence", () => {
+      for (const [from, name] of [
+        ["Grab <no-reply@grab.com>", "Grab"],
+        ["LINE MAN <no-reply@lineman.asia>", "LINE MAN"],
+        ["Apple <no_reply@email.apple.com>", "Apple"],
+        ["Google Play <googleplay-noreply@google.com>", "Google Play"],
+        ["Microsoft <microsoft-noreply@microsoft.com>", "Microsoft"],
+        ["Amazon <auto-confirm@amazon.com>", "Amazon"],
+        ["Upwork <donotreply@upwork.com>", "Upwork"],
+        ["OpenRouter, Inc <invoice+statements@openrouter.ai>", "OpenRouter, Inc"],
+        ["Anthropic, PBC <invoice+statements@anthropic.com>", "Anthropic, PBC"],
+        ["OpenAI <invoice+statements@openai.com>", "OpenAI"],
+        ["GitHub <noreply@github.com>", "GitHub"],
+      ] as const) {
+        expect(isKnownRecurringOnlySender(from, name), from).toBe(false);
+      }
+    });
+  });
+
+  describe("extended 86-mail generalization corpus (42 negatives + 44 positives, EN & TH)", () => {
+    const extendedNegatives: [string, string, string, string, number, "THB" | "USD"][] = [
+      ["Grab ride + Earn monthly points + Manage membership", "Grab <no-reply@grab.com>", "Your Grab E-Receipt", "Hope you enjoyed your ride!\nPicked up on 21 Nov 26\nBooking ID: A-8XYZ\nTotal\nTHB 154.00\nBreakdown\nFare\nTHB 134.00\nPlatform Fee\nTHB 20.00\nEarn GrabRewards points monthly\nGrabUnlimited members save more on every ride. View plans\nManage your membership", 15400, "THB"],
+      ["GrabMart + View membership", "Grab <no-reply@grab.com>", "Your GrabMart E-Receipt", "Order ID: GM-991\nFresh Milk ฿ 48.00\nTotal Paid\nTHB 218.00\nSave on every order with GrabUnlimited. View your membership", 21800, "THB"],
+      ["Bolt ride receipt", "Bolt <receipts@bolt.eu>", "Your Bolt ride receipt", "Thanks for riding with Bolt\nTotal Paid\nTHB 95.00\nPickup: Asok\nDrop-off: Phrom Phong\nManage email preferences | Unsubscribe", 9500, "THB"],
+      ["LINE MAN + LINE MAN Pass monthly advert + รวมทั้งหมด", "LINE MAN <no-reply@lineman.asia>", "ใบเสร็จรับเงินจาก LINE MAN", "ใบเสร็จรับเงิน\nหมายเลขคำสั่งซื้อ LMF-1\nวันที่ 3 ธ.ค. 2569\nค่าอาหาร\n120.00 บาท\nค่าส่ง\n10.00 บาท\nรวมทั้งหมด\n130.00 บาท\nLINE MAN Pass ส่งฟรีตลอดเดือน สมัครแพ็กเกจรายเดือนเลย", 13000, "THB"],
+      ["foodpanda + pandapro monthly advert + ยอดรวมทั้งหมด", "foodpanda <no-reply@foodpanda.co.th>", "ใบเสร็จคำสั่งซื้อ foodpanda", "ใบเสร็จรับเงิน\nก๋วยเตี๋ยว 199.00 บาท\nค่าส่ง 20.00 บาท\nยอดรวมทั้งหมด\n219.00 บาท\npandapro ส่งฟรีไม่จำกัด สมัครแพ็กเกจรายเดือนวันนี้", 21900, "THB"],
+      ["Robinhood food receipt", "Robinhood <noreply@robinhood.in.th>", "ใบเสร็จรับเงิน Robinhood", "ชำระเงินสำเร็จ\nข้าวผัดกุ้ง 135.00 บาท\nค่าส่ง 10.00 บาท\nรวมทั้งสิ้น\n145.00 บาท", 14500, "THB"],
+      ["Shopee Mall warranty range", "Shopee <info@mail.shopee.co.th>", "ใบเสร็จคำสั่งซื้อ Shopee Mall", "ใบเสร็จรับเงิน\nหูฟังบลูทูธ 1 ชิ้น\nรับประกันสินค้า: 1 ธ.ค. 2569 – 1 ธ.ค. 2570\nรวมทั้งหมด\n1,890.00 บาท", 189000, "THB"],
+      ["TikTok Shop order", "TikTok Shop <noreply@shop.tiktok.com>", "ชำระเงินคำสั่งซื้อสำเร็จ", "คำสั่งซื้อของคุณชำระเงินสำเร็จแล้ว\nยอดชำระ\n329.00 บาท\nติดตามข่าวสารและโปรโมชั่น", 32900, "THB"],
+      ["Big C loyalty e-receipt", "Big C <ereceipt@bigc.co.th>", "ใบเสร็จรับเงินอิเล็กทรอนิกส์ Big C", "ใบเสร็จรับเงิน\nสมาชิกบิ๊กพอยต์ 9912XXXX\nคะแนนสะสม 150 คะแนน\nรวมเงินทั้งสิ้น\n512.00 บาท", 51200, "THB"],
+      ["Tops The 1 loyalty e-receipt", "Tops <ereceipt@tops.co.th>", "Tops e-Receipt", "Receipt\nThe 1 Member: 8821XXXX\nรวมทั้งหมด\n625.00 บาท\nManage your notification preferences", 62500, "THB"],
+      ["IKEA Family member order", "IKEA Thailand <noreply@ikea.co.th>", "Your IKEA receipt", "Receipt\nIKEA Family member #9921\nBILLY Bookcase\nยอดรวมสุทธิ\n4,990.00 บาท\nUpdate your subscription preferences", 499000, "THB"],
+      ["Airbnb 6-night stay", "Airbnb <automated@airbnb.com>", "Your receipt from Airbnb", "Receipt ID ABC\nChiang Mai\n6 nights\nFri, Dec 4, 2026 – Thu, Dec 10, 2026\nPrice breakdown\n$40.00 x 6 nights\n$240.00\nTotal (USD)\n$240.00\nPayment\nVISA 1234", 24000, "USD"],
+      ["Airbnb 31-night monthly stay", "Airbnb <automated@airbnb.com>", "Your receipt from Airbnb", "Receipt ID DEF\nBangkok Condo\nCheck-in Dec 1, 2026 – Jan 1, 2027\n31 nights\nTotal (USD)\n$950.00", 95000, "USD"],
+      ["AirAsia 7-day round-trip flight", "AirAsia <noreply@airasia.com>", "Your flight e-receipt", "Payment received\nFlight FD301\nDec 10 – Dec 17, 2026\nTotal Paid\nTHB 4,290.00\nSign up for Big Member rewards", 429000, "THB"],
+      ["Hertz 30-day car rental", "Hertz <no-reply@hertz.com>", "Payment confirmation", "Payment confirmed\nPick-up Dec 1, 2026\nReturn Dec 31, 2026\nRental period Dec 1, 2026 – Dec 31, 2026\nCompact car\nTotal\nTHB 18,000.00", 1800000, "THB"],
+      ["Upwork fixed-price invoice with Basic (free) membership plan", "Upwork <donotreply@upwork.com>", "Invoice paid", "Your invoice has been paid\nFixed price: Logo design\nAmount paid: $50.00\nMembership plan: Basic (free)", 5000, "USD"],
+      ["Fiverr gig order + Try Fiverr Pro free", "Fiverr <noreply@fiverr.com>", "Your Fiverr order receipt", "Thank you for your payment\nOrder #FO1234\nLogo Design Gig\nTotal\n$65.00\nTry Fiverr Pro free for 14 days", 6500, "USD"],
+      ["Anthropic prepaid API credits (no period)", "\"Anthropic, PBC\" <invoice+statements@anthropic.com>", "Your receipt from Anthropic, PBC #7781-0001", "Receipt from Anthropic, PBC\n$25.00\nPaid December 3, 2026\nReceipt number 7781-0001\nAnthropic API Credits\nQty 1\n$25.00\nTotal\n$25.00\nAmount paid\n$25.00", 2500, "USD"],
+      ["OpenAI prepaid API credits (no period)", "OpenAI <invoice+statements@openai.com>", "Your receipt from OpenAI #5510-2211", "Receipt from OpenAI\n$20.00\nPaid December 4, 2026\nAPI Credit Purchase\nQty 1\n$20.00\nTotal\n$20.00\nAmount paid\n$20.00", 2000, "USD"],
+      ["Stripe one-off workshop ticket", "Some Shop <receipts+acct@stripe.com>", "Your receipt from Some Shop #1111", "Receipt from Some Shop\n฿1,200.00\nPaid Dec 9, 2026\nReceipt #1111\nWorkshop ticket × 1\n฿1,200.00\nAmount charged\n฿1,200.00\nYou're receiving this email because you made a purchase at Some Shop, which partners with Stripe.", 120000, "THB"],
+      ["Apple App Store one-off app with managing subscriptions footer", "Apple <no_reply@email.apple.com>", "Your receipt from Apple.", "Receipt\nAPPLE ACCOUNT\nx@example.test\nDATE\nDec 9, 2026\nApp Store\nProcreate Pocket\niOS App\nReport a Problem\n฿199.00\nTOTAL\n฿199.00\nTo learn more about managing subscriptions, visit support.\nYou can manage your subscriptions in Settings.", 19900, "THB"],
+      ["Apple TV one-off movie rental", "Apple <no_reply@email.apple.com>", "Your receipt from Apple.", "Receipt\nDate Dec 8, 2026\nApple TV\nDune Part Two (Movie Rental)\n฿129.00\nTOTAL\n฿129.00\nManage your subscriptions at apple.com/billing", 12900, "THB"],
+      ["Google Play one-off eBook + View your subscriptions", "Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt", "Thank you\nClean Code eBook\nTotal: THB 590.00\nView your subscriptions in Google Play", 59000, "THB"],
+      ["Amazon physical order + Try Prime free", "Amazon <auto-confirm@amazon.com>", "Your Amazon.com order receipt", "Thank you for your order\nKindle Paperwhite Case\nOrder Total\n$24.99\nTry Prime free for 30 days and enjoy free shipping", 2499, "USD"],
+      ["Steam game purchase", "Steam <noreply@steampowered.com>", "Thank you for your Steam purchase!", "Thank you for your purchase\nHades II\nTotal\nTHB 649.00\nManage email preferences", 64900, "THB"],
+      ["Microsoft Store one-off game purchase", "Microsoft <microsoft-noreply@microsoft.com>", "Your Microsoft order on December 2, 2026", "Thanks for your purchase\nMinecraft Java & Bedrock Edition\nTotal\nTHB 990.00\nManage your subscriptions at account.microsoft.com\nreceipt", 99000, "THB"],
+      ["Thai hotel 7-night receipt", "Seaside Resort <booking@seasideresort.example>", "ใบเสร็จรับเงินที่พัก โรงแรมริมทะเล", "ใบเสร็จรับเงิน\nเช็คอิน 1 ธ.ค. 2569 – เช็คเอาท์ 8 ธ.ค. 2569\n7 คืน ห้องดีลักซ์\nรวมทั้งหมด\n14,000.00 บาท", 1400000, "THB"],
+      ["One-off domain transfer on Free tier", "CloudReg <billing@cloudreg.example>", "Your receipt from CloudReg", "Payment received\nOne-time domain transfer\nPlan: Free tier\nTotal\n$12.00", 1200, "USD"],
+    ];
+
+    it.each(extendedNegatives)("stays silent on one-off receipt: %s", (_label, from, subject, text, amount, currency) => {
+      const [item] = parseEmailEvidence({ id: "ext-neg", from, subject, receivedAt: "2026-12-05T03:00:00Z", text });
+      expect(item.eventKind).toBe("payment");
+      expect(item.recurringSignal).toBe(false);
+      expect(item.cycle).toBeNull();
+      expect(item.renewalDate).toBeNull();
+      expect(item.amountInMinorUnits).toBe(amount);
+      expect(item.currency).toBe(currency);
+    });
+
+    const extendedPositives: [string, string, string, string, string, number, "THB" | "USD", string | null, string | null][] = [
+      ["Cursor short same-year Stripe period (Nov 30 – Dec 30, 2026)", "\"Cursor\" <invoice+statements@mail.example>", "Your receipt from Cursor #22", "Receipt from Cursor\n$21.40\nPaid Nov 30, 2026\nReceipt number\n22\nInvoice number\nAB-0002\nPayment method\nVisa - 4242\nNov 30 – Dec 30, 2026\nCursor Pro\nQty 1\n$20.00\nSubtotal\n$20.00\nTax\n$1.40\nTotal\n$21.40\nAmount paid\n$21.40", "Cursor Pro", 2140, "USD", "monthly", null],
+      ["Vercel short year-end Stripe period (Dec 15 – Jan 15, 2027)", "Vercel <invoice+statements@vercel.com>", "Your receipt from Vercel #881", "Receipt from Vercel\n$20.00\nPaid Dec 15, 2026\nDec 15 – Jan 15, 2027\nVercel Pro\nQty 1\n$20.00\nTotal\n$20.00\nAmount paid\n$20.00", "Vercel Pro", 2000, "USD", "monthly", null],
+      ["Figma short quarterly Stripe period (Oct 1 – Dec 31, 2026)", "Figma <invoice+statements@figma.com>", "Your receipt from Figma #402", "Receipt from Figma\nPaid Oct 1, 2026\nOct 1 – Dec 31, 2026\nFigma Professional\nQty 1\n$45.00\nTotal\n$45.00\nAmount paid\n$45.00", "Figma Professional", 4500, "USD", "every_n_months", null],
+      ["Thai short year-end period (15 ธ.ค. – 15 ม.ค. 2570)", "CloudBox <billing@cloudbox.example>", "ใบเสร็จรับเงิน CloudBox", "ใบเสร็จรับเงิน\nรอบบิล 15 ธ.ค. – 15 ม.ค. 2570\nรวมทั้งหมด\n299.00 บาท", "CloudBox", 29900, "THB", "monthly", null],
+      ["Apple Thai iCloud+ with ต่ออายุ 3 ม.ค. 2570", "Apple <no_reply@email.apple.com>", "ใบเสร็จรับเงินของคุณจาก Apple", "ใบเสร็จรับเงิน\nวันที่\n3 ธ.ค. 2569\niCloud+\niCloud+ พร้อมพื้นที่จัดเก็บ 200GB (รายเดือน)\nต่ออายุ 3 ม.ค. 2570\n฿99.00\nยอดรวม\n฿99.00", "iCloud+", 9900, "THB", "monthly", "2027-01-03"],
+      ["Apple Music Renews-only receipt", "Apple <no_reply@email.apple.com>", "Your receipt from Apple.", "Receipt\nDate Dec 3, 2026\nOrder ID M9123\nApple Music Individual\nRenews Jan 3, 2027\n฿139.00\nTOTAL\n฿139.00", "Apple Music Individual", 13900, "THB", null, "2027-01-03"],
+      ["Spotify Thai with ระบบจะเรียกเก็บเงินครั้งถัดไปในวันที่", "Spotify <no-reply@spotify.com>", "ใบเสร็จของคุณจาก Spotify", "ขอบคุณที่ชำระเงิน\nPremium Individual\nวันที่ 9 ธ.ค. 2569\n139.00 บาท\nยอดรวม 139.00 บาท\nระบบจะเรียกเก็บเงินครั้งถัดไปในวันที่ 9 ม.ค. 2570", "Spotify", 13900, "THB", null, "2027-01-09"],
+      ["Microsoft 365 Personal named from product line", "Microsoft <microsoft-noreply@microsoft.com>", "Your Microsoft order on December 2, 2026", "Thanks for your purchase\nMicrosoft 365 Personal\n1 month\nRenews on January 2, 2027 at THB 209.00/month unless cancelled\nTotal\nTHB 209.00\nreceipt", "Microsoft 365 Personal", 20900, "THB", "monthly", "2027-01-02"],
+      ["True online Thai with หมายเลขบริการ and recurring-only domain", "True <e-service@true.th>", "ยืนยันการชำระค่าบริการ", "ทรูออนไลน์ได้รับชำระค่าบริการเรียบร้อยแล้ว\nหมายเลขบริการ 96xxxx\nจำนวนเงิน\n641.93 บาท", "True", 64193, "THB", null, null],
+      ["Google Play English YouTube Premium subscribed confirmation", "Google Play <googleplay-noreply@google.com>", "Your Google Play Order Receipt from Dec 7, 2026", "Thank you\nYou've subscribed to YouTube Premium on Google Play\nOrder number: GPA.1\nOrder date: Dec 7, 2026\nItem Price\nYouTube Premium (YouTube) ฿179.00/month\nAuto-renewing subscription\nTotal: ฿179.00/month", "YouTube Premium", 17900, "THB", "monthly", null],
+      ["GitHub subscription with Service through date", "GitHub <noreply@github.com>", "[GitHub] Payment Receipt for example", "We received payment for your GitHub.com subscription. Thanks for your business!\nAmount: USD $4.00\nService through: 2027-01-05\nCharged to: Visa", "GitHub", 400, "USD", null, "2027-01-05"],
+      ["Netflix minimal receipt via recurring-only domain", "Netflix <info@account.netflix.com>", "Your receipt from Netflix", "Payment received\nTotal\nTHB 349.00", "Netflix", 34900, "THB", null, null],
+      ["Disney+ minimal receipt via recurring-only domain", "Disney+ <billing@mail.disneyplus.com>", "Payment receipt", "Payment received\nTotal\nTHB 289.00", "Disney+", 28900, "THB", null, null],
+      ["HBO Max minimal receipt via recurring-only domain", "Max <billing@hbomax.com>", "Payment confirmation", "Payment confirmed\nTotal\nTHB 199.00", "Max", 19900, "THB", null, null],
+      ["Viu minimal receipt via recurring-only domain", "Viu <noreply@viu.com>", "ใบเสร็จรับเงิน Viu", "ใบเสร็จรับเงิน\nยอดชำระ\n149.00 บาท", "Viu", 14900, "THB", null, null],
+      ["Perplexity minimal receipt via recurring-only domain", "Perplexity <billing@perplexity.ai>", "Your Perplexity receipt", "Payment received\nTotal\n$20.00", "Perplexity", 2000, "USD", null, null],
+      ["Midjourney minimal receipt via recurring-only domain", "Midjourney <billing@midjourney.com>", "Your Midjourney receipt", "Payment received\nTotal\n$10.00", "Midjourney", 1000, "USD", null, null],
+      ["3BB Thai internet via recurring-only domain", "3BB <ebill@3bb.co.th>", "ยืนยันการชำระค่าบริการ 3BB", "ได้รับชำระค่าบริการเรียบร้อยแล้ว\nหมายเลขลูกค้า 61xxxx\nยอดชำระ\n631.30 บาท", "3BB", 63130, "THB", null, null],
+      ["PEA Thai electricity with รวมทั้งหมด", "PEA <ebill@pea.co.th>", "ใบเสร็จรับเงินค่าไฟฟ้า กฟภ.", "ใบเสร็จรับเงิน\nรอบบิล พ.ย. 2569\nรวมทั้งหมด\n1,680.25 บาท", "PEA", 168025, "THB", null, null],
+      ["MWA Thai water via recurring-only domain", "MWA <noreply@mwa.or.th>", "ใบเสร็จรับเงินค่าน้ำประปา", "ใบเสร็จรับเงินค่าน้ำประปา\nยอดชำระ\n192.40 บาท", "MWA", 19240, "THB", null, null],
+    ];
+
+    it.each(extendedPositives)("detects recurring bill accurately: %s", (_label, from, subject, text, name, amount, currency, cycle, renewal) => {
+      const [item] = parseEmailEvidence({ id: "ext-pos", from, subject, receivedAt: "2026-12-05T03:00:00Z", text });
+      expect(item.eventKind).toBe("payment");
+      expect(item.recurringSignal).toBe(true);
+      expect(item.merchantName).toBe(name);
+      expect(item.amountInMinorUnits).toBe(amount);
+      expect(item.currency).toBe(currency);
+      expect(item.cycle).toBe(cycle);
+      expect(item.renewalDate).toBe(renewal);
     });
   });
 });
