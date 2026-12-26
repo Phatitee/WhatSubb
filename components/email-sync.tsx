@@ -36,9 +36,21 @@ function jobLabel(job: EmailSyncJob | null, locale: Locale): string {
         job.candidatesCreated,
         job.paymentsMatched,
       );
-    case "failed":
+    case "failed": {
+      const codeMap = t.jobErrors as Record<string, string>;
+      if (job.errorCode && job.errorCode in codeMap) return codeMap[job.errorCode];
+      if (locale === "th") return t.lastSyncFailed;
       return job.errorMessage ?? t.lastSyncFailed;
+    }
   }
+}
+
+function gmailActionError(err: unknown, fallback: string, locale: Locale): string {
+  const codeMap = pickCatalog(receiptsCatalog, locale).gmail.jobErrors as Record<string, string>;
+  const code = err && typeof err === "object" && "code" in err ? (err as { code?: unknown }).code : undefined;
+  if (typeof code === "string" && code in codeMap) return codeMap[code];
+  if (locale === "th") return fallback;
+  return err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : fallback;
 }
 
 /**
@@ -110,7 +122,7 @@ export function EmailSyncSection() {
       const { authorizationUrl } = await reviewApi.connectGmail(range);
       window.location.assign(authorizationUrl);
     } catch (err) {
-      setError(err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : t.connectFailed);
+      setError(gmailActionError(err, t.connectFailed, locale));
       setBusy(null);
     }
   }
@@ -123,7 +135,7 @@ export function EmailSyncSection() {
       setMessage(rangeDays === 365 ? t.syncStarted12 : t.syncStartedNew);
       await load();
     } catch (err) {
-      setError(err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : t.syncFailed);
+      setError(gmailActionError(err, t.syncFailed, locale));
     } finally {
       setBusy(null);
     }

@@ -407,6 +407,20 @@ export const receiptsCatalog = defineCatalog({
       searchingBtn: "Searching…",
       searchGmailBtn: "Search Gmail",
       openPendingReview: "Open Pending Review",
+      jobErrors: {
+        access_revoked: "Gmail access has ended. Reconnect Gmail, then retry.",
+        gmail_setup: "Gmail sync isn’t set up correctly on this server. Your connection is kept; try again later.",
+        sync_interrupted: "The sync stopped before it finished. Retry to continue from where it stopped.",
+        gmail_not_connected: "Reconnect Gmail before syncing.",
+        gmail_not_configured: "Gmail sync is not configured on this server yet. You can still scan receipts or add subscriptions yourself.",
+      },
+    },
+    apiErrors: {
+      invalid_file: "This file couldn’t be read. Use a JPEG, PNG, or PDF up to 10 MB.",
+      receipt_storage_not_configured: "Receipt storage is not configured yet.",
+      receipt_ocr_not_configured: "Receipt scanning is not configured yet.",
+      receipt_inbound_not_configured: "Receipt email forwarding is not configured yet.",
+      ocr_consent_required: "Turn on AI reading to scan receipts.",
     },
     split: {
       title: "Split with friends",
@@ -998,6 +1012,20 @@ export const receiptsCatalog = defineCatalog({
       searchingBtn: "กำลังค้นหา…",
       searchGmailBtn: "ค้นหาใน Gmail",
       openPendingReview: "เปิดหน้า รอตรวจสอบ",
+      jobErrors: {
+        access_revoked: "สิทธิ์เข้าถึง Gmail หมดอายุแล้ว เชื่อมต่อ Gmail ใหม่แล้วลองอีกครั้ง",
+        gmail_setup: "เซิร์ฟเวอร์นี้ยังตั้งค่าการเชื่อมต่อ Gmail ไม่สมบูรณ์ การเชื่อมต่อของคุณยังอยู่ กรุณาลองใหม่ภายหลัง",
+        sync_interrupted: "การค้นหาหยุดลงก่อนเสร็จสมบูรณ์ กดลองใหม่เพื่อค้นหาต่อจากจุดเดิม",
+        gmail_not_connected: "กรุณาเชื่อมต่อ Gmail ใหม่ก่อนค้นหา",
+        gmail_not_configured: "เซิร์ฟเวอร์นี้ยังไม่เปิดใช้การเชื่อมต่อ Gmail คุณยังสแกนใบเสร็จหรือเพิ่มบิลเองได้",
+      },
+    },
+    apiErrors: {
+      invalid_file: "ไม่สามารถอ่านไฟล์นี้ได้ กรุณาใช้ไฟล์ JPEG, PNG หรือ PDF ขนาดไม่เกิน 10 MB",
+      receipt_storage_not_configured: "ระบบเก็บไฟล์ใบเสร็จยังไม่พร้อมใช้งานในขณะนี้",
+      receipt_ocr_not_configured: "ระบบสแกนใบเสร็จยังไม่พร้อมใช้งานในขณะนี้",
+      receipt_inbound_not_configured: "ระบบส่งต่อใบเสร็จทางอีเมลยังไม่พร้อมใช้งานในขณะนี้",
+      ocr_consent_required: "กรุณาเปิดการอ่านด้วย AI ก่อนสแกนใบเสร็จ",
     },
     split: {
       title: "หารบิลกับเพื่อน",

@@ -396,4 +396,110 @@ test.describe("Thai UI (bilingual switching, Buddhist era, persistence, layout)"
     await expect(page.getByRole("status")).toContainText("ส่งรหัส 6 หลักไปแล้ว");
     expect(seen.forgot.map((b) => "locale" in b)).toEqual([true, false]);
   });
+
+  test("Feed in Thai sends X-WhatSubb-Locale, labels English source articles, and hides the label on Thai-generated cards", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem("whatsubb.locale", "th");
+    });
+    await mockAppWithLocale(page, { signedIn: true, accountLocale: "th" });
+
+    const seenHeaders: string[] = [];
+    const offerItem = {
+      id: "offer-11111111-1111-4111-8111-111111111111",
+      type: "offer",
+      category: "deals",
+      service: { key: "netflix", name: "Netflix", logo: "si:netflix" },
+      headline: "AIS PLAY + Netflix Standard bundle",
+      summary: "Bundle Netflix Standard with your AIS mobile plan.",
+      date: { kind: "until", value: "2027-03-31" },
+      why: "คุณติดตาม Netflix",
+      match: "eligible",
+      status: "active",
+      stale: false,
+      sample: false,
+      saved: false,
+      hidden: false,
+      billId: "10000000-0000-4000-8000-000000000001",
+      conditions: ["ลูกค้า AIS"],
+      question: null,
+    };
+    const whatIfItem = {
+      id: "whatif-10000000-0000-4000-8000-000000000001",
+      type: "what_if",
+      category: "insights",
+      service: { key: "netflix", name: "Netflix", logo: "si:netflix" },
+      headline: "ถ้าเปลี่ยนแพ็กเกจ Netflix จะต่างกันแค่ไหน?",
+      summary: "เปรียบเทียบระหว่างใช้แพ็กเกจเดิม เปลี่ยนแพ็กเกจ หรือไม่ต่ออายุ บิลจริงของคุณจะไม่เปลี่ยนแปลง",
+      date: { kind: "due", value: "2027-01-12" },
+      why: "นี่คือบิลสมาชิกที่ใกล้ถึงรอบต่ออายุถัดไปของคุณ",
+      match: null,
+      status: null,
+      stale: false,
+      sample: false,
+      saved: false,
+      hidden: false,
+      billId: "10000000-0000-4000-8000-000000000001",
+      conditions: [],
+      question: null,
+    };
+
+    await page.route("**/api/v1/feed?*", async (route) => {
+      seenHeaders.push(route.request().headers()["x-whatsubb-locale"] ?? "");
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          tab: "for_you",
+          fallback: null,
+          items: [offerItem, whatIfItem],
+          nextCursor: null,
+          lastCheckedAt: "2026-12-26T06:00:00Z",
+          stale: false,
+          market: { key: "TH", name: "ประเทศไทย", covered: true },
+          estimatedSavings: null,
+        }),
+      });
+    });
+
+    await page.route("**/api/v1/feed/items/*", async (route) => {
+      seenHeaders.push(route.request().headers()["x-whatsubb-locale"] ?? "");
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ...offerItem,
+          whatChanged: "Save 70 THB per month when bundled with your mobile plan.",
+          affectedPlans: ["Standard"],
+          publishedOn: "2026-12-10",
+          effectiveOn: "2026-12-15",
+          source: { name: "AIS Official", url: "https://example.test/offer", kind: "partner" },
+          lastCheckedAt: "2026-12-26T06:00:00Z",
+          benefits: null,
+          offer: null,
+          comparison: null,
+          increase: null,
+          impact: "ประหยัดได้ประมาณ 70.00 บาท ต่อเดือน",
+          bill: { id: "10000000-0000-4000-8000-000000000001", name: "Netflix", plan: "Standard" },
+          questions: [],
+          reasons: [],
+          planOptions: ["Standard"],
+        }),
+      });
+    });
+
+    await page.goto("/app/feed/");
+    await expect(page.locator("html")).toHaveAttribute("lang", "th");
+    // Exactly 1 card (the English source offer) shows the original-language badge; Thai what_if card does not
+    await expect(page.getByText("เนื้อหาต้นฉบับภาษาอังกฤษ")).toHaveCount(1);
+    await expect(page.getByText("AIS PLAY + Netflix Standard bundle")).toBeVisible();
+    await expect(page.getByText("ถ้าเปลี่ยนแพ็กเกจ Netflix จะต่างกันแค่ไหน?")).toBeVisible();
+
+    // Open Feed detail and confirm both the original-language badge and Thai API-written impact appear
+    await page.getByRole("button", { name: "เทียบแพ็กเกจ" }).click();
+    await expect(page.getByText("เนื้อหาต้นฉบับภาษาอังกฤษ")).toBeVisible();
+    await expect(page.getByText("ประหยัดได้ประมาณ 70.00 บาท ต่อเดือน")).toBeVisible();
+    expect(seenHeaders.every((h) => h === "th")).toBe(true);
+  });
 });

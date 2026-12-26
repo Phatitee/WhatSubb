@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, P
 import type { Request } from "express";
 import { FEED_FILTERS, FEED_TABS, type FeedFilter, type FeedTab } from "../../../../lib/feed";
 import { Identity } from "../identity";
-import { fields } from "../shared";
+import { fields, resolveRequestLocale } from "../shared";
 import { FeedService, parseScenario } from "./feed-service";
 
 /** Feed for the signed-in account. Every route reads stored data; none searches the web. */
@@ -27,7 +27,10 @@ export class FeedController {
     const limit = Number(rawLimit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new BadRequestException("Invalid limit");
     if (cursor !== undefined && (typeof cursor !== "string" || !/^[\w-]{1,200}$/.test(cursor))) throw new BadRequestException("Invalid cursor");
-    return this.feed.page(account, { tab: tab as FeedTab, filter: filter as FeedFilter, cursor: cursor ?? null, limit });
+    return this.feed.page(
+      { ...account, locale: resolveRequestLocale(account.locale, req) },
+      { tab: tab as FeedTab, filter: filter as FeedFilter, cursor: cursor ?? null, limit },
+    );
   }
 
   @Get("preferences")
@@ -58,7 +61,10 @@ export class FeedController {
   @HttpCode(200)
   async preview(@Req() req: Request, @Body() input: unknown) {
     const account = await this.identity.account(req);
-    return this.feed.preview(account, parseScenario(fields(input, ["subscriptionId", "offerId", "target", "terms"])));
+    return this.feed.preview(
+      { ...account, locale: resolveRequestLocale(account.locale, req) },
+      parseScenario(fields(input, ["subscriptionId", "offerId", "target", "terms"])),
+    );
   }
 
   /** Brings back every hidden card. */
@@ -72,7 +78,7 @@ export class FeedController {
   @Get("items/:id")
   async detail(@Req() req: Request, @Param("id") id: string) {
     const account = await this.identity.account(req);
-    return this.feed.detail(account, id);
+    return this.feed.detail({ ...account, locale: resolveRequestLocale(account.locale, req) }, id);
   }
 
   @Put("items/:id/saved")

@@ -10,6 +10,7 @@ import {
 } from "@nestjs/common";
 import type { Pool, PoolClient } from "pg";
 import { isUuid, isVehicleRenewalType } from "../../../../lib/vehicles";
+import { formatDate as formatLocaleDate, formatMoney as formatLocaleMoney, formatMonthYear as formatLocaleMonthYear, isLocale, type Locale } from "../../../../lib/i18n";
 import { vehicleUnavailable } from "../vehicles";
 import { advanceDueDate, monthlyAverageMinorUnits, type BillingCycle } from "../../../../lib/cycles";
 import {
@@ -311,9 +312,21 @@ async function insertNotification(
   return Boolean(res.rowCount);
 }
 
+export async function accountLocale(db: Db, accountId: string): Promise<Locale> {
+  const res = await db.query<{ locale: string | null }>(
+    "SELECT locale FROM accounts WHERE id = $1",
+    [accountId],
+  );
+  const raw = res.rows[0]?.locale;
+  return isLocale(raw) ? raw : "en";
+}
+
 export { insertNotification };
 
-function formatMoney(minor: number, currency: string): string {
+function formatMoney(minor: number, currency: string, locale: Locale = "en"): string {
+  if (locale === "th" && (currency === "THB" || currency === "USD")) {
+    return formatLocaleMoney(minor, currency, "th");
+  }
   const major = (minor / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return `${currency} ${major}`;
 }
@@ -458,9 +471,11 @@ export async function ingestEvidence(
      FROM subscriptions WHERE account_id = $1`,
     [accountId],
   );
+  const locale = await accountLocale(db, accountId);
   const match = matchEvidenceToSubscriptions(
     { merchantKey, accountKey, amountInMinorUnits: input.amountInMinorUnits, currency: input.currency, cycle: input.cycle },
     subs,
+    locale,
   );
 
   // 6. Renewals and price changes on an ACTIVE subscription.
@@ -512,17 +527,25 @@ export async function ingestEvidence(
            match_subscription_id, match_reason, created_at, updated_at
          ) VALUES ($1,'price_change',$2,$3,$4,$5,$6,$7,$8,$8) RETURNING id`,
         [accountId, priceGroup, merchantKey, accountKey, match.previousAmountInMinorUnits, match.subscriptionId,
-          "A new payment for this subscription was charged at a different price.", now],
+          locale === "th"
+            ? "มีการจ่ายรอบใหม่ของบิลนี้ในราคาที่เปลี่ยนไป"
+            : "A new payment for this subscription was charged at a different price.", now],
       );
       candidateId = created.rows[0].id;
     }
     await db.query("UPDATE detection_sources SET candidate_id = $3 WHERE account_id = $1 AND id = $2", [accountId, sourceId, candidateId]);
     await recomputeCandidate(db, accountId, candidateId, today, now);
     const sub = subs.find((s) => s.id === match.subscriptionId);
+    const newAmt = formatMoney(input.amountInMinorUnits as number, input.currency as string, locale);
+    const oldAmt = formatMoney(match.previousAmountInMinorUnits, input.currency as string, locale);
     await insertNotification(db, accountId, {
       kind: "price_change",
-      title: `${sub?.name ?? "A subscription"} charged a new price`,
-      body: `The latest payment was ${formatMoney(input.amountInMinorUnits as number, input.currency as string)} instead of ${formatMoney(match.previousAmountInMinorUnits, input.currency as string)}. Your forecast keeps the old price until you accept the change.`,
+      title: locale === "th"
+        ? `${sub?.name ?? "บิลสมาชิก"} มีการปรับราคาใหม่`
+        : `${sub?.name ?? "A subscription"} charged a new price`,
+      body: locale === "th"
+        ? `ยอดที่จ่ายล่าสุดคือ ${newAmt} จากเดิม ${oldAmt} ระบบจะคงราคาเดิมในคาดการณ์ไว้จนกว่าคุณจะยืนยันราคาใหม่`
+        : `The latest payment was ${newAmt} instead of ${oldAmt}. Your forecast keeps the old price until you accept the change.`,
       subscriptionId: match.subscriptionId,
       candidateId,
       dedupeKey: `price:${match.subscriptionId}:${input.currency}:${input.amountInMinorUnits}`,
@@ -539,7 +562,13 @@ export async function ingestEvidence(
     [
       accountId, groupKey, merchantKey, accountKey,
       match.type === "none" ? null : match.subscriptionId,
-      match.type === "ambiguous" ? match.reason : match.type === "none" ? null : "This payment matches an existing subscription.",
+      match.type === "ambiguous"
+        ? match.reason
+        : match.type === "none"
+          ? null
+          : locale === "th"
+            ? "รายการจ่ายนี้ตรงกับบิลที่คุณติดตามอยู่แล้ว"
+            : "This payment matches an existing subscription.",
       now,
     ],
   );
@@ -1429,7 +1458,10 @@ function addDays(iso: string, days: number): string {
  * never produce reminders.
  */
 export async function refreshNotifications(db: Db, accountId: string, now: Date): Promise<void> {
-  const today = await accountToday(db, accountId, now);
+  const [today, locale] = await Promise.all([
+    accountToday(db, accountId, now),
+    accountLocale(db, accountId),
+  ]);
   const horizon = addDays(today, 7);
   const { rows } = await db.query<{
     id: string;
@@ -1450,8 +1482,12 @@ export async function refreshNotifications(db: Db, accountId: string, now: Date)
     if (sub.next_billing_date && sub.next_billing_date >= today && sub.next_billing_date <= horizon) {
       await insertNotification(db, accountId, {
         kind: "upcoming_charge",
-        title: `${sub.name} renews on ${sub.next_billing_date}`,
-        body: `${formatMoney(sub.amount, sub.currency)} is due.`,
+        title: locale === "th"
+          ? `${sub.name} ครบกำหนดวันที่ ${formatLocaleDate(sub.next_billing_date, "th")}`
+          : `${sub.name} renews on ${sub.next_billing_date}`,
+        body: locale === "th"
+          ? `มียอดที่ต้องจ่าย ${formatMoney(sub.amount, sub.currency, "th")}`
+          : `${formatMoney(sub.amount, sub.currency, "en")} is due.`,
         subscriptionId: sub.id,
         dedupeKey: `upcoming:${sub.id}:${sub.next_billing_date}`,
       }, now);
@@ -1459,8 +1495,12 @@ export async function refreshNotifications(db: Db, accountId: string, now: Date)
     if (sub.trial_end_date && sub.trial_end_date >= today && sub.trial_end_date <= horizon) {
       await insertNotification(db, accountId, {
         kind: "trial_ending",
-        title: `${sub.name} trial ends on ${sub.trial_end_date}`,
-        body: "Cancel with the provider before then if you do not want to be charged.",
+        title: locale === "th"
+          ? `ช่วงทดลองใช้ ${sub.name} สิ้นสุดวันที่ ${formatLocaleDate(sub.trial_end_date, "th")}`
+          : `${sub.name} trial ends on ${sub.trial_end_date}`,
+        body: locale === "th"
+          ? "ยกเลิกกับผู้ให้บริการก่อนวันดังกล่าวหากไม่ต้องการถูกเก็บเงิน"
+          : "Cancel with the provider before then if you do not want to be charged.",
         subscriptionId: sub.id,
         dedupeKey: `trial:${sub.id}:${sub.trial_end_date}`,
       }, now);
@@ -1479,11 +1519,17 @@ export async function refreshNotifications(db: Db, accountId: string, now: Date)
       const monthly = monthlyAverageMinorUnits({ amountInMinorUnits: sub.amount, cycle: sub.cycle, cycleInterval: sub.cycle_interval ?? undefined, nextBillingDate: "" });
       totals.set(sub.currency, (totals.get(sub.currency) ?? 0) + monthly);
     }
-    const parts = [...totals.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([c, v]) => formatMoney(v, c));
+    const parts = [...totals.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([c, v]) => formatMoney(v, c, locale));
     await insertNotification(db, accountId, {
       kind: "monthly_summary",
-      title: `Your ${new Date(`${month}-01T00:00:00Z`).toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" })} subscription summary`,
-      body: `${active.length} active subscription${active.length === 1 ? "" : "s"} average ${parts.join(" and ")} per month.`,
+      title: locale === "th"
+        ? `สรุปค่าใช้จ่ายประจำเดือน${formatLocaleMonthYear(`${month}-01`, "th")}`
+        : `Your ${new Date(`${month}-01T00:00:00Z`).toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" })} subscription summary`,
+      body: locale === "th"
+        ? `มีรายการที่ใช้งานอยู่ ${active.length} รายการ เฉลี่ย ${parts.join(" และ ")} ต่อเดือน`
+        : `${active.length} active subscription${active.length === 1 ? "" : "s"} average ${parts.join(" and ")} per month.`,
       dedupeKey: `monthly:${month}`,
     }, now);
   }

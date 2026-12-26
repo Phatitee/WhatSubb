@@ -278,12 +278,12 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 | ชุด | ผล |
 |---|---|
 | TypeScript (`npm run test:types`) | ผ่าน (0 errors) |
-| Unit (`npm run test:unit`) | ผ่าน 32 ไฟล์ 401 กรณี (รวม `i18n.test.ts` 23 กรณี: ครบทุกคีย์, fallback เมื่อ API เก่าปฏิเสธ `locale`, ไม่มีข้อความ CSV ที่ยังไม่มี, และ `mail.test.ts` ไทย) |
+| Unit (`npm run test:unit`) | ผ่าน 32 ไฟล์ 404 กรณี (รวม `i18n.test.ts` 26 กรณี: ครบทุกคีย์, fallback เมื่อ API เก่าปฏิเสธ `locale`, ไม่มีข้อความ CSV, localized Feed/discovery/receipt error helpers และ `mail.test.ts` ไทย) |
 | BDD (`npm run test:bdd`) | ผ่าน 61 scenarios, 402 steps |
 | Production build (`unset NODE_ENV && npm run build`) | ผ่าน 14/14 static routes |
-| Integration (`npm run test:integration -- --testTimeout=60000`) | ผ่าน 12 ไฟล์ 171 กรณีบน PostgreSQL 16 (Testcontainers) และรัน `auth.test.ts` ซ้ำ 10 รอบต่อเนื่องผ่าน 10/10 ไม่พบ error `57P01` |
+| Integration (`npm run test:integration -- --testTimeout=60000`) | ผ่าน 12 ไฟล์ 173 กรณีบน PostgreSQL 16 (รวม `feed.test.ts` 23/23 และ `subscription-discovery.test.ts` 22/22 ทดสอบประโยค API ภาษาไทย + `auth.test.ts` 10/10 ไม่พบ `57P01`) |
 | Account (`npm run test:account`) | ผ่าน 2 ไฟล์ 5 กรณี (PostgreSQL 16 + NestJS + Chromium) |
-| Playwright E2E (`npm run test:e2e`) | ผ่าน 315 กรณี (รวม `thai-ui.spec.ts` 14 กรณี, `release.spec.ts` 14 กรณี, `templates.spec.ts`, `payment-methods.spec.ts`), ข้าม 81 ตามเงื่อนไข project, ล้ม 0 |
+| Playwright E2E (`npm run test:e2e`) | ผ่าน 317 กรณี (รวม `thai-ui.spec.ts` 16 กรณี, `release.spec.ts` 14 กรณี, `feed.spec.ts`, `templates.spec.ts`, `payment-methods.spec.ts`), ข้าม 81 ตามเงื่อนไข project, ล้ม 0 |
 | Screenshot audit (320 / 375 / 768 / 1440 px) | ตรวจภาพจริงรวม 37 ภาพ (รวมหน้าจอ 375 px ภาษาไทยที่เพิ่มใหม่ 10 ภาพ: `bill-detail`, `split-bill`, `split-qr`, `review-center`, `review-notifications`, `receipt-scan`, `spaces`, `vehicle-form`, `feed-detail`, `install-guide`) ไม่พบ overflow, ไม่พบเลขไทย `๐–๙`, ไม่ตัดคำไทยในหัวข้อ, โลโก้ตัวอักษรใช้ sans-serif ชัด, แถบหัวหน้าแรก 375 px แสดงแถวเดียวพร้อมปุ่มสูงอย่างน้อย 44 px |
 
 **รอบเก็บรายละเอียด (Polish round 26 ธันวาคม 2026)**
@@ -294,5 +294,6 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 - ปรับแถบหัวหน้าแรกที่ 375 px ให้เรียงแถวเดียวพร้อมพื้นที่สัมผัสอย่างน้อย 44 px และคงการตัดบรรทัดปลอดภัยที่ 320 px แม้ขยายตัวอักษร 200%
 - เพิ่ม `postAuthWithLocaleFallback` ใน `lib/tracker-api.ts` สำหรับ `/auth/signup`, `/auth/resend-verification`, `/auth/forgot-password` เพื่อลองส่งซ้ำ 1 ครั้งโดยไม่แนบ `locale` เมื่อ API รุ่นเก่าปฏิเสธฟิลด์ที่ไม่รู้จักด้วย HTTP 400 (`Bad Request`) ระหว่าง deploy แยกฝั่ง พร้อม unit + E2E test
 - แก้ `pg` error `57P01` ตอนปิด `auth.test.ts`: ติดตาม background `deliverCode` ใน `Identity` ด้วย `OnApplicationShutdown` ให้ `app.close()` รอจนส่งเมล/ลบโค้ดเสร็จ และรอปิด pg client ใน `pool.end()` ครบทุกตัวก่อน `db.stop()` (ยืนยันด้วยการรัน `auth.test.ts` 10/10 รอบผ่านสะอาด)
+- ปรับข้อความที่ฝั่ง API สร้างเองทั้งหมดให้ตามภาษาของผู้ใช้ (`accounts.locale` และ header `X-WhatSubb-Locale` โดยคงการรองรับเว็บเก่า + API ใหม่): `FeedService` (`storyImpact`, `offerImpact`, `increase`, `what_if`, `why`, `conditions`, `reasons`, `compareBenefits`, `introLabel`), การแจ้งเตือนทั้ง 8 ประเภทใน `discovery-core.ts` / `discovery-service.ts` / `split-core.ts`, เหตุผลการจับคู่ใน `lib/discovery.ts`, และการแมป error code ของใบเสร็จ/Gmail/รอตรวจสอบไม่ให้หลุดข้อความอังกฤษในโหมดไทย คงเนื้อหาจากบทความต้นฉบับตามภาษาเดิมโดยไม่แปลอัตโนมัติ และติดป้าย `เนื้อหาต้นฉบับภาษาอังกฤษ` ในโหมดไทย
 
 **ยังไม่ได้ตรวจ** เครื่องจริง iOS และ Android, Safari/Firefox จริง, โปรแกรมอ่านหน้าจอจริง (VoiceOver/NVDA — ตรวจผ่าน ARIA role/name และคีย์บอร์ดใน Playwright), การส่งอีเมลภาษาไทยผ่าน SMTP/Gmail จริง และ CI บน GitHub

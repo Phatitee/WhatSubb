@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import { ArrowLeftIcon, ArrowSquareOutIcon, BookmarkSimpleIcon } from "@phosphor-icons/react";
 import { feedApi, type FeedPreferencePatch, type FeedSettingsResponse } from "../lib/feed-api";
 import type { BenefitDifference } from "../lib/feed";
-import type { FeedItemDetail, FeedOfferDetail, FeedQuestion } from "../lib/feed-view";
+import { isEnglishSourceText, type FeedItemDetail, type FeedOfferDetail, type FeedQuestion } from "../lib/feed-view";
 import { formatMinorUnits } from "../lib/bills";
 import type { MissingFact } from "../lib/scenario";
 import { api, ApiError, type PaymentRecord } from "../lib/tracker-api";
@@ -82,7 +82,7 @@ export function FeedDetailView({
       setState(e instanceof ApiError && e.status === 404 ? "missing" : "error");
     }
   }, [id]);
-  useEffect(() => void load(), [load, billsKey]);
+  useEffect(() => void load(), [load, billsKey, locale]);
 
   if (!item) {
     return (
@@ -114,6 +114,11 @@ export function FeedDetailView({
 
   const { offer, comparison } = item;
   const expired = item.status === "expired";
+  const showEnglishSourceLabel =
+    locale === "th" &&
+    item.type !== "bill_increase" &&
+    item.type !== "what_if" &&
+    isEnglishSourceText(item.headline, item.summary, item.whatChanged, offer?.termsNote);
   return (
     <FeedScreenFrame
       title={item.headline}
@@ -128,6 +133,9 @@ export function FeedDetailView({
         </div>
       }
     >
+      {showEnglishSourceLabel && (
+        <p className="pulse-feed-source-lang">{ft.badges.englishOriginal}</p>
+      )}
       <p className="pulse-feed-lead">{item.summary}</p>
       {state === "error" && <InlineRetryCard message={t.refreshError} onRetry={() => void load()} />}
       {expired && <p className="pulse-feed-note" data-tone="warn">{t.offerEnded(offer?.validUntil ? billDate(offer.validUntil, locale) : null)}</p>}

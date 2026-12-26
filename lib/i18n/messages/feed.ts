@@ -51,6 +51,7 @@ export const feedCatalog = defineCatalog({
       eligible: "Eligible",
       check: "Check",
       ineligible: "Not eligible",
+      englishOriginal: "Original content in English",
     },
     missingFacts: {
       renewal_price: "The source does not give the price after the promotion.",
@@ -381,6 +382,7 @@ export const feedCatalog = defineCatalog({
       eligible: "ใช้สิทธิ์ได้",
       check: "ตรวจสอบสิทธิ์",
       ineligible: "ไม่เข้าเงื่อนไข",
+      englishOriginal: "เนื้อหาต้นฉบับภาษาอังกฤษ",
     },
     missingFacts: {
       renewal_price: "แหล่งข้อมูลไม่ได้ระบุราคาหลังหมดช่วงโปรโมชัน",

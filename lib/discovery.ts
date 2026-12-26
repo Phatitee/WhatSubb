@@ -2,6 +2,7 @@
 // renewal estimates and the confirmation checks that both the review UI and the API run.
 import { addDaysIso, addMonthsClamped, isValidIsoDate } from "./cycles";
 import { isValidMinorAmount } from "./bills";
+import type { Locale } from "./i18n";
 import { isUuid, isVehicleRenewalType, type VehicleRenewalType } from "./vehicles";
 
 export const DISCOVERY_CYCLES = [
@@ -333,9 +334,16 @@ export type MatchOutcome =
  * change is only automatic when the merchant, the billing account and the currency all
  * agree with exactly one ACTIVE subscription. Anything weaker is left for review.
  */
+const MATCH_STATUS_TH: Record<string, string> = {
+  paused: "พักไว้",
+  cancelled: "ยกเลิกแล้ว",
+  expired: "หมดอายุ",
+};
+
 export function matchEvidenceToSubscriptions(
   evidence: EvidenceForMatch,
   subscriptions: readonly MatchableSubscription[],
+  locale: Locale = "en",
 ): MatchOutcome {
   const sameMerchant = subscriptions.filter(
     (sub) => normalizeMerchantKey(sub.name) === evidence.merchantKey && evidence.merchantKey !== "unknown",
@@ -368,6 +376,18 @@ export function matchEvidenceToSubscriptions(
   if (!sameAccountOrUnknown.length) return { type: "none" };
   const best =
     sameAccountOrUnknown.find((sub) => sub.status === "active") ?? sameAccountOrUnknown[0];
+  if (locale === "th") {
+    const reasons: string[] = ["ชื่อบริการตรงกัน"];
+    if (evidence.currency === best.currency) reasons.push("สกุลเงินตรงกัน");
+    if (evidence.amountInMinorUnits === best.amountInMinorUnits) reasons.push("ราคาตรงกัน");
+    if (!evidence.accountKey || !best.accountKey) {
+      reasons.push("ไม่สามารถเทียบชื่อบัญชีผู้ใช้ได้");
+    }
+    if (best.status !== "active") {
+      reasons.push(`บิลเดิมอยู่ในสถานะ${MATCH_STATUS_TH[best.status] ?? best.status} จึงคงสถานะเดิมไว้`);
+    }
+    return { type: "ambiguous", subscriptionId: best.id, reason: reasons.join(" · ") };
+  }
   const reasons: string[] = ["Same service name"];
   if (evidence.currency === best.currency) reasons.push("same currency");
   if (evidence.amountInMinorUnits === best.amountInMinorUnits) reasons.push("same price");

@@ -35,6 +35,20 @@
 .pulse-feed-card-top > div:last-child { min-width: 0; }
 .pulse-feed-service { display: block; font-size: 13px; font-weight: 700; color: var(--ink); overflow-wrap: anywhere; }
 .pulse-feed-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 2px; }
+.pulse-feed-source-lang {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  margin: 0;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
 .pulse-feed-type { font-size: 12px; font-weight: 600; color: var(--ink-muted); }
 .pulse-feed-card h2 { margin: 2px 0 0; font-size: 17px; font-weight: 800; line-height: 1.3; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .pulse-feed-summary { margin: 0; font-size: 14.5px; line-height: 1.5; color: var(--ink-secondary); overflow-wrap: anywhere; }

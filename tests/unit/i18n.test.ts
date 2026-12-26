@@ -15,6 +15,11 @@ import {
   type Catalog,
 } from "../../lib/i18n";
 import { commonCatalog } from "../../lib/i18n/messages/common";
+import { compareBenefits } from "../../lib/feed";
+import { isEnglishSourceText } from "../../lib/feed-view";
+import { introLabel } from "../../lib/scenario";
+import { matchEvidenceToSubscriptions } from "../../lib/discovery";
+import { receiptActionError } from "../../lib/receipts-api";
 import { ApiError, postAuthWithLocaleFallback } from "../../lib/tracker-api";
 
 const MESSAGES = join(__dirname, "../../lib/i18n/messages");
@@ -182,5 +187,56 @@ describe("deploy-order backwards compatibility for auth locale", () => {
       ).rejects.toBe(err);
       expect(calls).toBe(1);
     }
+  });
+});
+
+describe("API-generated and source-language localization helpers", () => {
+  it("localizes Feed benefit diffs, promo intro labels, and discovery match reasons", () => {
+    expect(compareBenefits({ ads: false }, { ads: true }, "en").differences[0]).toMatchObject({
+      from: "No ads",
+      to: "With ads",
+    });
+    expect(compareBenefits({ ads: false }, { ads: true }, "th").differences[0]).toMatchObject({
+      from: "ไม่มีโฆษณา",
+      to: "มีโฆษณา",
+    });
+
+    expect(
+      introLabel({ currency: "THB", promo: { amountMinor: 7900, basis: "total", months: 3 } }, "th"),
+    ).toBe("รวม 79.00 บาท สำหรับ 3 เดือน");
+    expect(
+      introLabel({ currency: "THB", promo: { amountMinor: 9900, basis: "per_month", months: 3 } }, "th"),
+    ).toBe("99.00 บาท ต่อเดือน นาน 3 เดือน");
+
+    const matchTh = matchEvidenceToSubscriptions(
+      { merchantKey: "netflix", accountKey: "", amountInMinorUnits: 41900, currency: "THB", cycle: "monthly" },
+      [{ id: "sub-1", name: "Netflix", status: "active", amountInMinorUnits: 41900, currency: "THB", cycle: "monthly", accountKey: "" }],
+      "th",
+    );
+    expect(matchTh.type).toBe("ambiguous");
+    if (matchTh.type === "ambiguous") {
+      expect(matchTh.reason).toContain("ชื่อบริการตรงกัน");
+      expect(matchTh.reason).not.toMatch(/Same service name/i);
+    }
+  });
+
+  it("identifies English source text for the Thai original-language label without touching Thai copy", () => {
+    expect(isEnglishSourceText("AIS PLAY + Netflix Standard bundle", "Save 70 THB per month.")).toBe(true);
+    expect(isEnglishSourceText("บิล Netflix ของคุณปรับราคาขึ้น")).toBe(false);
+    expect(isEnglishSourceText("Netflix ปรับราคาแพ็กเกจ Standard")).toBe(false);
+    expect(isEnglishSourceText("")).toBe(false);
+  });
+
+  it("maps receipt API error codes in Thai and never leaks raw English server messages", () => {
+    const known = new ApiError(503, "receipt_ocr_not_configured");
+    known.message = "Receipt scanning is not configured yet.";
+    expect(receiptActionError(known, "สแกนไม่สำเร็จ", "th")).toBe(
+      "ระบบสแกนใบเสร็จยังไม่พร้อมใช้งานในขณะนี้",
+    );
+
+    const unknown = new ApiError(400, "unexpected_code");
+    unknown.message = "Some raw English error from server";
+    expect(receiptActionError(unknown, "อัปโหลดไม่สำเร็จ", "th")).toBe("อัปโหลดไม่สำเร็จ");
+    expect(receiptActionError(unknown, "Upload failed", "en")).toBe("Some raw English error from server");
   });
 });

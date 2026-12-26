@@ -888,7 +888,11 @@ export function CandidateReview({
         setMessage(t.detailsNeedAttention);
       } else {
         // Input stays as typed so the user can retry.
-        setMessage(error instanceof ReviewApiError && !error.message.startsWith("HTTP ") ? error.message : t.saveKeepChanges);
+        setMessage(
+          locale === "en" && error instanceof ReviewApiError && !error.message.startsWith("HTTP ")
+            ? error.message
+            : t.saveKeepChanges,
+        );
       }
     } finally {
       setBusy(false);
@@ -903,7 +907,11 @@ export function CandidateReview({
       const result = await reviewApi.acceptPrice(candidate.id);
       finish(result, t.forecastNewPrice(billMoney(candidate.amountInMinorUnits ?? 0, candidate.currency ?? "THB", locale)));
     } catch (error) {
-      setMessage(error instanceof ReviewApiError && !error.message.startsWith("HTTP ") ? error.message : t.acceptPriceFailed);
+      setMessage(
+        locale === "en" && error instanceof ReviewApiError && !error.message.startsWith("HTTP ")
+          ? error.message
+          : t.acceptPriceFailed,
+      );
     } finally {
       setBusy(false);
     }

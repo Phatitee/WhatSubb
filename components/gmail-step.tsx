@@ -28,9 +28,21 @@ function jobSummary(job: EmailSyncJob, locale: Locale): string {
         job.messagesScanned,
         job.candidatesCreated,
       );
-    case "failed":
+    case "failed": {
+      const codeMap = t.jobErrors as Record<string, string>;
+      if (job.errorCode && job.errorCode in codeMap) return codeMap[job.errorCode];
+      if (locale === "th") return t.lastSearchFailed;
       return job.errorMessage ?? t.lastSearchFailed;
+    }
   }
+}
+
+function gmailStepError(err: unknown, fallback: string, locale: Locale): string {
+  const codeMap = pickCatalog(receiptsCatalog, locale).gmail.jobErrors as Record<string, string>;
+  const code = err && typeof err === "object" && "code" in err ? (err as { code?: unknown }).code : undefined;
+  if (typeof code === "string" && code in codeMap) return codeMap[code];
+  if (locale === "th") return fallback;
+  return err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : fallback;
 }
 
 /**
@@ -117,7 +129,7 @@ export function GmailStep({
       const { authorizationUrl } = await reviewApi.connectGmail(range);
       window.location.assign(authorizationUrl);
     } catch (err) {
-      setError(err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : t.connectFailed);
+      setError(gmailStepError(err, t.connectFailed, locale));
       setBusy(null);
     }
   }
@@ -132,7 +144,7 @@ export function GmailStep({
       announceReviewChange();
       await load();
     } catch (err) {
-      setError(err instanceof Error && !err.message.startsWith("HTTP ") ? err.message : t.startSearchFailed);
+      setError(gmailStepError(err, t.startSearchFailed, locale));
     } finally {
       if (mountedRef.current) setBusy(null);
     }

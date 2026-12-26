@@ -92,6 +92,12 @@ function consumePrefetchedMe(): Promise<PrefetchedMeResult> | null {
   return pending;
 }
 
+function activeClientLocale(): Locale | null {
+  if (typeof document === "undefined") return null;
+  const lang = document.documentElement?.lang;
+  return isLocale(lang) ? lang : null;
+}
+
 export async function api(
   path: string,
   method = "GET",
@@ -100,6 +106,7 @@ export async function api(
   extraHeaders?: Record<string, string>,
 ) {
   let response: Response;
+  const clientLocale = activeClientLocale();
   if (path === "/me" && method === "GET" && !body && version === undefined && !extraHeaders) {
     const prefetched = consumePrefetchedMe();
     if (prefetched) {
@@ -120,6 +127,7 @@ export async function api(
       method,
       credentials: "same-origin",
       cache: "no-store",
+      ...(clientLocale ? { headers: { "X-WhatSubb-Locale": clientLocale } } : {}),
     });
   } else {
     response = await fetch("/api/v1" + path, {
@@ -129,6 +137,7 @@ export async function api(
       headers: {
         ...(body && { "Content-Type": "application/json" }),
         ...(version !== undefined && { "If-Match": '"' + version + '"' }),
+        ...(clientLocale && { "X-WhatSubb-Locale": clientLocale }),
         ...extraHeaders,
       },
       body: body && JSON.stringify(body),

@@ -5,7 +5,7 @@ import { BookmarkSimpleIcon, EyeSlashIcon, InfoIcon, SlidersHorizontalIcon } fro
 import { isActiveBill } from "../lib/bills";
 import { FEED_FILTERS, FEED_TABS, type FeedFilter, type FeedTab } from "../lib/feed";
 import { feedApi } from "../lib/feed-api";
-import type { FeedItem, FeedPage } from "../lib/feed-view";
+import { isEnglishSourceText, type FeedItem, type FeedPage } from "../lib/feed-view";
 import { expireCachedFeed, getCachedFeedList, setCachedFeedList } from "../lib/session-cache";
 import { ApiError } from "../lib/tracker-api";
 import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
@@ -189,7 +189,7 @@ function FeedList({
   const ft = useCatalog(feedCatalog);
   const t = ft.page;
   const common = useMessages();
-  const key = `${tab}|${filter}`;
+  const key = `${tab}|${filter}|${locale}`;
   const [lists, setLists] = useState<Record<string, FeedPage | undefined>>({});
   const [loading, setLoading] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -488,6 +488,11 @@ function FeedCard({
   const [whyOpen, setWhyOpen] = useState(false);
   const date = itemDate(item, locale);
   const title = `feed-${item.id}`;
+  const showEnglishSourceLabel =
+    locale === "th" &&
+    item.type !== "bill_increase" &&
+    item.type !== "what_if" &&
+    isEnglishSourceText(item.headline, item.summary);
   return (
     <article className="pulse-card pulse-feed-card" aria-labelledby={title}>
       <div className="pulse-feed-card-top">
@@ -497,6 +502,9 @@ function FeedCard({
           <FeedBadges item={item} />
         </div>
       </div>
+      {showEnglishSourceLabel && (
+        <p className="pulse-feed-source-lang">{ft.badges.englishOriginal}</p>
+      )}
       <h2 id={title}>{item.headline}</h2>
       <p className="pulse-feed-summary">{item.summary}</p>
       {item.conditions.length > 0 && <p className="pulse-feed-conditions">{item.conditions.join(" · ")}</p>}
