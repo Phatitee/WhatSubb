@@ -167,6 +167,7 @@ export function ReceiptForwardingSection({ accountId }: { accountId: string }) {
 
   return (
     <section
+      id="receipt-forwarding"
       className="pulse-card pulse-receipt-section"
       aria-labelledby="receipt-forwarding-heading"
     >

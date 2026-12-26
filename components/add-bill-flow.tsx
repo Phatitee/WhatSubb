@@ -251,8 +251,9 @@ export function AddFlowProvider({
 
   /** X, Escape, the backdrop and the form's Cancel: asks first when a manual draft changed. */
   const requestClose = useCallback(() => {
-    if (adapterRef.current.open && dirty && !window.confirm(flowT.discardConfirm)) return;
+    if (adapterRef.current.open && dirty && !window.confirm(flowT.discardConfirm)) return false;
     close();
+    return true;
   }, [dirty, close, flowT.discardConfirm]);
 
   const openChooser = useCallback((opener?: HTMLElement | null) => {
@@ -497,7 +498,7 @@ function AddBillOverlay({
   onPick: (pick: Omit<TemplatePick, "token">) => void;
   openerRef: React.RefObject<HTMLElement | null>;
   onDirtyChange: (dirty: boolean) => void;
-  onRequestClose: () => void;
+  onRequestClose: () => boolean;
   onFinish: (message?: string) => void;
   onOpenPendingReview: () => void;
 }) {
@@ -694,6 +695,7 @@ function AddBillOverlay({
 
           {state.step === "scan" && (
             <ScanReceiptStep
+              onLeave={onRequestClose}
               onReview={(candidateId) => setState({ open: true, step: "review", mode: "add", candidateId })}
               onManual={() => choose("manual")}
             />
