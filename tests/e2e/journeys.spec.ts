@@ -51,3 +51,15 @@ test("C-01 the manual name example fits the field at 320px", async ({ page }) =>
   });
   expect(space).toBeGreaterThan(16);
 });
+
+test("O-07 all Feed filters are reachable without swiping at 320px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await mockApp(page);
+  await page.goto("/app/feed/");
+  const filters = page.locator(".pulse-feed-filters");
+  await expect(filters.getByRole("button")).toHaveCount(5);
+  expect(await filters.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+  const tips = filters.getByRole("button", { name: "Tips" });
+  await tips.press("Enter");
+  await expect(tips).toHaveAttribute("aria-pressed", "true");
+});
