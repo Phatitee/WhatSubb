@@ -306,3 +306,12 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 - ทดสอบ callback แบบเดิมและแบบใหม่ การกู้คิวหลังเชื่อมใหม่ การเปลี่ยนช่วงค้นหา และการไม่เปิด Google ถ้า API ยังเริ่มค้นหาเอง ปรับขั้นเตรียมข้อมูลเดิมให้กดค้นหาอย่างชัดเจนแทนการพึ่งงานอัตโนมัติหลังเชื่อม
 - บัญชีมีทางลัด 7 หมวด แยกการลบข้อมูล ทดสอบคีย์บอร์ดและ Back / reload ที่ 320 px รวมลิงก์ #payment-methods, #email-sync และ ?gmail=connected
 - ตรวจในเครื่องด้วย npm run test:unit -- gmail (21), npm run test:integration -- subscription-discovery (24), npm run test:bdd -- --tags @discovery (12 scenarios), npm run build และ npm run test:e2e -- account-navigation gmail-sync add-bill-overlay --workers=1 ใช้ข้อมูลจำลอง ไม่ได้เชื่อม Google จริง
+
+**ตรวจ UX รอบสองและผลรวมบน feature/whatsubb-ux-polish**
+
+- C-29, C-31 · ทดสอบโหลด Gmail และที่อยู่ส่งต่อไม่สำเร็จแล้วลองใหม่โดยไม่เขียนข้อมูล เปิดรอตรวจสอบจากผล Gmail และเปิดที่อยู่ส่งต่อจากกล่องว่างทั้งบนหน้าแรกและหน้าบัญชี
+- C-22 · ตรวจคำว่า December และ Subscriptions ไม่ถูกตัดกลางคำ และปุ่มบนรายละเอียดบิลภาษาไทยอยู่ครบในกรอบที่ 320 px
+- ตรวจ 19 หน้าหรือสถานะ ทั้งไทยและอังกฤษ ที่ 320, 390, 768 และ 1440 px ด้วยข้อมูลจำลอง รวมการตอบกลับช้าและ HTTP 503
+- ผ่าน npm run test:types, npm run test:unit -- --maxWorkers=2 (404), npm run test:bdd (62 scenarios, 408 steps), npm run build, npm run test:integration -- --maxWorkers=1 (175 บน PostgreSQL), npm run test:account -- --maxWorkers=1 (5)
+- Playwright ทั้งชุด 1 รอบ ผ่าน 336 ข้าม 84 ตามเงื่อนไขชุดทดสอบ ใช้ npm run test:e2e กับ --workers=2 และสำเนา config ชั่วคราวบนพอร์ต 45178 เพราะ 4173 มีผู้ใช้อยู่ ไม่ได้เปลี่ยน testDir หรือ project ที่ทดสอบ
+- ยังไม่ได้ตรวจ Google หรืออีเมลจริง ระบบภายนอก อุปกรณ์จริง โปรแกรมอ่านหน้าจอจริง Safari, Firefox หรือเครือข่ายออฟไลน์เต็มรูปแบบ ควรอัปเดต API ก่อนเว็บ
