@@ -1,7 +1,7 @@
 "use client";
-import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { CaretDownIcon, PencilSimpleIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
+import { CaretDownIcon, PencilSimpleIcon, PlusIcon, SquaresFourIcon, TrashIcon } from "@phosphor-icons/react";
 import { BUNDLED_LOGOS } from "../lib/bill-logos";
 import {
   BILL_CATEGORIES,
@@ -24,12 +24,10 @@ import {
 } from "../lib/bills";
 import {
   GENERAL_CHOICE,
-  GENERAL_TEMPLATES,
-  HOME_TEMPLATES,
-  STARTER_TEMPLATES,
   VEHICLE_CHOICE,
   applyTemplate as withTemplate,
   billPlace,
+  clearTemplate,
   dropBlankName,
   editDraft,
   emptyDraft,
@@ -38,7 +36,6 @@ import {
   savedChoice,
   savedDraft,
   type BillChoice,
-  type BillTemplate,
   type DraftFields,
 } from "../lib/bill-draft";
 import { billCategoryLabel } from "../lib/dashboard";
@@ -51,9 +48,23 @@ import { BillLogo, billMoney } from "./bill-dashboard";
 import { BillTypePicker } from "./bill-type-picker";
 import { ActionLabel, prefersReducedMotion } from "./loading-ui";
 import type { Vehicle, VehicleRenewalType } from "../lib/vehicles";
+import { useCatalog, useLocale } from "../lib/i18n/react";
+import { templatesCatalog } from "../lib/i18n/messages/templates";
+import {
+  QUICK_GENERAL_IDS,
+  QUICK_HOME_IDS,
+  findTemplate,
+  templateName,
+  toBillTemplate,
+  type CatalogTemplate,
+  type TemplateLanguage,
+} from "../lib/templates";
+import { TemplateHeader, TemplateMark, originOf, type TemplateOrigin, type TemplatePick } from "./template-picker";
 import { useSpaces } from "./use-spaces";
 import { useVehicles } from "./use-vehicles";
 import { VehicleFields } from "./vehicle-fields";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 const CYCLE_OPTIONS: { value: BillingCycle; label: string }[] = [
   { value: "monthly", label: "Monthly" },
@@ -130,7 +141,15 @@ function initialCustomDrafts(editing: TrackerBill | null): CustomDateDraft[] {
   ];
 }
 
-export type Starter = keyof typeof STARTER_TEMPLATES;
+/** The id of the template a new bill starts from. */
+export type Starter = string;
+
+/** The form keeps a website logo as a mode and a domain, the way a saved bill opens. */
+function formTemplate(template: CatalogTemplate, language: TemplateLanguage) {
+  const { logo, ...brought } = toBillTemplate(template, language);
+  const domain = logo?.startsWith("domain:") ? logo.slice(7) : "";
+  return { brought: { ...brought, logo: domain ? "domain" : (logo ?? "auto") }, domain };
+}
 
 export function BillForm({
   starter,
@@ -147,6 +166,8 @@ export function BillForm({
   onLoadLatest,
   presetChoice,
   presetVehicleId,
+  pick = null,
+  onOpenTemplates,
 }: {
   starter?: Starter;
   editing: TrackerBill | null;
@@ -167,7 +188,12 @@ export function BillForm({
   presetChoice?: BillChoice;
   /** A new bill opened from a vehicle starts linked to it; the user can still change it. */
   presetVehicleId?: string;
+  /** The latest answer from the template picker. */
+  pick?: TemplatePick | null;
+  onOpenTemplates?: () => void;
 }) {
+  const t = useCatalog(templatesCatalog);
+  const { locale } = useLocale();
   const dirtyRef = useRef(false);
   const markDirty = () => {
     if (dirtyRef.current) return;
@@ -187,8 +213,15 @@ export function BillForm({
   );
   const [vehicleId, setVehicleId] = useState((editing ? editing.vehicleId : presetVehicleId) ?? "");
   const [renewalType, setRenewalType] = useState<VehicleRenewalType | "">(editing?.vehicleRenewalType ?? "");
+  const [chosenTemplate, setChosenTemplate] = useState<CatalogTemplate | null>(() =>
+    !editing && starter ? (findTemplate(starter) ?? null) : null,
+  );
   const [draft, setDraft] = useState(() =>
-    editing ? savedDraft(editing) : starter ? withTemplate(emptyDraft(), STARTER_TEMPLATES[starter]) : emptyDraft(),
+    editing
+      ? savedDraft(editing)
+      : chosenTemplate
+        ? withTemplate(emptyDraft(), formTemplate(chosenTemplate, locale).brought)
+        : emptyDraft(),
   );
   const vehicleState = useVehicles();
   const spaceState = useSpaces();
@@ -235,7 +268,11 @@ export function BillForm({
   );
 
   const [logoDomain, setLogoDomain] = useState<string>(
-    editing?.logo?.startsWith("domain:") ? editing.logo.slice(7) : "",
+    editing?.logo?.startsWith("domain:")
+      ? editing.logo.slice(7)
+      : chosenTemplate
+        ? formTemplate(chosenTemplate, locale).domain
+        : "",
   );
   const [autofilledFields, setAutofilledFields] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -275,21 +312,47 @@ export function BillForm({
           : null
         : logoMode;
 
-  function applyTemplate(tpl: BillTemplate) {
+  // The header plays its entrance once for each choice, from the picker or from the short row.
+  const [headerPick, setHeaderPick] = useState<TemplatePick | null>(null);
+  const headerCount = useRef(0);
+
+  function applyTemplate(template: CatalogTemplate, origin?: TemplateOrigin) {
+    setHeaderPick({ token: ++headerCount.current, template, origin });
+    const { brought, domain } = formTemplate(template, locale);
     markDirty();
-    setDraft((d) => withTemplate(d, tpl));
+    setChosenTemplate(template);
+    setDraft((d) => withTemplate(d, brought));
+    setLogoDomain(domain);
+    // A template says what the bill is, and it is not a vehicle renewal.
+    if (choice === VEHICLE_CHOICE) setChoice(GENERAL_CHOICE);
     onError("");
     if (autofillTimerRef.current !== null) {
       window.clearTimeout(autofillTimerRef.current);
     }
     if (!prefersReducedMotion()) {
-      setAutofilledFields(new Set(Object.keys(tpl)));
+      setAutofilledFields(new Set(Object.keys(brought)));
       autofillTimerRef.current = window.setTimeout(() => {
         setAutofilledFields(new Set());
         autofillTimerRef.current = null;
       }, 450);
     }
   }
+
+  // Before the first paint of this step, so the form never shows the previous template.
+  const appliedPick = useRef<number | null>(null);
+  useIsomorphicLayoutEffect(() => {
+    if (!pick || appliedPick.current === pick.token) return;
+    appliedPick.current = pick.token;
+    if (pick.template) {
+      applyTemplate(pick.template, pick.origin);
+      return;
+    }
+    setChosenTemplate(null);
+    setDraft((d) => (pick.name ? editDraft(clearTemplate(d), { name: pick.name }) : clearTemplate(d)));
+    if (pick.name) markDirty();
+    // Only when the picker answers again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pick]);
 
   function handleChoice(next: BillChoice) {
     if (next === choice) return;
@@ -637,7 +700,7 @@ export function BillForm({
         className={`pulse-input pulse-tabular${autofilledFields.has("amount") ? " pulse-field-autofilled" : ""}`}
         name="amount"
         type="number"
-        placeholder="159.00"
+        placeholder="0.00"
         min=".01"
         max={maxBillAmount}
         step=".01"
@@ -920,7 +983,9 @@ export function BillForm({
   const fieldOrder = isVehicle
     ? [vehicleFields, ...naming, amountField, currencyField, dueField]
     : [vehicleFields, nameField, amountField, currencyField, cycleField, cycleExtras, dueField];
-  const templates = editing ? [] : choice === GENERAL_CHOICE ? GENERAL_TEMPLATES : choice === HOME_SPACE ? HOME_TEMPLATES : [];
+  const quickIds: readonly string[] =
+    editing || chosenTemplate ? [] : choice === GENERAL_CHOICE ? QUICK_GENERAL_IDS : choice === HOME_SPACE ? QUICK_HOME_IDS : [];
+  const showTemplateHeader = !editing && chosenTemplate !== null && !isVehicle;
 
   return (
     <form
@@ -931,6 +996,19 @@ export function BillForm({
       onInput={markDirty}
       onChange={markDirty}
     >
+      {showTemplateHeader && (
+        <TemplateHeader
+          pick={headerPick}
+          template={chosenTemplate}
+          name={name.trim() || templateName(chosenTemplate, locale)}
+          logo={previewLogo}
+          cycle={cycle}
+          currency={currency}
+          category={category}
+          onChange={onOpenTemplates}
+        />
+      )}
+
       <BillTypePicker
         choice={choice}
         onChoice={handleChoice}
@@ -939,19 +1017,23 @@ export function BillForm({
         onRetry={() => void spaceState.refresh()}
       />
 
-      {templates.length > 0 && (
+      {quickIds.length > 0 && (
         <div className="pulse-template-row" role="group" aria-label="Quick bill templates">
-          {templates.map((tpl) => (
-            <button
-              key={tpl.name}
-              type="button"
-              className="pulse-tpl-chip"
-              onClick={() => applyTemplate(tpl)}
-            >
-              <BillLogo name={tpl.name} logo={tpl.logo} size="xs" />
-              <span>{tpl.name}</span>
+          {quickIds.map((id) => {
+            const template = findTemplate(id)!;
+            return (
+              <button key={id} type="button" className="pulse-tpl-chip" onClick={(event) => applyTemplate(template, originOf(event.currentTarget))}>
+                <TemplateMark template={template} size="xs" />
+                <span data-tpl-name>{templateName(template, locale)}</span>
+              </button>
+            );
+          })}
+          {onOpenTemplates && (
+            <button type="button" className="pulse-tpl-chip pulse-tpl-chip-all" onClick={onOpenTemplates}>
+              <SquaresFourIcon size={15} weight="bold" aria-hidden="true" />
+              <span>{t.quickAll}</span>
             </button>
-          ))}
+          )}
         </div>
       )}
 

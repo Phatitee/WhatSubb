@@ -156,9 +156,9 @@ test.describe("Bill type in Add manually", () => {
     await openManualAddBill(page);
     const form = manual(page);
     const rail = form.getByRole("group", { name: "Quick bill templates" });
-    await expect(rail.getByRole("button")).toHaveText([/YouTube Premium/, /Netflix/, /Spotify Premium/]);
+    await expect(rail.getByRole("button")).toHaveText([/YouTube Premium/, /Netflix/, /Spotify Premium/, /All templates/]);
     await chooseBillType(form, "Home");
-    await expect(rail.getByRole("button")).toHaveText([/Rent/, /Electricity/, /Water/, /Internet/]);
+    await expect(rail.getByRole("button")).toHaveText([/Rent/, /Electricity/, /Water/, /Home internet/, /All templates/]);
     await rail.getByRole("button", { name: "Rent" }).click();
     await expect(form.getByLabel("Bill name")).toHaveValue("Rent");
     await expect(form.getByLabel("Billing cycle")).toHaveValue("monthly");
@@ -515,6 +515,8 @@ test.describe("Layout, keyboard and the on-screen keyboard", () => {
     await add.evaluate((el: HTMLElement) => el.focus({ preventScroll: true }));
     const scrolled = await page.evaluate(() => window.scrollY);
     await page.keyboard.press("Enter");
+    // The first row is the template picker; Add manually is the next one.
+    await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
     const form = manual(page);
     await expect(form.getByLabel("Bill name")).toBeFocused();

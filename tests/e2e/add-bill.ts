@@ -7,7 +7,7 @@ export function isDockLayout(page: Page): boolean {
 
 /** The shared Add a bill overlay. */
 export function addBillDialog(page: Page) {
-  return page.getByRole("dialog", { name: /Add a bill|Add manually|Edit bill|Scan receipt|Find in Gmail|Review receipt/ });
+  return page.getByRole("dialog", { name: /Add a bill|Pick a template|Add manually|Edit bill|Scan receipt|Find in Gmail|Review receipt/ });
 }
 
 /** Waits for the overlay's entrance animation, so its box is final before measuring. */

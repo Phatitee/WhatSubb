@@ -120,6 +120,10 @@ export const TEMPLATE_CATALOG: readonly CatalogTemplate[] = [
 /** Shown first, before the user searches or picks a group. */
 export const POPULAR_TEMPLATE_IDS = ["netflix", "youtube-premium", "spotify", "electricity", "internet", "mobile"] as const;
 
+/** The short row inside the form, by bill type. */
+export const QUICK_GENERAL_IDS = ["youtube-premium", "netflix", "spotify"] as const;
+export const QUICK_HOME_IDS = ["rent", "electricity", "water", "internet"] as const;
+
 export function findTemplate(id: string): CatalogTemplate | undefined {
   return TEMPLATE_CATALOG.find((template) => template.id === id);
 }

@@ -16,6 +16,7 @@ import {
   PencilSimpleLineIcon,
   PlusIcon,
   ScanIcon,
+  SquaresFourIcon,
   XIcon,
   type Icon,
 } from "@phosphor-icons/react";
@@ -34,6 +35,9 @@ import { GmailStep } from "./gmail-step";
 import { prefersReducedMotion } from "./loading-ui";
 import { lockPageScroll } from "./scroll-lock";
 import { hasActiveReceiptUpload, ScanReceiptStep, useActiveReceiptUploads } from "./receipt-scan";
+import { TemplatePicker, type TemplatePick } from "./template-picker";
+import { useCatalog } from "../lib/i18n/react";
+import { templatesCatalog } from "../lib/i18n/messages/templates";
 import { CandidateReview, useReview } from "./review-center";
 import { localToday, useBillMutations } from "./use-bill-mutations";
 
@@ -44,11 +48,15 @@ type FlowState = {
   step: AddFlowStep;
   mode: "add" | "edit";
   candidateId?: string;
+  /** The picker was opened from the form, so Back returns there. */
+  fromForm?: boolean;
 };
 
 const CLOSED: FlowState = { open: false, step: "choose", mode: "add" };
 
-const CHOICES: { step: "manual" | "scan" | "gmail"; title: string; description: string; icon: Icon }[] = [
+type ChoiceStep = "templates" | "manual" | "scan" | "gmail";
+
+const CHOICES: { step: Exclude<ChoiceStep, "templates">; title: string; description: string; icon: Icon }[] = [
   { step: "manual", title: "Add manually", description: "Enter your bill details.", icon: PencilSimpleLineIcon },
   { step: "scan", title: "Scan receipt", description: "Take a photo or upload a receipt.", icon: ScanIcon },
   { step: "gmail", title: "Find in Gmail", description: "Find recurring bills in your inbox.", icon: EnvelopeSimpleIcon },
@@ -58,6 +66,8 @@ function stepTitle(state: FlowState): string {
   switch (state.step) {
     case "choose":
       return "Add a bill";
+    case "templates":
+      return ""; // translated where it is shown
     case "manual":
       return state.mode === "edit" ? "Edit bill" : "Add manually";
     case "scan":
@@ -122,8 +132,15 @@ export function AddFlowProvider({
   const fallbackSubmitRef = useRef(fallback.submitBill);
   fallbackSubmitRef.current = fallback.submitBill;
 
+  // The template picker's answer. It waits here while the page opens its form.
+  const [pick, setPick] = useState<TemplatePick | null>(null);
+  const nextPick = useRef<TemplatePick | null>(null);
+  const pickCount = useRef(0);
+
   const showManual = useCallback((opener: HTMLElement | null, mode: "add" | "edit") => {
     if (!stateRef.current.open) openerRef.current = opener;
+    setPick(nextPick.current);
+    nextPick.current = null;
     setDirty(false);
     setState({ open: true, step: "manual", mode });
   }, []);
@@ -223,6 +240,7 @@ export function AddFlowProvider({
     if (!stateRef.current.open) return;
     if (adapterRef.current.open) adapterRef.current.onCancel();
     setDirty(false);
+    setPick(null);
     setState(CLOSED);
     restoreFocus();
   }, [restoreFocus]);
@@ -297,6 +315,19 @@ export function AddFlowProvider({
           state={state}
           setState={setState}
           adapter={adapter}
+          pick={pick}
+          onPick={(next) => {
+            const answer = { ...next, token: ++pickCount.current };
+            const current = adapterRef.current;
+            // Back kept a draft: the template goes into it instead of starting another bill.
+            if (current.open && !current.editing) {
+              setPick(answer);
+              setState({ open: true, step: "manual", mode: "add" });
+              return;
+            }
+            nextPick.current = answer;
+            current.onStartAdd(openerRef.current ?? document.body);
+          }}
           openerRef={openerRef}
           onDirtyChange={setDirty}
           onRequestClose={requestClose}
@@ -434,6 +465,8 @@ function AddBillOverlay({
   state,
   setState,
   adapter,
+  pick,
+  onPick,
   openerRef,
   onDirtyChange,
   onRequestClose,
@@ -444,6 +477,8 @@ function AddBillOverlay({
   state: FlowState;
   setState: (next: FlowState) => void;
   adapter: ManualFormAdapter;
+  pick: TemplatePick | null;
+  onPick: (pick: Omit<TemplatePick, "token">) => void;
   openerRef: React.RefObject<HTMLElement | null>;
   onDirtyChange: (dirty: boolean) => void;
   onRequestClose: () => void;
@@ -453,6 +488,7 @@ function AddBillOverlay({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
+  const t = useCatalog(templatesCatalog);
   const previousStep = useRef<AddFlowStep | null>(null);
   useScrollLock(true);
   useVisualViewportVars(dialogRef);
@@ -488,18 +524,22 @@ function AddBillOverlay({
   // once it exists (Add manually, Edit, templates and returning to a draft).
   useEffect(() => {
     if (state.step !== "manual" || !adapter.open) return;
-    // A vehicle bill starts with its vehicle, so it has no name field yet.
+    // A template has named the bill, so the amount is next. A vehicle bill starts with its
+    // vehicle, so it has no name field yet.
     const first =
+      (pick?.template ? dialogRef.current?.querySelector<HTMLElement>('.pulse-flow-manual [name="amount"]') : null) ??
       adapter.nameInput.current ?? dialogRef.current?.querySelector<HTMLElement>("[data-initial-focus]");
     first?.focus();
-  }, [state.step, adapter.open, adapter.formKey, adapter.nameInput]);
+  }, [state.step, adapter.open, adapter.formKey, adapter.nameInput, pick]);
 
   const goBack = () => {
-    if (state.step === "review") setState({ ...state, step: "scan", candidateId: undefined });
+    if (state.step === "templates" && state.fromForm) setState({ open: true, step: "manual", mode: "add" });
+    else if (state.step === "manual" && pick) setState({ open: true, step: "templates", mode: "add" });
+    else if (state.step === "review") setState({ ...state, step: "scan", candidateId: undefined });
     else setState({ open: true, step: "choose", mode: "add" });
   };
 
-  function choose(step: "manual" | "scan" | "gmail") {
+  function choose(step: ChoiceStep) {
     if (step !== "manual") {
       setState({ open: true, step, mode: "add" });
       return;
@@ -541,7 +581,7 @@ function AddBillOverlay({
             <span className="pulse-flow-bar-spacer" aria-hidden="true" />
           )}
           <h2 id={titleId} ref={titleRef} tabIndex={-1} className="pulse-flow-title">
-            {stepTitle(state)}
+            {state.step === "templates" ? t.title : stepTitle(state)}
           </h2>
           <button type="button" className="pulse-btn-icon" aria-label="Close" onClick={onRequestClose}>
             <XIcon size={18} aria-hidden="true" />
@@ -551,6 +591,18 @@ function AddBillOverlay({
         <div className="pulse-flow-body">
           {state.step === "choose" && (
             <ul className="pulse-flow-choices" aria-label="Ways to add a bill">
+              <li>
+                <button type="button" className="pulse-flow-choice" onClick={() => choose("templates")}>
+                  <span className="pulse-flow-choice-icon" aria-hidden="true">
+                    <SquaresFourIcon size={22} weight="bold" />
+                  </span>
+                  <span className="pulse-flow-choice-text">
+                    <span className="pulse-flow-choice-title">{t.choiceTitle}</span>
+                    <span className="pulse-flow-choice-desc">{t.choiceDescription}</span>
+                  </span>
+                  <CaretRightIcon size={18} weight="bold" className="pulse-flow-choice-chevron" aria-hidden="true" />
+                </button>
+              </li>
               {CHOICES.map((choice) => {
                 const ChoiceIcon = choice.icon;
                 const hasDraft = choice.step === "manual" && adapter.open && !adapter.editing;
@@ -574,6 +626,8 @@ function AddBillOverlay({
             </ul>
           )}
 
+          {state.step === "templates" && <TemplatePicker onPick={onPick} />}
+
           {adapter.open && (
             <div className="pulse-flow-manual" hidden={state.step !== "manual"}>
               <BillForm
@@ -592,6 +646,10 @@ function AddBillOverlay({
                 onSubmit={adapter.onSubmit}
                 onDirtyChange={onDirtyChange}
                 onLoadLatest={adapter.onLoadLatest}
+                pick={pick}
+                onOpenTemplates={
+                  adapter.editing ? undefined : () => setState({ open: true, step: "templates", mode: "add", fromForm: true })
+                }
               />
             </div>
           )}
