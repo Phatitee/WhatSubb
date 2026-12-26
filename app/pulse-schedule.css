@@ -4394,6 +4394,25 @@
 }
 
 /* Charge windows and their supporting entries */
+.pulse-month-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.pulse-month-figures .pulse-hero-amount { color: var(--accent); align-self: center; }
+.pulse-month-average { text-align: end; margin-inline-start: auto; overflow-wrap: anywhere; }
+.pulse-month-average span { display: block; font-size: 12px; opacity: .8; }
+.pulse-month-average strong { font-size: 16px; }
+.pulse-next-timing { color: var(--ink-green); }
+@media (prefers-reduced-motion: no-preference) {
+  .pulse-month-figures { animation: pulse-month-in 160ms ease-out; }
+}
+@keyframes pulse-month-in {
+  from { opacity: .7; transform: translateY(3px); }
+}
 .pulse-cash {
   margin: 14px 0 0;
   font-size: 13px;
@@ -4427,6 +4446,9 @@
   .pulse-home-summary { padding: 10px 14px 4px; line-height: 1.38; }
   .pulse-home-summary .pulse-hero-top { margin-bottom: 4px; }
   .pulse-home-summary .pulse-hero-amount { font-size: 25px; }
+  .pulse-home-summary .pulse-month-average { line-height: 1.15; }
+  .pulse-home-summary .pulse-month-average strong { font-size: 14px; }
+  .pulse-home-schedule [data-next] .pulse-agenda-category { display: none; }
   .pulse-home-summary .pulse-cash { margin-top: 6px; }
   .pulse-home-summary .pulse-cash > div { margin-block: 2px; }
   .pulse-home-summary .pulse-cash-total { padding-top: 4px; }

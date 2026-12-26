@@ -856,6 +856,7 @@ function SpendingSummaryCard({
   today,
   bills,
   agenda,
+  remaining,
   currency,
   presentCurrencies,
   onSelectCurrency,
@@ -863,6 +864,7 @@ function SpendingSummaryCard({
   bills: readonly Bill[];
   today: string;
   agenda: readonly BillOccurrence[];
+  remaining: number;
   currency: Bill["currency"];
   presentCurrencies: readonly Bill["currency"][];
   onSelectCurrency: (currency: Bill["currency"]) => void;
@@ -883,11 +885,11 @@ function SpendingSummaryCard({
   return (
     <section
       className="pulse-card-dark pulse-home-summary"
-      aria-labelledby="pulse-average-title"
+      aria-labelledby="pulse-remaining-title pulse-average-title"
     >
       <div className="pulse-hero-top">
         <h2 className="pulse-hero-label">
-          <span id="pulse-average-title">{t.monthlyAverage}</span>{presentCurrencies.length === 1 && ` · ${common.currencies[currency]}`}
+          <span id="pulse-remaining-title">{t.remaining}</span>{presentCurrencies.length === 1 && ` · ${common.currencies[currency]}`}
         </h2>
         {presentCurrencies.length > 1 && (
           <div className="pulse-seg pulse-seg-dark" role="group" aria-label={t.summaryCurrency}>
@@ -906,10 +908,13 @@ function SpendingSummaryCard({
         )}
       </div>
 
-      <p className="pulse-hero-amount">
-        {billMoney(activeTotal, currency, locale)}
-        <span className="pulse-hero-unit">{common.cycles.perMonth}</span>
-      </p>
+      <div className="pulse-month-figures" key={currency}>
+        <p className="pulse-hero-amount">{billMoney(remaining, currency, locale)}</p>
+        <div className="pulse-month-average">
+          <span id="pulse-average-title">{t.monthlyAverage}</span>
+          <strong>{billMoney(activeTotal, currency, locale)}</strong>
+        </div>
+      </div>
 
       <dl className="pulse-cash">
         <div><dt>{t.dueNext30}
@@ -972,10 +977,12 @@ function SpendingSummaryCard({
 }
 
 function ForecastCard({
+  months,
   bills,
   today,
   currency,
 }: {
+  months: ReturnType<typeof forecastMonths>;
   bills: readonly Bill[];
   today: string;
   currency: Bill["currency"];
@@ -983,7 +990,6 @@ function ForecastCard({
   const { locale } = useLocale();
   const common = useMessages();
   const t = useCatalog(scheduleCatalog).forecast;
-  const months = useMemo(() => forecastMonths(bills, today), [bills, today]);
   const amounts = months.map(({ totals }) => totals.get(currency) ?? 0);
   const remaining = useMemo(() => rangeEntries(bills, today, months[1].month)
     .filter(e => e.bill.currency === currency && e.amountInMinorUnits !== null), [bills, today, months, currency]);
@@ -1406,9 +1412,10 @@ function ScheduleColumn({
                       )}
                     </div>
                     <div className="pulse-bill-meta">
+                      {isNextUp && tone !== "trial" && <><strong className="pulse-next-timing">{statusText}</strong> · </>}
                       {billShortDate(entry.date, locale)}<span className="pulse-agenda-category"> · {billCategory(entry.bill, locale)}</span>
                       {entry.bill.vehicleId && <VehicleLabel vehicleId={entry.bill.vehicleId} />}
-                      {isEstimatedBill(entry.bill) ? ` · ${common.cycles.estimate}` : ""}
+                      {!isNextUp && isEstimatedBill(entry.bill) ? ` · ${common.cycles.estimate}` : ""}
                     </div>
                   </div>
                   <div className="pulse-bill-right">
@@ -1520,6 +1527,7 @@ export function BillDashboard({
       : presentCurrencies[0] ?? "THB";
 
   const agenda = useMemo(() => agendaEntries(bills, today), [bills, today]);
+  const months = useMemo(() => forecastMonths(bills, today), [bills, today]);
   const onReceipt: OpenReceipt = (entry, trigger) => setSelectedDetail({ entry, trigger });
   const activeDetailBill = selectedDetail
     ? bills.find((item) => item.id === selectedDetail.entry.bill.id) ?? selectedDetail.entry.bill
@@ -1534,11 +1542,12 @@ export function BillDashboard({
           bills={bills}
           today={today}
           agenda={agenda}
+          remaining={months[0].totals.get(activeCurrency) ?? 0}
           currency={activeCurrency}
           presentCurrencies={presentCurrencies}
           onSelectCurrency={setSelectedCurrency}
         />
-        <ForecastCard bills={bills} today={today} currency={activeCurrency} />
+        <ForecastCard months={months} bills={bills} today={today} currency={activeCurrency} />
         <MethodBreakdownCard
           bills={bills}
           today={today}

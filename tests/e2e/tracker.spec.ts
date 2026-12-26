@@ -600,6 +600,9 @@ async function openMixed(page: Page, path = "/app/") {
 test("UX-01 UX-02 reconcile the three date ranges and isolate arrears by currency", async ({ page }) => {
   await openMixed(page);
   const summary = page.getByRole("region", { name: "Monthly average" });
+  await expect(summary.locator(".pulse-hero-amount")).toHaveText("฿20,767.00");
+  await expect(summary).toContainText("Remaining this month");
+  await expect(page.locator('[data-next="true"] .pulse-next-timing')).toHaveText("Due today");
   await expect(summary).toContainText("฿4,191.00");
   await expect(summary).toContainText("Due in the next 30 days");
   await expect(summary).toContainText("฿22,017.00");

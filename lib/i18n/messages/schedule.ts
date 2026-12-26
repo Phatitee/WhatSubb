@@ -33,6 +33,7 @@ export const scheduleCatalog = defineCatalog({
       sectionSlow: "Still loading this section…",
     },
     summary: {
+      remaining: "Remaining this month",
       monthlyAverage: "Monthly average",
       summaryCurrency: "Summary currency",
       dueNext30: "Due in the next 30 days",
@@ -200,6 +201,7 @@ export const scheduleCatalog = defineCatalog({
       sectionSlow: "กำลังโหลดส่วนนี้…",
     },
     summary: {
+      remaining: "ที่เหลือในเดือนนี้",
       monthlyAverage: "เฉลี่ยต่อเดือน",
       summaryCurrency: "เลือกสกุลเงินสรุปยอด",
       dueNext30: "ครบกำหนดใน 30 วันข้างหน้า",
