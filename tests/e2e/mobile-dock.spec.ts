@@ -94,6 +94,7 @@ test.describe("Mobile dock with icon tabs and a center Add bill button", () => {
 
     // Every option, in order, with nothing added or removed
     await expect(menu.locator(".pulse-flow-choice")).toHaveText([
+      /Pick a template.*Netflix, electricity, rent and more\./,
       /Add manually.*Enter your bill details\./,
       /Scan receipt.*Take a photo or upload a receipt\./,
       /Find in Gmail.*Find recurring bills in your inbox\./,
@@ -115,7 +116,7 @@ test.describe("Mobile dock with icon tabs and a center Add bill button", () => {
     expect(Math.abs(closeBox.y - plus.y)).toBeLessThanOrEqual(1);
 
     // Keyboard: focus starts on the first row, Escape closes and returns focus to +
-    await expect(menu.getByRole("button", { name: /^Add manually/ })).toBeFocused();
+    await expect(menu.getByRole("button", { name: /^Pick a template/ })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     await expect(add).toBeFocused();
@@ -146,6 +147,7 @@ test.describe("Mobile dock with icon tabs and a center Add bill button", () => {
     await page.goto("/app/bills/");
     const add = page.getByRole("navigation", { name: "Mobile navigation" }).getByRole("button", { name: "Add bill" });
     const flows: [RegExp, string][] = [
+      [/^Pick a template/, "Pick a template"],
       [/^Add manually/, "Add manually"],
       [/^Scan receipt/, "Scan receipt"],
       [/^Find in Gmail/, "Find in Gmail"],

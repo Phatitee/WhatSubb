@@ -9,7 +9,7 @@ import type { Starter } from "./bill-form";
 export type BillPreset = { choice: BillChoice; vehicleId?: string };
 
 /** The steps of the shared "Add a bill" overlay. */
-export type AddFlowStep = "choose" | "manual" | "scan" | "gmail" | "review";
+export type AddFlowStep = "choose" | "templates" | "manual" | "scan" | "gmail" | "review";
 
 /**
  * What the page that owns the bill list hands to the overlay, so a manual save updates that

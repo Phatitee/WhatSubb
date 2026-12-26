@@ -1,5 +1,9 @@
 "use client";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { paymentMethodsCatalog } from "../lib/i18n/messages/payment-methods";
+import { MethodBreakdownCard } from "./method-breakdown";
+import { MethodName } from "./payment-methods";
+import { usePaymentMethods } from "./use-payment-methods";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -241,6 +245,8 @@ export function BillDetail({
   const { locale } = useLocale();
   const common = useMessages();
   const t = useCatalog(scheduleCatalog).detail;
+  const paymentState = usePaymentMethods();
+  const paymentText = useCatalog(paymentMethodsCatalog);
   const dialog = useRef<HTMLDialogElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
   const skipFocusReturn = useRef(false);
@@ -559,6 +565,12 @@ export function BillDetail({
               <dt>{t.category}</dt>
               <dd>{billCategory(bill, locale)}</dd>
             </div>
+            {paymentState.available && (
+              <div className="pulse-info-cell pulse-info-cell-wide">
+                <dt>{paymentText.cell}</dt>
+                <dd><MethodName method={paymentState.methods?.find((m) => m.id === bill.paymentMethodId) ?? null} /></dd>
+              </div>
+            )}
           </dl>
         </div>
 
@@ -1495,6 +1507,7 @@ export function BillDashboard({
   onMarkPaid?: (bill: TrackerBill, input: MarkPaidInput) => Promise<MarkPaidOutcome | null>;
   onUndoPayment?: (bill: TrackerBill, paymentId?: string) => Promise<TrackerBill | null>;
 }) {
+  const { locale } = useLocale();
   const [selectedDetail, setSelectedDetail] = useState<ReceiptSelection | null>(null);
   const presentCurrencies = useMemo(
     () => currencies.filter((code) => bills.some((bill) => bill.currency === code)),
@@ -1526,6 +1539,12 @@ export function BillDashboard({
           onSelectCurrency={setSelectedCurrency}
         />
         <ForecastCard bills={bills} today={today} currency={activeCurrency} />
+        <MethodBreakdownCard
+          bills={bills}
+          today={today}
+          currency={activeCurrency}
+          formatAmount={(amount, cur) => billMoney(amount, cur, locale)}
+        />
         <ScheduleColumn
           bills={bills}
           today={today}

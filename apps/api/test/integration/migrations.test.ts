@@ -100,7 +100,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881617000_bill_spaces" },
       { name: "1795881618000_feed" },
       { name: "1795881619000_bill_splits" },
-      { name: "1795881620000_account_locale" },
+      { name: "1795881620000_payment_methods" },
+      { name: "1795881621000_account_locale" },
     ]);
   });
 
@@ -138,8 +139,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
         dir: migrationsDirectory,
         migrationsTable: "pgmigrations",
         direction: "down",
-        // Bill spaces, Feed, bill splits and account locale were added after vehicles, so all five go to get back before them.
-        count: 5,
+        // Bill spaces, Feed, bill splits, payment methods and account locale were added after vehicles, so all six go.
+        count: 6,
         singleTransaction: true,
         log: () => {},
       });
@@ -235,8 +236,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
         dir: migrationsDirectory,
         migrationsTable: "pgmigrations",
         direction: "down",
-        // Feed, bill splits and account locale were added after bill spaces, so all four go.
-        count: 4,
+        // Feed, bill splits, payment methods and account locale were added after bill spaces, so all five go.
+        count: 5,
         singleTransaction: true,
         log: () => {},
       });
@@ -383,7 +384,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
           version: 1,
         },
       ]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(21);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(22);
       const { rows: offsetRows } = await upgradeClient.query(
         "SELECT days_before FROM reminder_offsets WHERE account_id = $1 ORDER BY subscription_id",
         [id],
@@ -426,7 +427,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       );
 
       await migrate("legacy_trial_test");
-      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(20);
+      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(22);
       const { rows } = await legacyClient.query(
         `SELECT name, next_billing_date::text, trial_end_date::text, billing_anchor_day
          FROM subscriptions WHERE account_id = $1`,
@@ -683,7 +684,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
         "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'feed_upgrade' AND table_name LIKE 'feed\\_%'",
       )).rows[0].n;
       const before = await snapshot();
-      await migrate("feed_upgrade");
+      // Up to bill splits: payment methods add a column to the bills compared here.
+      await migrate("feed_upgrade", 2);
       expect(await snapshot()).toEqual(before);
       expect(await feedTables()).toBe(9);
 
@@ -699,14 +701,71 @@ describe("Phase 2 PostgreSQL migrations", () => {
       await confirm(account);
       await runner({
         databaseUrl: postgres.getConnectionUri(), schema: "feed_upgrade", migrationsSchema: "feed_upgrade", dir: migrationsDirectory,
-        // Bill splits and account locale were added after Feed, so all three go.
-        migrationsTable: "pgmigrations", direction: "down", count: 3, singleTransaction: true, log: () => {},
+        // Both feed and bill splits were applied in the step above, so both go.
+        migrationsTable: "pgmigrations", direction: "down", count: 2, singleTransaction: true, log: () => {},
       });
       expect(await feedTables()).toBe(0);
       expect(await snapshot()).toEqual(before);
     } finally {
       await feedClient.query("DROP SCHEMA IF EXISTS feed_upgrade CASCADE");
       await feedClient.end();
+    }
+  });
+
+  it("C-07: adds payment methods without changing bills or payments, keeps card numbers out, and rolls back cleanly", async () => {
+    const own = new Client({ connectionString: postgres.getConnectionUri() });
+    await own.connect();
+    const snapshot = async () => ({
+      bills: (await own.query("SELECT id, name, amount_in_minor_units, next_billing_date::text, version FROM subscriptions ORDER BY name")).rows,
+      payments: (await own.query("SELECT * FROM payments")).rows,
+    });
+    const account = async (email: string) =>
+      (await own.query<{ id: string }>("INSERT INTO accounts (email) VALUES ($1) RETURNING id", [email])).rows[0].id;
+    try {
+      await migrate("methods_upgrade", 20);
+      await own.query("SET search_path TO methods_upgrade");
+      const a = await account("method-a@example.test");
+      const b = await account("method-b@example.test");
+      const { rows: [{ id: bill }] } = await own.query<{ id: string }>(
+        `INSERT INTO subscriptions (account_id, name, amount_in_minor_units, currency, cycle)
+         VALUES ($1, 'Music', 13900, 'THB', 'monthly') RETURNING id`, [a]);
+      await own.query(
+        `INSERT INTO payments (account_id, subscription_id, paid_on, amount_in_minor_units, currency)
+         VALUES ($1, $2, '2027-01-05', 13900, 'THB')`, [a, bill]);
+      const before = await snapshot();
+      await migrate("methods_upgrade");
+      expect(await snapshot()).toEqual(before);
+
+      const add = (owner: string, label: string, last4: string | null = null, issuer: string | null = null) =>
+        own.query<{ id: string }>(
+          "INSERT INTO payment_methods (account_id, kind, label, issuer, last4, color) VALUES ($1,'card',$2,$3,$4,'forest') RETURNING id",
+          [owner, label, issuer, last4]);
+      const { rows: [{ id: card }] } = await add(a, "Everyday", "4242");
+      const { rows: [{ id: other }] } = await add(b, "Everyday", "4242");
+      for (const bad of [
+        add(a, "4111 1111 1111 1111"), add(a, "๔๑๑๑๑"), add(a, "Visa", null, "41111"), add(a, "Visa", "42424"), add(a, "Visa", "12a4"), add(a, " Visa"),
+      ]) await expect(bad).rejects.toMatchObject({ code: "23514" });
+      await expect(add(a, "EVERYDAY", "4242")).rejects.toMatchObject({ code: "23505" });
+      await add(a, "Everyday", "1881");
+
+      await expect(own.query("UPDATE subscriptions SET payment_method_id=$1 WHERE id=$2", [other, bill])).rejects.toMatchObject({ code: "23503" });
+      await own.query("UPDATE subscriptions SET payment_method_id=$1 WHERE id=$2", [card, bill]);
+      await own.query("DELETE FROM payment_methods WHERE id=$1", [card]);
+      expect((await own.query("SELECT account_id, payment_method_id FROM subscriptions WHERE id=$1", [bill])).rows)
+        .toEqual([{ account_id: a, payment_method_id: null }]);
+      await own.query("DELETE FROM accounts WHERE id=$1", [b]);
+      expect((await own.query("SELECT count(*)::int AS n FROM payment_methods WHERE account_id=$1", [b])).rows[0].n).toBe(0);
+
+      await runner({
+        databaseUrl: postgres.getConnectionUri(), schema: "methods_upgrade", migrationsSchema: "methods_upgrade", dir: migrationsDirectory,
+        migrationsTable: "pgmigrations", direction: "down", count: 2, singleTransaction: true, log: () => {},
+      });
+      expect(await snapshot()).toEqual(before);
+      expect((await own.query("SELECT to_regclass('methods_upgrade.payment_methods') AS t")).rows[0].t).toBeNull();
+      await migrate("methods_upgrade");
+    } finally {
+      await own.query("DROP SCHEMA IF EXISTS methods_upgrade CASCADE");
+      await own.end();
     }
   });
 
@@ -744,17 +803,17 @@ describe("Phase 2 PostgreSQL migrations", () => {
       await upgradeClient.query("INSERT INTO feed_preferences (account_id, student) VALUES ($1, true)", [account]);
       const before = await snapshot();
 
-      await migrate("splits_upgrade");
+      await migrate("splits_upgrade", 1);
       expect(await splitTables()).toBe(5);
       expect(await snapshot()).toEqual(before);
 
       await runner({
         databaseUrl: postgres.getConnectionUri(), schema: "splits_upgrade", migrationsSchema: "splits_upgrade", dir: migrationsDirectory,
-        migrationsTable: "pgmigrations", direction: "down", count: 2, singleTransaction: true, log: () => {},
+        migrationsTable: "pgmigrations", direction: "down", count: 1, singleTransaction: true, log: () => {},
       });
       expect(await splitTables()).toBe(0);
       expect(await snapshot()).toEqual(before);
-      await migrate("splits_upgrade");
+      await migrate("splits_upgrade", 1);
       expect(await snapshot()).toEqual(before);
     } finally {
       await upgradeClient.query("DROP SCHEMA IF EXISTS splits_upgrade CASCADE");

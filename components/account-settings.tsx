@@ -41,6 +41,7 @@ import {
 import { EmailSyncSection } from "./email-sync";
 import { useAddFlow } from "./add-flow-context";
 import { InstallWhatSubbCard } from "./install-guide";
+import { PaymentMethodsCard } from "./payment-methods";
 import { PromptPayCard } from "./promptpay";
 import { ReceiptForwardingSection } from "./receipt-forwarding";
 
@@ -700,6 +701,8 @@ export function AccountSettings() {
                 </span>
               </div>
             </aside>
+
+            <PaymentMethodsCard bills={bills} onBillsChanged={() => void loadBillsOnly(account.id)} />
 
             <PromptPayCard />
 

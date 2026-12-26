@@ -55,7 +55,7 @@ export const accountCatalog = defineCatalog({
     deletionSub: "Both actions are permanent and logged in the deletion audit trail.",
     deleteAllDataBtn: "Delete all data",
     deleteAllDataConfirmBody: (count: number) =>
-      `Permanently removes all ${count} ${count === 1 ? "bill" : "bills"}, payment history, splits with friends, your PromptPay number, and scheduled reminders. Your account stays open.`,
+      `Permanently removes all ${count} ${count === 1 ? "bill" : "bills"}, payment history, splits with friends, payment methods, your PromptPay number, and scheduled reminders. Your account stays open.`,
     typeDeleteData: "Type DELETE DATA to confirm",
     confirmDeleteDataBtn: "Confirm delete all data",
     deleteAccountBtn: "Delete account",
@@ -153,7 +153,7 @@ export const accountCatalog = defineCatalog({
     deletionSub: "ทั้งสองรายการเป็นการลบถาวรและบันทึกลงประวัติการลบข้อมูล",
     deleteAllDataBtn: "ลบข้อมูลบิลทั้งหมด",
     deleteAllDataConfirmBody: (count: number) =>
-      `ลบข้อมูลบิลทั้งหมด ${count} รายการ ประวัติการจ่าย การหารบิลกับเพื่อน หมายเลขพร้อมเพย์ และการแจ้งเตือนทั้งหมดอย่างถาวร บัญชีของคุณจะยังใช้งานได้ต่อ`,
+      `ลบข้อมูลบิลทั้งหมด ${count} รายการ ประวัติการจ่าย การหารบิลกับเพื่อน วิธีชำระเงิน หมายเลขพร้อมเพย์ และการแจ้งเตือนทั้งหมดอย่างถาวร บัญชีของคุณจะยังใช้งานได้ต่อ`,
     typeDeleteData: "พิมพ์ DELETE DATA เพื่อยืนยัน",
     confirmDeleteDataBtn: "ยืนยันการลบข้อมูลทั้งหมด",
     deleteAccountBtn: "ลบบัญชีถาวร",

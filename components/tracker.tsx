@@ -14,7 +14,9 @@ import {
   type AccountProfile,
 } from "../lib/tracker-api";
 import { useRegisterAppHeader } from "./app-shell";
-import { BillDashboard, BillLogo, billDate } from "./bill-dashboard";
+import { findTemplate } from "../lib/templates";
+import { BillDashboard, billDate } from "./bill-dashboard";
+import { TemplateMark } from "./template-picker";
 import {
   InlineRetryCard,
   ScheduleSkeleton,
@@ -285,12 +287,12 @@ export function Tracker({
               {t.addFirstBill}
             </button>
             <div className="pulse-template-row">
-              {(["Netflix", "Electricity (MEA)", undefined] as const).map(choice => (
+              {(["netflix", "electricity-mea", undefined] as const).map(choice => (
                 <button key={choice ?? "custom"} type="button" className="pulse-tpl-chip"
                   disabled={busy || stale}
                   onClick={event => openForm(null, event.currentTarget, choice)}>
-                  {choice && <BillLogo name={choice} size="xs" />}
-                  {choice === "Electricity (MEA)" ? t.starterElectricity : choice ?? t.starterCustom}
+                  {choice && <TemplateMark template={findTemplate(choice)!} size="xs" />}
+                  {choice === "electricity-mea" ? t.starterElectricity : choice ? "Netflix" : t.starterCustom}
                 </button>
               ))}
             </div>

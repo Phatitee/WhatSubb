@@ -103,6 +103,8 @@ it("signs up, verifies, synchronizes two sessions, protects stale edits, and sig
     await a.getByLabel("Bill name").fill("Shared");
     await a.getByLabel("Amount per bill").fill("129");
     await a.getByRole("button", { name: "Save bill" }).click();
+    // The form closes once the bill is stored. Leaving earlier would cancel the request.
+    await browserExpect(a.getByLabel("Bill name")).toHaveCount(0);
 
     await a.goto(origin + "/app/bills/");
     await browserExpect(
@@ -195,6 +197,8 @@ it("shows loading and retry separately from an empty account and redirects to /l
     await page.getByLabel("Bill name").fill("Private bill");
     await page.getByLabel("Amount per bill").fill("75");
     await page.getByRole("button", { name: "Save bill" }).click();
+    // The form closes once the bill is stored. Leaving earlier would cancel the request.
+    await browserExpect(page.getByLabel("Bill name")).toHaveCount(0);
 
     await page.goto(origin + "/app/bills/");
     await page.getByRole("button", { name: "Edit Private bill" }).click();

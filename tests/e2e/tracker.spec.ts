@@ -725,6 +725,9 @@ test("UX-05 onboarding offers working templates and goes away after the first bi
       await expect(page.getByRole("button", { name: choice, exact: true })).toBeFocused();
     }
   }
+  // C-06: a template never carries a price as fact, so the amount is the user's to enter.
+  await expect(page.getByLabel("Amount per bill")).toHaveValue("");
+  await page.getByLabel("Amount per bill").fill("349");
   await page.getByText("Save bill", { exact: true }).click();
   await expect(first).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Monthly average" })).toContainText("฿349.00");

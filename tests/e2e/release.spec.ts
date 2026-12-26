@@ -83,6 +83,8 @@ test("keyboard users can open and cancel the manual form without losing their pl
   await add.focus();
   await page.keyboard.press("Enter");
   // Both the header button and the dock's + open the same chooser, focused on its first row
+  await expect(page.getByRole("button", { name: /^Pick a template/ })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: /^Add manually/ })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByLabel("Bill name")).toBeFocused();

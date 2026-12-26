@@ -68,10 +68,10 @@ test.describe("Add a bill overlay", () => {
       await page.waitForTimeout(150);
       expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
 
-      // Three full-width rows
+      // Four full-width rows
       const rows = dialog.locator(".pulse-flow-choice");
-      await expect(rows).toHaveCount(3);
-      for (let i = 0; i < 3; i++) {
+      await expect(rows).toHaveCount(4);
+      for (let i = 0; i < 4; i++) {
         const row = (await rows.nth(i).boundingBox())!;
         expect(row.width).toBeGreaterThan(box.width - 48);
       }
