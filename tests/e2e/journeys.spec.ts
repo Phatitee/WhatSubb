@@ -63,3 +63,28 @@ test("O-07 all Feed filters are reachable without swiping at 320px", async ({ pa
   await tips.press("Enter");
   await expect(tips).toHaveAttribute("aria-pressed", "true");
 });
+
+test("TRK-08 tab labels have breathing room at 320px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await mockApp(page);
+  await page.route("**/api/v1/review/summary", async route => {
+    await route.fulfill({ json: { pendingCount: 10, unreadNotifications: 0, unconfirmedMonthlyEstimates: [],
+      processing: { ocrRunning: 0, ocrFailed: 0, emailSyncRunning: 0, emailSyncFailed: 0 } } });
+  });
+  await page.goto("/app/?action=review");
+  const tabs = page.locator(".pulse-center-tab");
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.first()).toContainText("(10)");
+  for (const tab of await tabs.all()) {
+    const inset = await tab.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      // Keep the count with its label at the standard text size.
+      if (range.getClientRects().length !== 1) return 0;
+      const box = el.getBoundingClientRect();
+      const text = range.getBoundingClientRect();
+      return Math.min(text.left - box.left, box.right - text.right);
+    });
+    expect(inset).toBeGreaterThanOrEqual(10);
+  }
+});
