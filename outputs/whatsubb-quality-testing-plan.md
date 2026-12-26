@@ -298,3 +298,11 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 - แก้ race condition การย้ายโฟกัสใน `components/payment-methods.tsx` (`PaymentMethodPicker` หลังบันทึกการ์ดใหม่จาก `StackedDialog` และ `PaymentMethodsCard` หลังลบหรือยกเลิก/กด `Escape` บนแถบยืนยัน): แทนที่ `requestAnimationFrame` และ `addRef.current?.focus()` แบบเร่งด่วนด้วย state + `useEffect` ที่รอจน dialog/confirm panel ปิดและองค์ประกอบเป้าหมายอยู่ใน DOM แล้วจึงโฟกัสโดยไม่เพิ่ม sleep และไม่ลดความเข้มงวดของเทสต์ พิสูจน์ด้วย CPU slowdown 8× (`repro-focus-race.mjs`: ก่อนแก้ล้ม 6/6 → หลังแก้ผ่าน 6/6) และรัน `tests/e2e/payment-methods.spec.ts --repeat-each=20 --workers=4` ผ่าน **480/480** (รวม `test:types` 0 errors และ `test:unit` 404/404)
 
 **ยังไม่ได้ตรวจ** เครื่องจริง iOS และ Android, Safari/Firefox จริง, โปรแกรมอ่านหน้าจอจริง (VoiceOver/NVDA — ตรวจผ่าน ARIA role/name และคีย์บอร์ดใน Playwright), การส่งอีเมลภาษาไทยผ่าน SMTP/Gmail จริง และ CI บน GitHub
+
+<a id="manual-gmail-settings"></a>
+### 27 ธันวาคม 2026 · TRK-08 / C-31, C-17, C-19
+
+- เชื่อมหรือเชื่อม Gmail ใหม่แล้วรอให้ผู้ใช้กดค้นหา เลือก 90 วันหรือ 12 เดือนได้ทุกครั้ง และเลือกเฉพาะอีเมลใหม่ได้เมื่อเคยค้นหาแล้ว กลับจาก Google ไปยังจุดที่เริ่มเชื่อม
+- ทดสอบ callback แบบเดิมและแบบใหม่ การกู้คิวหลังเชื่อมใหม่ การเปลี่ยนช่วงค้นหา และการไม่เปิด Google ถ้า API ยังเริ่มค้นหาเอง ปรับขั้นเตรียมข้อมูลเดิมให้กดค้นหาอย่างชัดเจนแทนการพึ่งงานอัตโนมัติหลังเชื่อม
+- บัญชีมีทางลัด 7 หมวด แยกการลบข้อมูล ทดสอบคีย์บอร์ดและ Back / reload ที่ 320 px รวมลิงก์ #payment-methods, #email-sync และ ?gmail=connected
+- ตรวจในเครื่องด้วย npm run test:unit -- gmail (21), npm run test:integration -- subscription-discovery (24), npm run test:bdd -- --tags @discovery (12 scenarios), npm run build และ npm run test:e2e -- account-navigation gmail-sync add-bill-overlay --workers=1 ใช้ข้อมูลจำลอง ไม่ได้เชื่อม Google จริง

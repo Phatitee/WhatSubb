@@ -25,6 +25,7 @@ import { BILLS_CHANGED_EVENT } from "../lib/review-api";
 import { getCachedAccountBills } from "../lib/session-cache";
 import type { AccountProfile } from "../lib/tracker-api";
 import { billsCatalog } from "../lib/i18n/messages/bills";
+import { readGmailOutcome, type GmailConnectOutcome } from "../lib/gmail-connect";
 import { useCatalog, useMessages } from "../lib/i18n/react";
 import {
   AddFlowContext,
@@ -45,6 +46,7 @@ import { localToday, useBillMutations } from "./use-bill-mutations";
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 type FlowState = {
+  gmailReturn?: { outcome: GmailConnectOutcome; range: 90 | 365 };
   open: boolean;
   step: AddFlowStep;
   mode: "add" | "edit";
@@ -263,6 +265,18 @@ export function AddFlowProvider({
     if (!account) return;
     if (!stateRef.current.open) openerRef.current = opener ?? null;
     setState({ open: true, step, mode: "add" });
+  }, [account]);
+
+  useEffect(() => {
+    if (!account) return;
+    const url = new URL(window.location.href);
+    const outcome = readGmailOutcome(url.searchParams.get("addGmail"));
+    if (!outcome) return;
+    const range = url.searchParams.get("rangeDays") === "365" ? 365 : 90;
+    url.searchParams.delete("addGmail");
+    url.searchParams.delete("rangeDays");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    setState({ open: true, mode: "add", step: "gmail", gmailReturn: { outcome, range } });
   }, [account]);
 
   // When the page closes its form itself (after a save, or a reload of stale bills), close too.
@@ -687,6 +701,7 @@ function AddBillOverlay({
 
           {state.step === "gmail" && (
             <GmailStep
+              returned={state.gmailReturn}
               onOpenReview={onOpenPendingReview}
               onScan={() => setState({ open: true, step: "scan", mode: "add" })}
               onManual={() => choose("manual")}

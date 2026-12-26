@@ -1,7 +1,10 @@
 "use client";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { TrashIcon, WarningIcon } from "@phosphor-icons/react";
+import {
+  TrashIcon, WarningIcon, UserCircleIcon, BellIcon, WalletIcon, TrayArrowDownIcon,
+  NewspaperIcon, DeviceMobileIcon, ArrowUpIcon,
+} from "@phosphor-icons/react";
 import {
   formatMinorUnits,
   getNextDueAmountInMinorUnits,
@@ -65,6 +68,30 @@ function localToday() {
     String(now.getMonth() + 1).padStart(2, "0"),
     String(now.getDate()).padStart(2, "0"),
   ].join("-");
+}
+
+const sections = [
+  ["profile", "profile-language", UserCircleIcon],
+  ["alerts", "notifications", BellIcon],
+  ["money", "money", WalletIcon],
+  ["imports", "bill-import", TrayArrowDownIcon],
+  ["feed", "feed-settings", NewspaperIcon],
+  ["install", "installation", DeviceMobileIcon],
+  ["data", "account-data", TrashIcon],
+] as const;
+
+function SettingsGroup({ index, children }: { index: number; children: React.ReactNode }) {
+  const t = useCatalog(accountCatalog);
+  const [key, id, Icon] = sections[index];
+  return (
+    <section className="pulse-settings-col" id={id} tabIndex={-1} aria-labelledby={id + "-title"}>
+      <div className="pulse-settings-title">
+        <h2 id={id + "-title"}><Icon aria-hidden="true" size={22} />{t.sections[key]}</h2>
+        <a href="#account-sections" aria-label={t.sectionsLabel}><ArrowUpIcon size={18} aria-hidden="true" /></a>
+      </div>
+      {children}
+    </section>
+  );
 }
 
 export function AccountSettings() {
@@ -267,6 +294,27 @@ export function AccountSettings() {
   const handleLogout = useCallback(() => {
     void logout();
   }, [logout]);
+
+  // The static shell hydrates before these anchors exist. Restore the target on deep links
+  // and history traversal, including links to individual settings inside a category.
+  useEffect(() => {
+    if (mode !== "ready") return;
+    function jump() {
+      const id = window.location.hash.slice(1);
+      // Payment methods mount only after the API responds. Their group is already in place.
+      const target = document.getElementById(id) ?? (id === "payment-methods" ? document.getElementById("money") : null);
+      if (!target?.closest(".pulse-settings-grid")) return;
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+    const frame = window.requestAnimationFrame(jump);
+    window.addEventListener("hashchange", jump);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("hashchange", jump);
+    };
+  }, [mode]);
 
   // The receipt inbox moved into Add bill › Scan receipt. Old links open the scan step here.
   const addFlow = useAddFlow();
@@ -508,320 +556,332 @@ export function AccountSettings() {
         )}
 
         <div className="pulse-settings-grid">
-          <div className="pulse-settings-col">
-            <section className="pulse-card" aria-label={t.profileAria}>
-              <div className="pulse-profile-row">
-                <div className="pulse-profile-id">
-                  <span className="pulse-avatar pulse-avatar-lg" aria-hidden="true">
-                    {userInitials(account.name)}
-                  </span>
+          <nav id="account-sections" className="pulse-settings-nav" aria-label={t.sectionsLabel} tabIndex={-1}>
+            {sections.map(([key, id, Icon]) => (
+              <a key={id} href={`#${id}`}>
+                <Icon size={20} aria-hidden="true" />
+                {t.sections[key]}
+              </a>
+            ))}
+          </nav>
+          <div className="pulse-settings-groups">
+            <SettingsGroup index={0}>
+              <section className="pulse-card" aria-label={t.profileAria}>
+                <div className="pulse-profile-row">
+                  <div className="pulse-profile-id">
+                    <span className="pulse-avatar pulse-avatar-lg" aria-hidden="true">
+                      {userInitials(account.name)}
+                    </span>
+                    <div>
+                      <strong>{account.name}</strong>
+                      <span>{account.email} · {t.syncedAcrossDevices}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                    disabled={busy}
+                    onClick={() => void logout()}
+                  >
+                    {common.nav.signOut}
+                  </button>
+                </div>
+              </section>
+
+              <section className="pulse-card pulse-language-card" aria-labelledby="language-heading">
+                <div className="pulse-section-head" style={{ marginBottom: 12 }}>
                   <div>
-                    <strong>{account.name}</strong>
-                    <span>{account.email} · {t.syncedAcrossDevices}</span>
+                    <h2 id="language-heading" className="pulse-section-title">
+                      {t.languageSectionTitle}
+                    </h2>
+                    <p className="pulse-section-sub">{t.languageSectionSub}</p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="pulse-btn pulse-btn-sm pulse-btn-surface"
-                  disabled={busy}
-                  onClick={() => void logout()}
-                >
-                  {common.nav.signOut}
-                </button>
-              </div>
-            </section>
+                <LanguageSwitch
+                  variant="full"
+                  onSwitched={(next) => {
+                    const updatedProfile: AccountProfile = { ...account, locale: next };
+                    setVerifiedAccount(updatedProfile);
+                    setAccount(updatedProfile);
+                    setNotice(next === "th" ? "บันทึกภาษาที่แสดงแล้ว" : "Display language saved.");
+                  }}
+                />
+                <p className="pulse-field-hint" style={{ marginTop: 10 }}>
+                  {common.language.hint}
+                </p>
+              </section>
+            </SettingsGroup>
+            <SettingsGroup index={1}>
+              <section className="pulse-card" aria-labelledby="reminders-heading">
+                <h2 id="reminders-heading" className="pulse-section-title">
+                  {t.remindersTitle}
+                </h2>
+                <p className="pulse-section-sub" style={{ marginBottom: 10 }}>
+                  {t.remindersSub}
+                </p>
 
-            <section className="pulse-card pulse-language-card" aria-labelledby="language-heading">
-              <div className="pulse-section-head" style={{ marginBottom: 12 }}>
-                <div>
-                  <h2 id="language-heading" className="pulse-section-title">
-                    {t.languageSectionTitle}
-                  </h2>
-                  <p className="pulse-section-sub">{t.languageSectionSub}</p>
+                <div className="pulse-switch-row">
+                  <div className="pulse-switch-info">
+                    <strong>{t.masterSwitchTitle}</strong>
+                    <small>
+                      {remindersOn
+                        ? t.masterSwitchOn(account.email)
+                        : t.masterSwitchOff}
+                    </small>
+                  </div>
+                  <label className="pulse-toggle">
+                    <input
+                      type="checkbox"
+                      aria-label={t.masterSwitchAria}
+                      checked={remindersOn}
+                      disabled={busy}
+                      onChange={(event) =>
+                        void updateAccount({ remindersEnabled: event.target.checked })
+                      }
+                    />
+                    <span className="pulse-toggle-track" aria-hidden="true" />
+                  </label>
                 </div>
-              </div>
-              <LanguageSwitch
-                variant="full"
-                onSwitched={(next) => {
-                  const updatedProfile: AccountProfile = { ...account, locale: next };
-                  setVerifiedAccount(updatedProfile);
-                  setAccount(updatedProfile);
-                  setNotice(next === "th" ? "บันทึกภาษาที่แสดงแล้ว" : "Display language saved.");
-                }}
-              />
-              <p className="pulse-field-hint" style={{ marginTop: 10 }}>
-                {common.language.hint}
-              </p>
-            </section>
 
-            <ReceiptForwardingSection accountId={account.id} />
-
-            <EmailSyncSection />
-
-            <section className="pulse-card" aria-labelledby="feed-settings-heading">
-              <div className="pulse-section-head" style={{ marginBottom: 0 }}>
-                <div>
-                  <h2 id="feed-settings-heading" className="pulse-section-title">{t.feedTitle}</h2>
-                  <p className="pulse-section-sub">{t.feedSub}</p>
-                </div>
-                <Link href="/app/feed/?settings=1" className="pulse-btn pulse-btn-sm pulse-btn-surface">{t.feedSettingsBtn}</Link>
-              </div>
-            </section>
-
-            <InstallWhatSubbCard />
-
-            <section className="pulse-card" aria-labelledby="reminders-heading">
-              <h2 id="reminders-heading" className="pulse-section-title">
-                {t.remindersTitle}
-              </h2>
-              <p className="pulse-section-sub" style={{ marginBottom: 10 }}>
-                {t.remindersSub}
-              </p>
-
-              <div className="pulse-switch-row">
-                <div className="pulse-switch-info">
-                  <strong>{t.masterSwitchTitle}</strong>
-                  <small>
-                    {remindersOn
-                      ? t.masterSwitchOn(account.email)
-                      : t.masterSwitchOff}
-                  </small>
-                </div>
-                <label className="pulse-toggle">
-                  <input
-                    type="checkbox"
-                    aria-label={t.masterSwitchAria}
-                    checked={remindersOn}
+                <div className="pulse-switch-row" style={{ flexWrap: "wrap" }}>
+                  <div className="pulse-switch-info">
+                    <strong>{t.timezoneTitle}</strong>
+                    <small>{t.timezoneSub}</small>
+                  </div>
+                  <select
+                    aria-label={t.timezoneAria}
+                    className="pulse-select"
+                    style={{ width: "auto", minWidth: 180, height: 40, fontSize: 13.5 }}
+                    value={account.timezone}
                     disabled={busy}
-                    onChange={(event) =>
-                      void updateAccount({ remindersEnabled: event.target.checked })
-                    }
-                  />
-                  <span className="pulse-toggle-track" aria-hidden="true" />
-                </label>
-              </div>
-
-              <div className="pulse-switch-row" style={{ flexWrap: "wrap" }}>
-                <div className="pulse-switch-info">
-                  <strong>{t.timezoneTitle}</strong>
-                  <small>{t.timezoneSub}</small>
+                    onChange={(event) => void updateAccount({ timezone: event.target.value })}
+                  >
+                    {timezoneOptions.map((tz) => (
+                      <option key={tz} value={tz}>
+                        {tz}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <select
-                  aria-label={t.timezoneAria}
-                  className="pulse-select"
-                  style={{ width: "auto", minWidth: 180, height: 40, fontSize: 13.5 }}
-                  value={account.timezone}
-                  disabled={busy}
-                  onChange={(event) => void updateAccount({ timezone: event.target.value })}
-                >
-                  {timezoneOptions.map((tz) => (
-                    <option key={tz} value={tz}>
-                      {tz}
-                    </option>
-                  ))}
-                </select>
-              </div>
 
-              {billsError ? (
-                <div style={{ marginTop: 14 }}>
-                  <InlineRetryCard
-                    message={billsError}
-                    retrying={billsLoading}
-                    onRetry={() => void loadBillsOnly(account.id)}
-                  />
-                </div>
-              ) : billsLoading ? (
-                showBillsSkeleton ? (
+                {billsError ? (
                   <div style={{ marginTop: 14 }}>
-                    <p className="pulse-eyebrow-label">{t.perBillAlerts}</p>
-                    <SectionRowsSkeleton
-                      rows={2}
-                      testId="account-bills-skeleton"
-                      slowWait={slowBillsWait}
-                      slowLabel={t.slowBillsLabel}
+                    <InlineRetryCard
+                      message={billsError}
+                      retrying={billsLoading}
+                      onRetry={() => void loadBillsOnly(account.id)}
                     />
                   </div>
-                ) : null
-              ) : bills.length > 0 ? (
-                <>
-                  <p className="pulse-eyebrow-label">{t.perBillAlerts}</p>
-                  <ul className="pulse-bill-alert-list">
-                    {bills.map((bill) => {
-                      const enabled = bill.remindersEnabled ?? true;
-                      const offset = bill.reminderOffsets?.[0] ?? 3;
-                      return (
-                        <li key={bill.id} className="pulse-switch-row">
-                          <div className="pulse-bill-alert-info">
-                            <BillLogo name={bill.name} logo={bill.logo} size="sm" />
-                            <div className="pulse-switch-info">
-                              <strong>{bill.name}</strong>
-                              <small>
-                                {offset === 0 ? t.onDueDate : t.daysBefore(offset)}
-                              </small>
+                ) : billsLoading ? (
+                  showBillsSkeleton ? (
+                    <div style={{ marginTop: 14 }}>
+                      <p className="pulse-eyebrow-label">{t.perBillAlerts}</p>
+                      <SectionRowsSkeleton
+                        rows={2}
+                        testId="account-bills-skeleton"
+                        slowWait={slowBillsWait}
+                        slowLabel={t.slowBillsLabel}
+                      />
+                    </div>
+                  ) : null
+                ) : bills.length > 0 ? (
+                  <>
+                    <p className="pulse-eyebrow-label">{t.perBillAlerts}</p>
+                    <ul className="pulse-bill-alert-list">
+                      {bills.map((bill) => {
+                        const enabled = bill.remindersEnabled ?? true;
+                        const offset = bill.reminderOffsets?.[0] ?? 3;
+                        return (
+                          <li key={bill.id} className="pulse-switch-row">
+                            <div className="pulse-bill-alert-info">
+                              <BillLogo name={bill.name} logo={bill.logo} size="sm" />
+                              <div className="pulse-switch-info">
+                                <strong>{bill.name}</strong>
+                                <small>
+                                  {offset === 0 ? t.onDueDate : t.daysBefore(offset)}
+                                </small>
+                              </div>
                             </div>
-                          </div>
-                          <label className="pulse-toggle">
-                            <input
-                              type="checkbox"
-                              aria-label={t.billReminderAria(bill.name)}
-                              checked={enabled}
-                              disabled={busy}
-                              onChange={(event) =>
-                                void toggleBillReminder(bill, event.target.checked)
-                              }
-                            />
-                            <span className="pulse-toggle-track" aria-hidden="true" />
-                          </label>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </>
-              ) : null}
-            </section>
-          </div>
+                            <label className="pulse-toggle">
+                              <input
+                                type="checkbox"
+                                aria-label={t.billReminderAria(bill.name)}
+                                checked={enabled}
+                                disabled={busy}
+                                onChange={(event) =>
+                                  void toggleBillReminder(bill, event.target.checked)
+                                }
+                              />
+                              <span className="pulse-toggle-track" aria-hidden="true" />
+                            </label>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
+                ) : null}
+              </section>
+              <aside className="pulse-card-lime" aria-labelledby="email-preview-heading">
+                <div className="pulse-email-preview-head">
+                  <span className="pulse-badge pulse-badge-lime">
+                    {remindersOn ? t.previewBadgeOn : t.previewBadgePaused}
+                  </span>
+                  <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--ink-green)" }}>
+                    09:00 · {account.timezone}
+                  </span>
+                </div>
+                <h3 id="email-preview-heading" className="pulse-email-preview-subject">
+                  {previewSubject}
+                </h3>
+                <p className="pulse-email-preview-body">
+                  {t.previewBody(previewAmount, billDate(previewDueDate, locale), previewDays)}
+                </p>
+                <div className="pulse-email-preview-meta">
+                  <span>
+                    <strong>{t.previewTo}</strong> {account.email}
+                  </span>
+                </div>
+              </aside>
+            </SettingsGroup>
+            <SettingsGroup index={2}>
+              <PaymentMethodsCard bills={bills} onBillsChanged={() => void loadBillsOnly(account.id)} />
 
-          <div className="pulse-settings-col">
-            <aside className="pulse-card-lime" aria-labelledby="email-preview-heading">
-              <div className="pulse-email-preview-head">
-                <span className="pulse-badge pulse-badge-lime">
-                  {remindersOn ? t.previewBadgeOn : t.previewBadgePaused}
-                </span>
-                <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--ink-green)" }}>
-                  09:00 · {account.timezone}
-                </span>
-              </div>
-              <h3 id="email-preview-heading" className="pulse-email-preview-subject">
-                {previewSubject}
-              </h3>
-              <p className="pulse-email-preview-body">
-                {t.previewBody(previewAmount, billDate(previewDueDate, locale), previewDays)}
-              </p>
-              <div className="pulse-email-preview-meta">
-                <span>
-                  <strong>{t.previewTo}</strong> {account.email}
-                </span>
-              </div>
-            </aside>
-
-            <PaymentMethodsCard bills={bills} onBillsChanged={() => void loadBillsOnly(account.id)} />
-
-            <PromptPayCard />
-
-            <section className="pulse-card" aria-labelledby="deletion-heading">
-              <h2 id="deletion-heading" className="pulse-section-title">
-                {t.deletionTitle}
-              </h2>
-              <p className="pulse-section-sub">
-                {t.deletionSub}
-              </p>
-
-              <div className="pulse-danger-actions">
-                {!confirmDataOpen ? (
-                  <button
-                    type="button"
-                    className="pulse-btn pulse-btn-danger-outline pulse-btn-full"
-                    disabled={busy}
-                    onClick={() => {
-                      setConfirmDataOpen(true);
-                      setConfirmAccountOpen(false);
-                      setError("");
-                    }}
-                  >
-                    <TrashIcon size={16} aria-hidden="true" />
-                    {t.deleteAllDataBtn}
-                  </button>
-                ) : (
-                  <div className="pulse-confirm-panel">
-                    <p>
-                      {t.deleteAllDataConfirmBody(bills.length)}
-                    </p>
-                    <label className="pulse-field">
-                      <span>{t.typeDeleteData}</span>
-                      <input
-                        className="pulse-input"
-                        type="text"
-                        value={confirmDataText}
-                        onChange={(event) => setConfirmDataText(event.target.value)}
-                        placeholder="DELETE DATA"
-                      />
-                    </label>
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                      <button
-                        type="button"
-                        className="pulse-btn pulse-btn-sm pulse-btn-danger-solid"
-                        disabled={busy || confirmDataText.trim() !== "DELETE DATA"}
-                        onClick={() => void deleteAllData()}
-                      >
-                        {t.confirmDeleteDataBtn}
-                      </button>
-                      <button
-                        type="button"
-                        className="pulse-btn pulse-btn-sm pulse-btn-surface"
-                        onClick={() => {
-                          setConfirmDataOpen(false);
-                          setConfirmDataText("");
-                        }}
-                      >
-                        {common.actions.cancel}
-                      </button>
-                    </div>
+              <PromptPayCard />
+            </SettingsGroup>
+            <SettingsGroup index={3}>
+              <EmailSyncSection />
+              <ReceiptForwardingSection accountId={account.id} />
+            </SettingsGroup>
+            <SettingsGroup index={4}>
+              <section className="pulse-card" aria-labelledby="feed-settings-heading">
+                <div className="pulse-section-head" style={{ marginBottom: 0 }}>
+                  <div>
+                    <h2 id="feed-settings-heading" className="pulse-section-title">{t.feedTitle}</h2>
+                    <p className="pulse-section-sub">{t.feedSub}</p>
                   </div>
-                )}
+                  <Link href="/app/feed/?settings=1" className="pulse-btn pulse-btn-sm pulse-btn-surface">{t.feedSettingsBtn}</Link>
+                </div>
+              </section>
+            </SettingsGroup>
+            <SettingsGroup index={5}>
+              <InstallWhatSubbCard />
+            </SettingsGroup>
+            <SettingsGroup index={6}>
+              <section className="pulse-card" aria-labelledby="deletion-heading">
+                <h2 id="deletion-heading" className="pulse-section-title">
+                  {t.deletionTitle}
+                </h2>
+                <p className="pulse-section-sub">
+                  {t.deletionSub}
+                </p>
 
-                {!confirmAccountOpen ? (
-                  <button
-                    type="button"
-                    className="pulse-btn pulse-btn-danger-outline pulse-btn-full"
-                    disabled={busy}
-                    onClick={() => {
-                      setConfirmAccountOpen(true);
-                      setConfirmDataOpen(false);
-                      setError("");
-                    }}
-                  >
-                    <WarningIcon size={16} aria-hidden="true" />
-                    {t.deleteAccountBtn}
-                  </button>
-                ) : (
-                  <div className="pulse-confirm-panel">
-                    <p>
-                      {t.deleteAccountConfirmBody}
-                    </p>
-                    <label className="pulse-field">
-                      <span>{t.typeDeleteAccount}</span>
-                      <input
-                        className="pulse-input"
-                        type="text"
-                        value={confirmAccountText}
-                        onChange={(event) => setConfirmAccountText(event.target.value)}
-                        placeholder="DELETE ACCOUNT"
-                      />
-                    </label>
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                      <button
-                        type="button"
-                        className="pulse-btn pulse-btn-sm pulse-btn-danger-solid"
-                        disabled={busy || confirmAccountText.trim() !== "DELETE ACCOUNT"}
-                        onClick={() => void deleteAccount()}
-                      >
-                        {t.confirmDeleteAccountBtn}
-                      </button>
-                      <button
-                        type="button"
-                        className="pulse-btn pulse-btn-sm pulse-btn-surface"
-                        onClick={() => {
-                          setConfirmAccountOpen(false);
-                          setConfirmAccountText("");
-                        }}
-                      >
-                        {common.actions.cancel}
-                      </button>
+                <div className="pulse-danger-actions">
+                  {!confirmDataOpen ? (
+                    <button
+                      type="button"
+                      className="pulse-btn pulse-btn-danger-outline pulse-btn-full"
+                      disabled={busy}
+                      onClick={() => {
+                        setConfirmDataOpen(true);
+                        setConfirmAccountOpen(false);
+                        setError("");
+                      }}
+                    >
+                      <TrashIcon size={16} aria-hidden="true" />
+                      {t.deleteAllDataBtn}
+                    </button>
+                  ) : (
+                    <div className="pulse-confirm-panel">
+                      <p>
+                        {t.deleteAllDataConfirmBody(bills.length)}
+                      </p>
+                      <label className="pulse-field">
+                        <span>{t.typeDeleteData}</span>
+                        <input
+                          className="pulse-input"
+                          type="text"
+                          value={confirmDataText}
+                          onChange={(event) => setConfirmDataText(event.target.value)}
+                          placeholder="DELETE DATA"
+                        />
+                      </label>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className="pulse-btn pulse-btn-sm pulse-btn-danger-solid"
+                          disabled={busy || confirmDataText.trim() !== "DELETE DATA"}
+                          onClick={() => void deleteAllData()}
+                        >
+                          {t.confirmDeleteDataBtn}
+                        </button>
+                        <button
+                          type="button"
+                          className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                          onClick={() => {
+                            setConfirmDataOpen(false);
+                            setConfirmDataText("");
+                          }}
+                        >
+                          {common.actions.cancel}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
-            </section>
+                  )}
+
+                  {!confirmAccountOpen ? (
+                    <button
+                      type="button"
+                      className="pulse-btn pulse-btn-danger-outline pulse-btn-full"
+                      disabled={busy}
+                      onClick={() => {
+                        setConfirmAccountOpen(true);
+                        setConfirmDataOpen(false);
+                        setError("");
+                      }}
+                    >
+                      <WarningIcon size={16} aria-hidden="true" />
+                      {t.deleteAccountBtn}
+                    </button>
+                  ) : (
+                    <div className="pulse-confirm-panel">
+                      <p>
+                        {t.deleteAccountConfirmBody}
+                      </p>
+                      <label className="pulse-field">
+                        <span>{t.typeDeleteAccount}</span>
+                        <input
+                          className="pulse-input"
+                          type="text"
+                          value={confirmAccountText}
+                          onChange={(event) => setConfirmAccountText(event.target.value)}
+                          placeholder="DELETE ACCOUNT"
+                        />
+                      </label>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className="pulse-btn pulse-btn-sm pulse-btn-danger-solid"
+                          disabled={busy || confirmAccountText.trim() !== "DELETE ACCOUNT"}
+                          onClick={() => void deleteAccount()}
+                        >
+                          {t.confirmDeleteAccountBtn}
+                        </button>
+                        <button
+                          type="button"
+                          className="pulse-btn pulse-btn-sm pulse-btn-surface"
+                          onClick={() => {
+                            setConfirmAccountOpen(false);
+                            setConfirmAccountText("");
+                          }}
+                        >
+                          {common.actions.cancel}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            </SettingsGroup>
           </div>
         </div>
       </main>

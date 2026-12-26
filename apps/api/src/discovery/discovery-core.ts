@@ -880,7 +880,8 @@ export async function reviewSummary(db: Db, accountId: string): Promise<ReviewSu
        (SELECT count(*) FROM email_sync_jobs WHERE account_id = $1 AND state IN ('queued', 'running'))::int AS sync_running,
        (SELECT count(*) FROM email_accounts ea WHERE ea.account_id = $1 AND EXISTS (
           SELECT 1 FROM email_sync_jobs j WHERE j.account_id = ea.account_id AND j.email_account_id = ea.id
-            AND j.state = 'failed' AND j.seq = (
+            AND j.state = 'failed' AND j.created_at >= ea.connected_at
+            AND j.error_code IS DISTINCT FROM 'reconnected' AND j.seq = (
               SELECT max(seq) FROM email_sync_jobs k WHERE k.account_id = ea.account_id AND k.email_account_id = ea.id)
         ))::int AS sync_failed`,
     [accountId],

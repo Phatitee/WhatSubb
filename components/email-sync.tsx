@@ -17,7 +17,6 @@ import {
 } from "../lib/gmail-connect";
 import { pickCatalog, type Locale } from "../lib/i18n";
 import { receiptsCatalog } from "../lib/i18n/messages/receipts";
-import { scheduleCatalog } from "../lib/i18n/messages/schedule";
 import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
 import { ActionLabel } from "./loading-ui";
 
@@ -61,7 +60,7 @@ export function EmailSyncSection() {
   const { locale } = useLocale();
   const common = useMessages();
   const t = useCatalog(receiptsCatalog).gmail;
-  const loadT = useCatalog(scheduleCatalog).loading;
+  const [choices, setChoices] = useState<Record<string, 0 | 90 | 365>>({});
   const [available, setAvailable] = useState<boolean | null>(null);
   const [testing, setTesting] = useState(false);
   const [outcome, setOutcome] = useState<GmailConnectOutcome | null>(null);
@@ -95,6 +94,9 @@ export function EmailSyncSection() {
     const returned = readGmailOutcome(url.searchParams.get("gmail"));
     if (!returned) return;
     setOutcome(returned);
+    if (url.searchParams.get("rangeDays") === "365") setRange(365);
+    url.searchParams.delete("rangeDays");
+    url.hash = "email-sync";
     url.searchParams.delete("gmail");
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
   }, [load]);
@@ -130,9 +132,11 @@ export function EmailSyncSection() {
   async function sync(account: EmailAccount, rangeDays?: 90 | 365) {
     setBusy(account.id);
     setError("");
+    setOutcome(null);
+    setMessage("");
     try {
       await reviewApi.sync(account.id, rangeDays);
-      setMessage(rangeDays === 365 ? t.syncStarted12 : t.syncStartedNew);
+      announceReviewChange();
       await load();
     } catch (err) {
       setError(gmailActionError(err, t.syncFailed, locale));
@@ -144,6 +148,8 @@ export function EmailSyncSection() {
   async function disconnect(account: EmailAccount) {
     setBusy(account.id);
     setError("");
+    setOutcome(null);
+    setMessage("");
     try {
       await reviewApi.disconnect(account.id);
       setMessage(t.disconnectedNotice(account.address));
@@ -202,47 +208,50 @@ export function EmailSyncSection() {
       )}
       {available && testing && <p className="pulse-section-sub pulse-gmail-testing">{gmailTestingNote(locale)}</p>}
 
-      {accounts.map((account) => (
-        <div key={account.id} className="pulse-sync-row">
-          <div>
-            <strong>{account.address}</strong>
-            <small>
-              {account.status === "connected"
-                ? t.connectedMeta(
-                    account.syncedRangeDays >= 365
-                      ? t.months12Short
-                      : t.daysShort(account.syncedRangeDays || 90),
-                  )
-                : account.status === "revoked"
-                  ? gmailAccessEndedText(testing, locale)
-                  : t.disconnectedMeta}
-            </small>
-            <small aria-live="polite">{jobLabel(account.latestJob, locale)}</small>
-          </div>
-          {account.status === "connected" ? (
-            <div className="pulse-attach-actions">
-              <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={busy === account.id || running} onClick={() => void sync(account)}>
-                <ArrowsClockwiseIcon size={14} aria-hidden="true" />
-                <ActionLabel idle={account.latestJob?.state === "failed" ? loadT.retry : t.syncNow} busy={t.starting} isBusy={busy === account.id} />
-              </button>
-              {account.syncedRangeDays < 365 && (
-                <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={busy === account.id || running} onClick={() => void sync(account, 365)}>
-                  {t.search12Months}
-                </button>
-              )}
-              <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-danger-outline" disabled={busy === account.id} onClick={() => void disconnect(account)}>
-                {t.disconnect}
-              </button>
+      {accounts.map((account) => {
+        const days = choices[account.id] ?? (account.syncedRangeDays > 0 ? 0 : range);
+        return (
+          <div key={account.id} className="pulse-sync-row">
+            <div>
+              <strong>{account.address}</strong>
+              <small>
+                {account.status === "connected"
+                  ? t.connectedLabel
+                  : account.status === "revoked"
+                    ? gmailAccessEndedText(testing, locale)
+                    : t.disconnectedMeta}
+              </small>
+              <small aria-live="polite">{jobLabel(account.latestJob, locale)}</small>
             </div>
-          ) : (
-            <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-dark" disabled={!available || busy === "connect"} onClick={() => void connect()}>
-              {t.reconnectGmail}
-            </button>
-          )}
-        </div>
-      ))}
+            {account.status === "connected" ? (
+              <div className="pulse-gmail-controls">
+                <label className="pulse-field">
+                  <span>{t.searchRange}</span>
+                  <select className="pulse-select" value={days} disabled={busy !== null || running}
+                    onChange={(event) => setChoices({ ...choices, [account.id]: Number(event.target.value) as 0 | 90 | 365 })}>
+                    {account.syncedRangeDays > 0 && <option value={0}>{t.onlyNew}</option>}
+                    <option value={90}>{t.range90Option}</option>
+                    <option value={365}>{t.range365Option}</option>
+                  </select>
+                </label>
+                <button type="button" className="pulse-btn pulse-btn-dark" disabled={!available || busy !== null || running} onClick={() => void sync(account, days || undefined)}>
+                  <ArrowsClockwiseIcon size={16} aria-hidden="true" />
+                  <ActionLabel idle={t.searchGmailBtn} busy={t.starting} isBusy={busy === account.id} />
+                </button>
+                <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-danger-outline" disabled={busy === account.id} onClick={() => void disconnect(account)}>
+                  {t.disconnect}
+                </button>
+              </div>
+            ) : (
+              <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-dark" disabled={!available || busy === "connect"} onClick={() => void connect()}>
+                {t.reconnectGmail}
+              </button>
+            )}
+          </div>
+        );
+      })}
 
-      {available && !accounts.some((a) => a.status === "connected") && (
+      {available && accounts.length === 0 && (
         <div className="pulse-sync-connect">
           <label className="pulse-field">
             <span>{t.searchRange}</span>
