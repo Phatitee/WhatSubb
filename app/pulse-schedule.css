@@ -7665,6 +7665,12 @@ html[lang="th"] .pulse-app .pulse-landing-hero-copy h1 {
 }
 @media (min-width: 960px) {
   .pulse-settings-grid { grid-template-columns: 260px minmax(0, 1fr); gap: 32px; }
+  .pulse-settings-col { scroll-margin-top: 60px; }
+  .pulse-settings-nav a[aria-current="location"]:not(:last-child) {
+    background: var(--bg-dark);
+    color: var(--accent);
+  }
+  .pulse-settings-nav a[aria-current="location"]:last-child { box-shadow: inset 0 0 0 2px var(--danger); }
   .pulse-settings-nav { position: sticky; top: 92px; grid-template-columns: minmax(0, 1fr); padding: 12px; }
   .pulse-settings-nav a { padding-inline: 14px; gap: 12px; font-size: 15px; }
   .pulse-settings-title a { display: none; }

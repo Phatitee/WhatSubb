@@ -295,10 +295,26 @@ export function AccountSettings() {
     void logout();
   }, [logout]);
 
+  const [currentSection, setCurrentSection] = useState<string>(sections[0][1]);
   // The static shell hydrates before these anchors exist. Restore the target on deep links
   // and history traversal, including links to individual settings inside a category.
   useEffect(() => {
     if (mode !== "ready") return;
+    const groups = Array.from(document.querySelectorAll<HTMLElement>(".pulse-settings-groups > section"));
+    if (!groups.length) return;
+    let frame = 0;
+    function measure() {
+      frame = 0;
+      const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
+      // Several short sections can share the last viewport. Keep a focused jump target there.
+      const focused = groups.find(group => group.contains(document.activeElement) && group.getBoundingClientRect().bottom > 90);
+      const visible = groups.filter(group => group.getBoundingClientRect().top <= 130);
+      const current = atEnd ? focused ?? groups[groups.length - 1] : visible[visible.length - 1] ?? groups[0];
+      setCurrentSection(current.id);
+    }
+    function scheduleMeasure() {
+      if (!frame) frame = window.requestAnimationFrame(measure);
+    }
     function jump() {
       const id = window.location.hash.slice(1);
       // Payment methods mount only after the API responds. Their group is already in place.
@@ -307,11 +323,20 @@ export function AccountSettings() {
       target.tabIndex = -1;
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: "start", behavior: "instant" });
+      scheduleMeasure();
     }
-    const frame = window.requestAnimationFrame(jump);
+    const observer = new ResizeObserver(scheduleMeasure);
+    groups.forEach(group => observer.observe(group));
+    const initial = window.requestAnimationFrame(jump);
     window.addEventListener("hashchange", jump);
+    window.addEventListener("scroll", scheduleMeasure, { passive: true });
+    window.addEventListener("resize", scheduleMeasure);
     return () => {
+      observer.disconnect();
+      window.cancelAnimationFrame(initial);
       window.cancelAnimationFrame(frame);
+      window.removeEventListener("scroll", scheduleMeasure);
+      window.removeEventListener("resize", scheduleMeasure);
       window.removeEventListener("hashchange", jump);
     };
   }, [mode]);
@@ -558,7 +583,7 @@ export function AccountSettings() {
         <div className="pulse-settings-grid">
           <nav id="account-sections" className="pulse-settings-nav" aria-label={t.sectionsLabel} tabIndex={-1}>
             {sections.map(([key, id, Icon]) => (
-              <a key={id} href={`#${id}`}>
+              <a key={id} href={`#${id}`} aria-current={currentSection === id ? "location" : undefined}>
                 <Icon size={20} aria-hidden="true" />
                 {t.sections[key]}
               </a>

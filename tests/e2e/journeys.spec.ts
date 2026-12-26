@@ -22,3 +22,18 @@ for (const enabled of [true, false]) {
     }
   });
 }
+
+test("C-17 scrolling updates the current Account location without adding history", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 840 });
+  await mockApp(page, { paymentMethods: [] });
+  await page.goto("/app/account/#money");
+  const current = page.locator('.pulse-settings-nav [aria-current="location"]');
+  await expect(current).toHaveAttribute("href", "#money");
+  await page.locator("#bill-import").evaluate(el => el.scrollIntoView({ behavior: "instant" }));
+  await expect(current).toHaveAttribute("href", "#bill-import");
+  await expect(page).toHaveURL(/#money$/);
+  await page.locator('.pulse-settings-nav [href="#installation"]').press("Enter");
+  await expect(current).toHaveAttribute("href", "#installation");
+  await page.goBack();
+  await expect(current).toHaveAttribute("href", "#money");
+});
