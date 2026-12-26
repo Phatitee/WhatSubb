@@ -153,6 +153,8 @@ export type Bill = {
   vehicleRenewalType?: VehicleRenewalType;
   /** "home" or the id of one of the user's spaces. Absent for an ordinary or a vehicle bill. */
   space?: string;
+  /** C-07: the account's payment method this bill is paid with. Absent when none is set. */
+  paymentMethodId?: string;
 };
 
 /** Only ACTIVE subscriptions count toward recurring totals, Upcoming Bills and forecasts. */
@@ -270,6 +272,13 @@ export function isValidStoredBill(
   if (
     bill.space !== undefined &&
     (typeof bill.space !== "string" || !bill.space || bill.vehicleId !== undefined)
+  ) {
+    return false;
+  }
+
+  if (
+    bill.paymentMethodId !== undefined &&
+    (typeof bill.paymentMethodId !== "string" || !bill.paymentMethodId)
   ) {
     return false;
   }

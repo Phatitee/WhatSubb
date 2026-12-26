@@ -1,5 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 import type { Pool, PoolClient } from "pg";
+import { isLocale, type Locale } from "../../../lib/i18n";
 import type { AuditLogger } from "./audit";
 import type { LogoServiceOptions } from "./logos";
 import type { SendEmail } from "./mail";
@@ -21,7 +22,7 @@ export interface ApiOptions {
   pool: Pool;
   origin: string;
   trustedProxy?: string;
-  sendCode: (email: string, code: string, purpose?: CodePurpose) => Promise<void>;
+  sendCode: (email: string, code: string, purpose?: CodePurpose, locale?: Locale) => Promise<void>;
   sendEmail?: SendEmail;
   now?: () => Date;
   google?: GoogleOAuthConfig;
@@ -50,6 +51,17 @@ export async function transaction<T>(
   } finally {
     db.release();
   }
+}
+
+export function resolveRequestLocale(
+  accountLocale?: Locale | null,
+  req?: { headers?: Record<string, unknown> },
+): Locale {
+  const header = req?.headers?.["x-whatsubb-locale"];
+  const rawHeader = Array.isArray(header) ? header[0] : header;
+  if (isLocale(rawHeader)) return rawHeader;
+  if (isLocale(accountLocale)) return accountLocale;
+  return "en";
 }
 
 export function fields(

@@ -1,9 +1,13 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { money } from "../lib/bills";
+import { landingCatalog } from "../lib/i18n/messages/landing";
+import { useCatalog, useLocale } from "../lib/i18n/react";
 import { prefersReducedMotion } from "./loading-ui";
 
 export function AnnualExample() {
+  const { locale, formatMajorMoney } = useLocale();
+  const t = useCatalog(landingCatalog).annual;
   const [annual, setAnnual] = useState("1200");
   const [pulseKey, setPulseKey] = useState(0);
   const [announced, setAnnounced] = useState("");
@@ -11,7 +15,11 @@ export function AnnualExample() {
 
   const value = Number(annual);
   const valid = annual !== "" && Number.isFinite(value) && value >= 0 && value <= 99999999;
-  const formattedMonthly = valid ? money(value / 12, "THB") : null;
+  const formattedMonthly = valid
+    ? locale === "th"
+      ? formatMajorMoney(value / 12, "THB")
+      : money(value / 12, "THB")
+    : null;
 
   useEffect(() => {
     if (!mountedRef.current) {
@@ -25,25 +33,21 @@ export function AnnualExample() {
     }, 180);
     const liveTimer = window.setTimeout(() => {
       setAnnounced(
-        formattedMonthly
-          ? `Monthly average ${formattedMonthly} per month`
-          : "Enter a valid amount",
+        formattedMonthly ? t.announce(formattedMonthly) : t.invalid,
       );
     }, 450);
     return () => {
       window.clearTimeout(fadeTimer);
       window.clearTimeout(liveTimer);
     };
-  }, [annual, formattedMonthly]);
+  }, [annual, formattedMonthly, t]);
 
   return (
     <div className="pulse-card pulse-annual-card">
       <label className="pulse-annual-label" htmlFor="annual">
-        Try converting an annual bill
+        {t.label}
       </label>
-      <p className="pulse-annual-sub">
-        Enter any yearly charge to see its exact monthly average.
-      </p>
+      <p className="pulse-annual-sub">{t.sub}</p>
       <div className="pulse-annual-row">
         <div className="pulse-annual-input-wrap">
           <input
@@ -56,7 +60,7 @@ export function AnnualExample() {
             value={annual}
             onChange={(e) => setAnnual(e.target.value)}
           />
-          <span className="pulse-annual-unit">THB / yr</span>
+          <span className="pulse-annual-unit">{t.unit}</span>
         </div>
         <output className="pulse-annual-output pulse-tabular" htmlFor="annual">
           {formattedMonthly ? (
@@ -66,10 +70,10 @@ export function AnnualExample() {
               style={{ display: "inline-flex", alignItems: "baseline", gap: 4 }}
             >
               <strong>{formattedMonthly}</strong>
-              <small>/mo</small>
+              <small>{t.perMonth}</small>
             </span>
           ) : (
-            <span className="pulse-annual-invalid">Enter a valid amount</span>
+            <span className="pulse-annual-invalid">{t.invalid}</span>
           )}
         </output>
         <span className="sr" role="status" aria-live="polite" aria-atomic="true">

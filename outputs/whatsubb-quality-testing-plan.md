@@ -213,3 +213,88 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 
 <a id="gmail-skip-spam-2026-12-23"></a>
 **23 ธันวาคม 2026 · Gmail ไม่อ่านอีเมลในสแปมและถังขยะ (C-31)** เดิม sync รอบถัดไปใช้ `history.list` ซึ่งรวมอีเมลใหม่ในสแปมด้วย ตอนนี้ตรวจป้าย `SPAM`/`TRASH` ของอีเมลที่ดึงมาทุกเส้นทางก่อนแยกข้อความ และการค้นรอบแรกระบุ `includeSpamTrash=false` รายการที่ผู้ใช้มีอยู่แล้วไม่ถูกลบ อีเมลที่ย้ายออกจากสแปมภายหลังยังไม่ถูกเก็บใน sync รอบปกติ จะพบเมื่อขยายช่วงค้นจาก 90 เป็น 365 วันหรือเชื่อม Gmail ใหม่ ผ่าน: types, build, unit 333, BDD 52 scenarios และ integration ของ discovery กับ migrations (ไม่ได้ทดสอบกับ Gmail จริง)
+
+<a id="feed-model-routing-2026-12-26"></a>
+**26 ธันวาคม 2026 · Feed เรียกโมเดลไม่สำเร็จ (O-07)** งานประจำวันจบด้วย `no_source_read` ทั้ง 5 บริการ สาเหตุที่พบจากข้อมูลสาธารณะของ OpenRouter คือ Feed ยังส่ง `temperature` พร้อม `zdr` และ `require_parameters` ทั้งที่ endpoint แบบ ZDR ของ Gemini 3.5 Flash Lite ไม่รับค่านี้ (แบบเดียวกับ C-30) จึงตัดออก เพิ่ม log `feed_model_failed` ที่มีแต่ status, code และข้อความที่อยู่ในรายการอนุญาต หยุดเรียกโมเดลเมื่อคำขอถูกปฏิเสธถาวร และแบ่งโควตาเรียกโมเดลให้ทุกบริการ เทสต์ "keeps to the daily limits" ปรับ `maxModelCalls` จาก 2 เป็น 1 ผ่าน: types, unit 346, integration 164, BDD 52 ฉาก ยังไม่ได้เรียก OpenRouter จริง
+
+<a id="templates-payment-methods"></a>
+**26 ธันวาคม 2026 · แม่แบบบิล วิธีชำระ และยอดตามวิธีชำระ (C-06, C-07, C-26)** ทำบน `feature/whatsubb-templates-payment` จาก `develop` ที่ `dacc17c` เจ้าของโปรเจกต์อนุมัติแผนล่วงหน้าและให้ผู้ทำตัดสินใจจุดที่เหลือ ใช้ข้อมูลสังเคราะห์ทั้งหมด
+
+| # | พฤติกรรม | ชั้น | ตัวอย่าง | ผลที่ต้องได้ |
+|---|---|---|---|---|
+| 1 | แม่แบบไม่ใส่ราคา | Rules | ทุกแม่แบบ | ไม่มีช่องยอดเงิน, id ไม่ซ้ำ, หมวด รอบ และสกุลเงินใช้ได้ |
+| 2 | ค้นแม่แบบด้วยไทยหรืออังกฤษ | Rules | `ค่าไฟ`, `netflix`, `กฟน` | เจอค่าไฟ, Netflix, ค่าไฟ (กฟน.) |
+| 3 | เลือกแม่แบบแล้วช่องที่เหลือว่าง | Rules | Netflix | ชื่อ Netflix, รายเดือน, THB, Subscriptions, ยอดว่าง |
+| 4 | ไม่รับเลขบัตร วันหมดอายุ หรือ CVV ในช่องข้อความ | Rules + Database | `4111 1111 1111 1111`, `๔๑๑๑๑`, `12/28`, `CVV 123` | ปฏิเสธทั้งเว็บ API และ CHECK (ตัวเลขเกิน 4 ตัว) |
+| 5 | เลขท้ายมีได้ 4 หลักเท่านั้น | Rules + Database | `4242`, `424`, `42424` | รับ, ไม่รับ, ไม่รับ |
+| 6 | ยอด 30 วันแยกตามวิธีชำระ | Rules | บัตร 349.00 + เงินสด 100.00 + ไม่ระบุ 50.00 | รวม 499.00 เท่ากับยอดเดิม |
+| 7 | พยากรณ์ 12 เดือนแยกตามวิธีชำระ | Rules | รายปี 1,200 บัตร, รายเดือน 100 ไม่ระบุ | รวม 2,400.00 และทุกเดือนเท่ากับ forecast เดิม |
+| 8 | ไม่บวก THB กับ USD | Rules | บัตรใบเดียวมีทั้งสองสกุล | แยกยอดคนละชุด |
+| 9 | บัญชีอื่นอ่าน แก้ ลบ หรือผูกวิธีชำระไม่ได้ | Database | id ของบัญชี A | 404 หรือ 400, FK ปฏิเสธ |
+| 10 | ลบวิธีชำระแล้วบิลยังอยู่และไม่มีวิธีชำระ | Database + Acceptance | บิลสองใบ | `paymentMethodId` เป็น null วันครบกำหนดและประวัติเดิม |
+| 11 | เว็บเก่าแก้บิลโดยไม่ส่งช่องนี้ | Database | PATCH ชื่อ | วิธีชำระเดิมคงอยู่ |
+| 12 | เว็บใหม่กับ API เก่า | Browser | `/payment-methods` ตอบ 404 | บันทึกบิลได้ ไม่ส่งช่องใหม่ ไม่แสดงส่วนวิธีชำระ |
+| 13 | ล้างข้อมูลและลบบัญชี | Database | `DELETE /me/data`, `DELETE /me` | ไม่เหลือวิธีชำระ |
+| 14 | migration อัปเกรดและถอยกลับ | Database | ฐานที่ `1795881619000` | บิลและการจ่ายเดิมไม่เปลี่ยน |
+| 15 | ตัวเลือกแม่แบบ ฟอร์ม กระเป๋า ตัวกรอง และยอด | Browser | 320, 375, 768, 1440 px, แป้นพิมพ์, reduced motion | ทำงานครบ ไม่เลื่อนข้าง |
+
+**การออกแบบ** แม่แบบเป็นข้อมูลคงที่ใน `lib/templates.ts` มีเลขรุ่น วิธีชำระเป็นแถวของบัญชีใน `payment_methods` บิลชี้ด้วย `payment_method_id` ที่ว่างได้ ยอดตามวิธีชำระเรียก `forecastMonths` และ `agendaTotalsByCurrency` เดิมกับบิลแต่ละกลุ่ม จึงเป็นจำนวนเต็มและรวมเท่ายอดเดิมเสมอ เว็บส่ง `paymentMethodId` เฉพาะเมื่อค่าเปลี่ยน
+
+**ผลตรวจ 26 ธันวาคม 2026**
+
+| ชุด | ผล |
+|---|---|
+| Unit (`npm run test:unit`) | ผ่าน 388 |
+| Types และ `npm run build` | ไม่มี error |
+| BDD (`tests/bdd/templates-payment.feature` รวมในชุดเต็ม) | ผ่าน 61 scenarios |
+| Integration บน PostgreSQL 16 | ผ่าน 169 |
+| Account (`tests/account`) | ผ่าน 5 ข้อ ต่อเนื่อง 5 รอบ หลังแก้เทสต์ให้รอฟอร์มปิดก่อนเปลี่ยนหน้า เดิมเทสต์เปลี่ยนหน้าทันทีและยกเลิก POST เป็นครั้งคราว |
+| Playwright ทั้งชุด desktop และ mobile | ผ่าน 299, ข้ามตามเงื่อนไข project 81, ไม่ผ่าน 2 คือ UX-05 ทั้งสอง project เพราะเทสต์เดิมคาดว่าแม่แบบมีราคา แก้เทสต์ให้ตรงกับ C-06 แล้วรัน `tracker.spec.ts` ซ้ำผ่าน 38 |
+
+ใช้ PostgreSQL 16 ในเครื่องแทน container เพราะ Docker ไม่ได้เปิด ข้อความบนการ์ดทุกสีมี contrast อย่างน้อย 5.8:1
+
+**ยังไม่ได้ตรวจ** เครื่องจริง iOS และ Android, โปรแกรมอ่านหน้าจอจริง (ตรวจชื่อและ role ผ่าน Playwright เท่านั้น), Safari และ Firefox, migration บนฐานที่ใช้งานจริง และ CI บน GitHub
+
+<a id="thai-ui"></a>
+**26 ธันวาคม 2026 · UI ภาษาไทยและระบบสลับภาษาไทย/อังกฤษ** ทำบน `feature/whatsubb-thai-ui` จาก `develop` และรวม `origin/develop` (`b7b44c8`) แล้ว ใช้ข้อมูลสังเคราะห์ทั้งหมด
+
+| # | พฤติกรรม | ชั้น | ตัวอย่าง | ผลที่ต้องได้ |
+|---|---|---|---|---|
+| 1 | ครบทุกคีย์ทั้งไทยและอังกฤษ | Rules | สแกนทุกไฟล์ใน `lib/i18n/messages/*.ts` | คีย์ตรงกันทั้ง `en`/`th`, ไม่มีข้อความว่าง, arity ฟังก์ชันตรงกัน |
+| 2 | ลำดับการเลือกภาษา | Rules | saved > browser (`th-TH`) > default (`en`) | ค่าที่บันทึกชนะเสมอ ภาษาเบราว์เซอร์ไทยเปิดไทยอัตโนมัติ |
+| 3 | ปี พ.ศ. และตัวเลข 0–9 เท่านั้น | Rules + Browser | `2026-12-27`, `2027-01-03` | ไทยแสดง `27 ธ.ค. 2569`, `3 มกราคม 2570` ไม่มีเลขไทย `๐–๙` เก็บ/CSV ยังเป็น ISO ค.ศ. |
+| 4 | ยอดเงินแยกสกุล | Rules + Browser | `41900 THB`, `999 USD` | ไทยแสดง `419.00 บาท` / `9.99 USD` อังกฤษแสดง `฿419.00` / `$9.99` |
+| 5 | สลับภาษาทันทีไม่ล้างค่าที่กำลังพิมพ์ | Browser | หน้า `/login/` พิมพ์อีเมลและรหัสผ่านแล้วกดสลับภาษา | `<html lang>` เปลี่ยนทันที ค่าในช่องกรอกยังอยู่ครบ |
+| 6 | ไม่กระพริบผิดภาษาและ First Paint ใกล้เคียงอังกฤษ | Browser | รีโหลดหน้า `/` ในภาษาไทย | ไม่เห็นหัวข้ออังกฤษก่อนเปลี่ยน (0 flash), median First Visible Paint ไทย 126.6 ms เทียบอังกฤษ 22.8 ms (+103.8 ms) |
+| 7 | บันทึกภาษาผูกกับบัญชีข้ามอุปกรณ์ | Database + Browser | `PATCH /api/v1/me { locale: "th" }` แล้วเปิดจากอุปกรณ์ใหม่ | ค่า `accounts.locale` บันทึกลง PostgreSQL, ปฏิเสธค่าอื่น (400/CHECK), เครื่องใหม่เปิดเป็นไทยอัตโนมัติ |
+| 8 | อีเมลยืนยัน รีเซ็ต และแจ้งเตือนตามภาษาบัญชี | Rules + Database | `locale: "th"` | หัวข้อและเนื้อหาอีเมลเป็นภาษาไทย แสดงปี พ.ศ. และตัวเลข 0–9 |
+| 9 | migration อัปเกรดและถอยกลับ | Database | `1795881621000_account_locale.sql` ต่อจาก `1795881620000_payment_methods.sql` | อัปเกรด 22 migrations และ rollback ผ่านโดยข้อมูลเดิมไม่เปลี่ยน |
+| 10 | การแสดงผลหลายขนาดจอและคีย์บอร์ด | Browser | 320, 375, 768, 1440 px ทั้งไทยและอังกฤษ | `scrollWidth <= innerWidth` ทุกหน้า, `LanguageSwitch` กดด้วยแป้นพิมพ์ได้, รองรับ `prefers-reduced-motion`, ฟอนต์ Noto Sans Thai ไม่ตัดสระ/วรรณยุกต์ |
+
+**การออกแบบ** ฐาน i18n อยู่ใน `lib/i18n/` (`index.ts`, `format.ts`, `react.tsx`, `messages/*.ts`) ใช้ `LocaleProvider` ร่วมกับสคริปต์ก่อน paint (`LOCALE_BOOTSTRAP_SCRIPT`) เพื่อกันหน้ากระพริบผิดภาษาบน static export เพิ่มปุ่มสลับภาษาพร้อม thumb เลื่อนแบบ GPU (`components/language-switch.tsx`) บนหน้าแรก หน้าเข้าสู่ระบบ และหน้าบัญชี เพิ่มคอลัมน์ `accounts.locale` (`en` / `th` / `NULL`) ใน migration `1795881621000_account_locale.sql` คง `/terms/` และ `/privacy/` ไว้ตามร่างภาษาไทยเดิม
+
+**ผลตรวจ 26 ธันวาคม 2026**
+
+| ชุด | ผล |
+|---|---|
+| TypeScript (`npm run test:types`) | ผ่าน (0 errors) |
+| Unit (`npm run test:unit`) | ผ่าน 32 ไฟล์ 404 กรณี (รวม `i18n.test.ts` 26 กรณี: ครบทุกคีย์, fallback เมื่อ API เก่าปฏิเสธ `locale`, ไม่มีข้อความ CSV, localized Feed/discovery/receipt error helpers และ `mail.test.ts` ไทย) |
+| BDD (`npm run test:bdd`) | ผ่าน 61 scenarios, 402 steps |
+| Production build (`unset NODE_ENV && npm run build`) | ผ่าน 14/14 static routes |
+| Integration (`npm run test:integration -- --testTimeout=60000`) | ผ่าน 12 ไฟล์ 173 กรณีบน PostgreSQL 16 (รวม `feed.test.ts` 23/23 และ `subscription-discovery.test.ts` 22/22 ทดสอบประโยค API ภาษาไทย + `auth.test.ts` 10/10 ไม่พบ `57P01`) |
+| Account (`npm run test:account`) | ผ่าน 2 ไฟล์ 5 กรณี (PostgreSQL 16 + NestJS + Chromium) |
+| Playwright E2E (`npm run test:e2e`) | ผ่าน 317 กรณี (รวม `thai-ui.spec.ts` 16 กรณี, `release.spec.ts` 14 กรณี, `feed.spec.ts`, `templates.spec.ts`, `payment-methods.spec.ts`), ข้าม 81 ตามเงื่อนไข project, ล้ม 0 |
+| Screenshot audit (320 / 375 / 768 / 1440 px) | ตรวจภาพจริงรวม 37 ภาพ (รวมหน้าจอ 375 px ภาษาไทยที่เพิ่มใหม่ 10 ภาพ: `bill-detail`, `split-bill`, `split-qr`, `review-center`, `review-notifications`, `receipt-scan`, `spaces`, `vehicle-form`, `feed-detail`, `install-guide`) ไม่พบ overflow, ไม่พบเลขไทย `๐–๙`, ไม่ตัดคำไทยในหัวข้อ, โลโก้ตัวอักษรใช้ sans-serif ชัด, แถบหัวหน้าแรก 375 px แสดงแถวเดียวพร้อมปุ่มสูงอย่างน้อย 44 px |
+
+**รอบเก็บรายละเอียด (Polish round 26 ธันวาคม 2026)**
+- ปรับปุ่มการกระทำไม่ให้ซ้ำกับป้ายสถานะ: ใช้ `บันทึกว่าจ่าย` บนปุ่มจ่ายบิล / รายละเอียดบิล / หารบิล (คง `จ่ายแล้ว` เป็นป้ายสถานะ), ใช้ `ทำเครื่องหมายว่าอ่าน` / `ทำเครื่องหมายอ่านทั้งหมด` ในศูนย์แจ้งเตือน
+- ควบคุมการตัดคำไทยในหัวข้อใหญ่หน้าแรกและหน้าเข้าสู่ระบบด้วย phrase chunks (`<wbr>` + `.pulse-nowrap`) ไม่ให้ตัดคำกลางวลี (`รู้ล่วงหน้าว่าบิลไหน / จะถึงรอบจ่าย`) และเกลาคำบรรยายรองรวมถึงคำศัพท์เทคนิค (`เซสชัน`, `salt`, `แคช`, `OCR`, `Gmail sync`) เป็นภาษาไทยธรรมชาติ
+- ลบประโยคกล่าวถึงการส่งออก CSV ออกจากข้อความภาษาในหน้าบัญชีทั้งภาษาไทยและอังกฤษ
+- สลับลำดับฟอนต์ `html[lang="th"] .pulse-app` และ `.pulse-logo` ให้ `"Plus Jakarta Sans"` นำหน้า `"Noto Sans Thai Variable"` เพื่อให้อักษรละติน/ตัวเลข/โลโก้ตัวอักษร (`I` ของ `iCloud+`) คมแบบ sans-serif ขณะที่อักษรไทยยังใช้ `Noto Sans Thai Variable` เต็มรูปแบบ
+- ปรับแถบหัวหน้าแรกที่ 375 px ให้เรียงแถวเดียวพร้อมพื้นที่สัมผัสอย่างน้อย 44 px และคงการตัดบรรทัดปลอดภัยที่ 320 px แม้ขยายตัวอักษร 200%
+- เพิ่ม `postAuthWithLocaleFallback` ใน `lib/tracker-api.ts` สำหรับ `/auth/signup`, `/auth/resend-verification`, `/auth/forgot-password` เพื่อลองส่งซ้ำ 1 ครั้งโดยไม่แนบ `locale` เมื่อ API รุ่นเก่าปฏิเสธฟิลด์ที่ไม่รู้จักด้วย HTTP 400 (`Bad Request`) ระหว่าง deploy แยกฝั่ง พร้อม unit + E2E test
+- แก้ `pg` error `57P01` ตอนปิด `auth.test.ts`: ติดตาม background `deliverCode` ใน `Identity` ด้วย `OnApplicationShutdown` ให้ `app.close()` รอจนส่งเมล/ลบโค้ดเสร็จ และรอปิด pg client ใน `pool.end()` ครบทุกตัวก่อน `db.stop()` (ยืนยันด้วยการรัน `auth.test.ts` 10/10 รอบผ่านสะอาด)
+- ปรับข้อความที่ฝั่ง API สร้างเองทั้งหมดให้ตามภาษาของผู้ใช้ (`accounts.locale` และ header `X-WhatSubb-Locale` โดยคงการรองรับเว็บเก่า + API ใหม่): `FeedService` (`storyImpact`, `offerImpact`, `increase`, `what_if`, `why`, `conditions`, `reasons`, `compareBenefits`, `introLabel`), การแจ้งเตือนทั้ง 8 ประเภทใน `discovery-core.ts` / `discovery-service.ts` / `split-core.ts`, เหตุผลการจับคู่ใน `lib/discovery.ts`, และการแมป error code ของใบเสร็จ/Gmail/รอตรวจสอบไม่ให้หลุดข้อความอังกฤษในโหมดไทย คงเนื้อหาจากบทความต้นฉบับตามภาษาเดิมโดยไม่แปลอัตโนมัติ และติดป้าย `เนื้อหาต้นฉบับภาษาอังกฤษ` ในโหมดไทย
+- แก้ race condition การย้ายโฟกัสใน `components/payment-methods.tsx` (`PaymentMethodPicker` หลังบันทึกการ์ดใหม่จาก `StackedDialog` และ `PaymentMethodsCard` หลังลบหรือยกเลิก/กด `Escape` บนแถบยืนยัน): แทนที่ `requestAnimationFrame` และ `addRef.current?.focus()` แบบเร่งด่วนด้วย state + `useEffect` ที่รอจน dialog/confirm panel ปิดและองค์ประกอบเป้าหมายอยู่ใน DOM แล้วจึงโฟกัสโดยไม่เพิ่ม sleep และไม่ลดความเข้มงวดของเทสต์ พิสูจน์ด้วย CPU slowdown 8× (`repro-focus-race.mjs`: ก่อนแก้ล้ม 6/6 → หลังแก้ผ่าน 6/6) และรัน `tests/e2e/payment-methods.spec.ts --repeat-each=20 --workers=4` ผ่าน **480/480** (รวม `test:types` 0 errors และ `test:unit` 404/404)
+
+**ยังไม่ได้ตรวจ** เครื่องจริง iOS และ Android, Safari/Firefox จริง, โปรแกรมอ่านหน้าจอจริง (VoiceOver/NVDA — ตรวจผ่าน ARIA role/name และคีย์บอร์ดใน Playwright), การส่งอีเมลภาษาไทยผ่าน SMTP/Gmail จริง และ CI บน GitHub

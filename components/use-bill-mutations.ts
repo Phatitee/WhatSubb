@@ -19,16 +19,22 @@ import {
   api,
   ApiError,
   consumeReadyMeSync,
+  normalizeAccountProfile,
   type AccountProfile,
   type ApiSubscriptionRow,
   type PaymentRecord,
   type TrackerBill,
 } from "../lib/tracker-api";
+import { billsCatalog } from "../lib/i18n/messages/bills";
+import { useCatalog } from "../lib/i18n/react";
 import type { MarkPaidInput, MarkPaidOutcome } from "./bill-dashboard";
 import { useAppShell } from "./app-shell";
 import { announceReviewChange, BILLS_CHANGED_EVENT } from "../lib/review-api";
 import { currentLocation, loginUrl } from "../lib/app-actions";
 import { spacePayload } from "../lib/bill-draft";
+import { paymentMethodsCatalog } from "../lib/i18n/messages/payment-methods";
+import { paymentMethodPayload } from "../lib/payment-methods";
+import { reloadPaymentMethods } from "./use-payment-methods";
 import { useAddFlow, useRegisterManualForm, type BillPreset, type ManualFormAdapter } from "./add-flow-context";
 import type { Starter } from "./bill-form";
 import { reloadSpaces } from "./use-spaces";
@@ -79,7 +85,11 @@ export function useBillMutations({
   /** What the page is showing, so + starts a bill in that context (e.g. the open vehicle). */
   addContext?: BillPreset;
 }) {
+  const t = useCatalog(billsCatalog).mutations;
+  const tRef = useRef(t);
+  tRef.current = t;
   const flow = useAddFlow();
+  const paymentText = useCatalog(paymentMethodsCatalog);
   const showManual = shellOverlay ? flow?.showManual : undefined;
   const [starter, setStarter] = useState<Starter | undefined>();
   const [preset, setPreset] = useState<BillPreset | undefined>();
@@ -237,15 +247,18 @@ export function useBillMutations({
       }
       if (e instanceof ApiError && (e.status === 412 || e.status === 404)) {
         setStale(true);
-        setError("This bill changed on another device. Load the latest bills before editing.");
+        setError(t.billChangedElsewhere);
       } else if (e instanceof ApiError && e.code === "space_unavailable") {
-        setError("That space is no longer available. Choose another bill type and save again.");
+        setError(t.spaceUnavailable);
         reloadSpaces();
       } else if (e instanceof ApiError && e.code === "vehicle_unavailable") {
-        setError("That vehicle is no longer available. Choose another vehicle or bill type and save again.");
+        setError(t.vehicleUnavailable);
         reloadVehicles();
+      } else if (e instanceof ApiError && e.code === "payment_method_unavailable") {
+        setError(paymentText.errors.unavailable);
+        reloadPaymentMethods();
       } else {
-        setError("Couldn’t save. Check your connection and try again.");
+        setError(t.saveFailed);
       }
     } finally {
       inFlightRef.current = false;
@@ -280,6 +293,7 @@ export function useBillMutations({
       vehicleId: item.vehicleId ?? null,
       vehicleRenewalType: item.vehicleId ? (item.vehicleRenewalType ?? null) : null,
       ...spacePayload(item.space, editing?.space),
+      ...paymentMethodPayload(item.paymentMethodId, editing?.paymentMethodId),
       ...(editing && item.status ? { status: item.status } : {}),
       ...(!editing && options.linkCandidateIds?.length ? { linkCandidateIds: options.linkCandidateIds } : {}),
     };
@@ -303,7 +317,7 @@ export function useBillMutations({
       if (saveFocus === "confirmation") {
         setSavedBill(saved);
       } else {
-        setNotice(editing ? "Changes saved." : saved.name + " added.");
+        setNotice(editing ? t.changesSaved : t.billAdded(saved.name));
       }
     });
   }
@@ -377,7 +391,7 @@ export function useBillMutations({
       });
       setPaidBanner(null);
       setLastSavedBillId(updated.id);
-      setNotice(`Undid payment for ${updated.name}.`);
+      setNotice(t.undidPayment(updated.name));
       restored = updated;
     });
     return restored;
@@ -385,7 +399,7 @@ export function useBillMutations({
 
   async function remove(b: TrackerBill) {
     if (inFlightRef.current) return;
-    if (!window.confirm("Delete " + b.name + "?")) return;
+    if (!window.confirm(t.deleteConfirm(b.name))) return;
     await mutate(async () => {
       await api("/subscriptions/" + b.id, "DELETE", undefined, b.version);
       setBills((items) => {
@@ -395,7 +409,7 @@ export function useBillMutations({
       });
       if (editing?.id === b.id) setFormOpen(false);
       if (paidBanner?.billId === b.id) setPaidBanner(null);
-      setNotice("Bill deleted.");
+      setNotice(t.billDeleted);
     });
   }
 
@@ -436,6 +450,9 @@ export function useSignedInPage(
   saveFocus: SaveFocus = "trigger",
   addContext?: BillPreset,
 ) {
+  const t = useCatalog(billsCatalog).mutations;
+  const tRef = useRef(t);
+  tRef.current = t;
   const shell = useAppShell();
   const initialAccount = getVerifiedAccount();
   const initialCache = initialAccount
@@ -499,16 +516,9 @@ export function useSignedInPage(
       try {
         const meRes = await api("/me");
         const me = (await meRes.json()) as Partial<AccountProfile>;
-        if (!me.id || !me.email) throw Error();
+        verifiedAccount = normalizeAccountProfile(me);
+        if (!verifiedAccount) throw Error();
         if (rev !== revisionRef.current) return;
-        verifiedAccount = {
-          id: me.id,
-          email: me.email,
-          name: me.name || me.email.split("@")[0],
-          emailVerified: Boolean(me.emailVerified),
-          timezone: me.timezone || "Asia/Bangkok",
-          remindersEnabled: me.remindersEnabled ?? true,
-        };
         if (accountIdRef.current && accountIdRef.current !== verifiedAccount.id) {
           clearAccountCache();
           setBills([]);
@@ -570,15 +580,15 @@ export function useSignedInPage(
       if (cached) {
         const stamp = formatUpdatedTime(cached.updatedAt);
         setRefreshError(
-          stamp
-            ? `Couldn’t refresh your bills — showing data from ${stamp}.`
-            : "Couldn’t refresh your bills — showing previously loaded data.",
+          stamp ? tRef.current.refreshErrorStamp(stamp) : tRef.current.refreshErrorFallback,
         );
       } else {
-        setBillsError("Couldn’t load your bills.");
+        setBillsError(tRef.current.loadError);
       }
     } finally {
-      loadInFlightRef.current = false;
+      if (rev === revisionRef.current) {
+        loadInFlightRef.current = false;
+      }
     }
   }, [redirectToLogin, setBills, setError]);
 
@@ -626,6 +636,7 @@ export function useSignedInPage(
     }
     return () => {
       revisionRef.current++;
+      loadInFlightRef.current = false;
       bus?.close();
     };
   }, [loadAll, setBills, shell]);
@@ -660,11 +671,11 @@ export function useSignedInPage(
       if (e instanceof ApiError && e.status === 401) redirectToLogin(undefined, false);
       else {
         signingOutRef.current = false;
-        setError("Couldn’t sign out. Try again.");
+        setError(t.signOutFailed);
         setBusy(false);
       }
     }
-  }, [redirectToLogin, setBusy, setError, shell]);
+  }, [redirectToLogin, setBusy, setError, shell, t]);
 
   const mode: "loading" | "ready" | "error" =
     authMode === "checking"

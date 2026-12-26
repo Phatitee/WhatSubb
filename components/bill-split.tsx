@@ -15,24 +15,19 @@ import {
   type SplitView,
 } from "../lib/splits-api";
 import { ApiError, type TrackerBill } from "../lib/tracker-api";
+import { formatDate, formatDayMonth } from "../lib/i18n";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
+import { receiptsCatalog } from "../lib/i18n/messages/receipts";
 import { billMoney } from "./bill-dashboard";
 import { ActionLabel, InlineRetryCard, SectionRowsSkeleton, useDelayedVisible, useSlowWait } from "./loading-ui";
 import { PromptPayDialog } from "./promptpay";
 import { ShareQrDialog } from "./split-qr";
 import { SplitSetupDialog } from "./split-setup";
 
-const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-const fullDay = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-const date = (iso: string, format = day) => format.format(new Date(iso + "T00:00:00Z"));
-
-const text = ({ amountInMinorUnits, currency }: Money) => billMoney(amountInMinorUnits, currency);
-const totals = (items: Money[], currency: Money["currency"]) =>
-  items.length ? items.map(text).join(" + ") : billMoney(0, currency);
-
-const STATUS: Record<ShareStatus, { label: string; badge: string }> = {
-  unpaid: { label: "Unpaid", badge: "pulse-badge-warn" },
-  paid: { label: "Paid", badge: "pulse-badge-paid" },
-  skipped: { label: "Skipped", badge: "pulse-badge-soft" },
+const STATUS_BADGE: Record<ShareStatus, string> = {
+  unpaid: "pulse-badge-warn",
+  paid: "pulse-badge-paid",
+  skipped: "pulse-badge-soft",
 };
 
 type Open = { kind: "setup" } | { kind: "promptpay"; then: Qr | null } | Qr;
@@ -43,6 +38,9 @@ type Qr = { kind: "qr"; shareId: string; friend: string };
  * account's shared lists, and it shows the owner's share beside the bill without changing it.
  */
 export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?: boolean }) {
+  const { locale } = useLocale();
+  const t = useCatalog(receiptsCatalog).split;
+  const common = useMessages();
   const [view, setView] = useState<SplitView | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error" | "off">("loading");
   const [open, setOpen] = useState<Open | null>(null);
@@ -54,6 +52,13 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
   const request = useRef(0);
   const showSkeleton = useDelayedVisible(state === "loading", 250);
   const slowWait = useSlowWait(state === "loading", 5000);
+
+  const moneyText = ({ amountInMinorUnits, currency }: Money) => billMoney(amountInMinorUnits, currency, locale);
+  const totals = (items: Money[], currency: Money["currency"]) =>
+    items.length ? items.map(moneyText).join(" + ") : billMoney(0, currency, locale);
+  const shortDate = (iso: string) => formatDayMonth(iso, locale);
+  const fullDate = (iso: string) => formatDate(iso, locale);
+  const statusLabel = (s: ShareStatus) => common.status[s];
 
   const load = useCallback(async () => {
     const mine = ++request.current;
@@ -92,7 +97,7 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
       setNotice(done);
       return true;
     } catch (err) {
-      const failed = splitError(err, fallback);
+      const failed = splitError(err, fallback, locale);
       if (failed.stale) stale(failed.message);
       else setError(failed.message);
       return false;
@@ -102,20 +107,20 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
   }
 
   const change = (share: SplitShare, status: ShareStatus) => {
-    const friend = share.name ?? "Removed friend";
-    const done = status === "paid" ? `${friend} marked as paid.` : status === "skipped" ? `${friend} skipped for this period.` : `${friend} is unpaid again.`;
-    void run(share.id, () => setShareStatus(bill.id, share.id, status), done, "Couldn’t update that share. Try again.");
+    const friend = share.name ?? t.removedFriend;
+    const done = status === "paid" ? t.markedPaid(friend) : status === "skipped" ? t.markedSkipped(friend) : t.markedUnpaid(friend);
+    void run(share.id, () => setShareStatus(bill.id, share.id, status), done, t.updateShareFailed);
   };
 
   if (state === "off") return null;
   if (state !== "ready" || !view) {
     return (
       <div className="pulse-card" aria-busy={state === "loading"}>
-        <h3 className="pulse-section-title">Split with friends</h3>
+        <h3 className="pulse-section-title">{t.title}</h3>
         {state === "error" ? (
-          <InlineRetryCard message="Couldn’t load how this bill is split." retrying={false} onRetry={() => { setState("loading"); void load(); }} />
+          <InlineRetryCard message={t.loadError} retrying={false} onRetry={() => { setState("loading"); void load(); }} />
         ) : showSkeleton ? (
-          <SectionRowsSkeleton rows={2} testId="split-skeleton" slowWait={slowWait} slowLabel="Still loading the split…" />
+          <SectionRowsSkeleton rows={2} testId="split-skeleton" slowWait={slowWait} slowLabel={t.stillLoading} />
         ) : null}
       </div>
     );
@@ -126,7 +131,7 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
   const canStart = view.amountToSplit !== null;
   const rule = sharingRule(bill);
   const showQr = (share: SplitShare) => {
-    const qr: Qr = { kind: "qr", shareId: share.id, friend: share.name ?? "Removed friend" };
+    const qr: Qr = { kind: "qr", shareId: share.id, friend: share.name ?? t.removedFriend };
     setNotice("");
     setError("");
     setOpen(promptPay.profile ? qr : { kind: "promptpay", then: qr });
@@ -134,39 +139,40 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
   const needsBaht = (collection: SplitCollection) => collection.currency !== "THB" && collection.thbAmountInMinorUnits === null;
 
   const row = (collection: SplitCollection, share: SplitShare, earlier: boolean) => {
-    const friend = share.name ?? "Removed friend";
-    const about = earlier ? `${friend}, ${date(collection.dueDate)}` : friend;
+    const friend = share.name ?? t.removedFriend;
+    const about = earlier ? `${friend}, ${shortDate(collection.dueDate)}` : friend;
     const waiting = disabled || busy !== null;
+    const sLabel = statusLabel(share.status);
     return (
       <li key={share.id} className="pulse-split-line" data-share={share.id}>
         <div>
           <strong>{friend}</strong>
           <small className="pulse-tabular">
-            {text(shareMoney(collection, share))}
-            {share.thbAmountInMinorUnits !== null && ` (${billMoney(share.amountInMinorUnits, collection.currency)})`}
-            {earlier && ` · from ${date(collection.dueDate, fullDay)}`}
+            {moneyText(shareMoney(collection, share))}
+            {share.thbAmountInMinorUnits !== null && ` (${billMoney(share.amountInMinorUnits, collection.currency, locale)})`}
+            {earlier && t.fromDate(fullDate(collection.dueDate))}
           </small>
         </div>
-        <span className={`pulse-badge ${STATUS[share.status].badge}`}>{STATUS[share.status].label}</span>
+        <span className={`pulse-badge ${STATUS_BADGE[share.status]}`}>{sLabel}</span>
         <div className="pulse-split-actions">
           {share.status === "unpaid" ? (
             <>
               {promptPay.available && share.name !== null && !needsBaht(collection) && (
-                <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-dark" disabled={waiting} aria-label={`Show QR for ${about}`} onClick={() => showQr(share)}>
+                <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-dark" disabled={waiting} aria-label={t.showQrAria(about)} onClick={() => showQr(share)}>
                   <QrCodeIcon size={15} aria-hidden="true" />
                   QR
                 </button>
               )}
-              <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={waiting} aria-label={`Mark ${about} as paid`} onClick={() => change(share, "paid")}>
-                <ActionLabel idle="Mark paid" busy="Saving…" isBusy={busy === share.id} />
+              <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={waiting} aria-label={t.markPaidAria(about)} onClick={() => change(share, "paid")}>
+                <ActionLabel idle={t.markPaidBtn} busy={common.actions.saving} isBusy={busy === share.id} />
               </button>
-              <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-ghost" disabled={waiting} aria-label={`Skip ${about}`} onClick={() => change(share, "skipped")}>
-                Skip
+              <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-ghost" disabled={waiting} aria-label={t.skipAria(about)} onClick={() => change(share, "skipped")}>
+                {common.actions.skip}
               </button>
             </>
           ) : (
-            <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={waiting} aria-label={`Undo ${STATUS[share.status].label.toLowerCase()} for ${about}`} onClick={() => change(share, "unpaid")}>
-              <ActionLabel idle="Undo" busy="Saving…" isBusy={busy === share.id} />
+            <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" disabled={waiting} aria-label={t.undoStatusAria(locale === "en" ? sLabel.toLowerCase() : sLabel, about)} onClick={() => change(share, "unpaid")}>
+              <ActionLabel idle={common.actions.undo} busy={common.actions.saving} isBusy={busy === share.id} />
             </button>
           )}
         </div>
@@ -182,10 +188,10 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
     const amount = parseMinorUnits(baht);
     if (!amount) {
       setNotice("");
-      setError("Enter the baht amount to collect.");
+      setError(t.enterBahtError);
       return;
     }
-    const ok = await run("thb", () => saveThbTotal(bill.id, current.id, amount), "Baht amount saved.", "Couldn’t save the baht amount. Try again.");
+    const ok = await run("thb", () => saveThbTotal(bill.id, current.id, amount), t.bahtSaved, t.bahtSaveFailed);
     if (ok) {
       setEditBaht(false);
       setBaht("");
@@ -196,13 +202,13 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
     <section className="pulse-card pulse-split" aria-labelledby="split-heading">
       <div className="pulse-section-head">
         <div>
-          <h3 id="split-heading" className="pulse-section-title">Split with friends</h3>
+          <h3 id="split-heading" className="pulse-section-title">{t.title}</h3>
           <p className="pulse-section-sub">
             {settings && view.active
-              ? `${settings.members.length + 1} people, ${settings.mode === "equal" ? "split equally" : "custom amounts"}`
+              ? t.peopleSplit(settings.members.length + 1, settings.mode === "equal")
               : view.collections.length
-                ? "Stopped. Past periods are kept."
-                : "Share the cost and keep track of who has paid you back."}
+                ? t.stoppedSub
+                : t.startSub}
           </p>
         </div>
         {(canStart || view.active) && (
@@ -213,20 +219,19 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
             onClick={() => { setNotice(""); setError(""); setOpen({ kind: "setup" }); }}
           >
             <UsersThreeIcon size={15} aria-hidden="true" />
-            {view.active ? "Edit split" : "Split this bill"}
+            {view.active ? t.editSplit : t.splitThisBill}
           </button>
         )}
       </div>
       {!canStart && !view.active && !view.collections.length && (
-        <p className="pulse-section-sub">Only an active bill with a billing date can be split.</p>
+        <p className="pulse-section-sub">{t.onlyActiveWithDate}</p>
       )}
 
       {notice && <p role="status" className="pulse-banner pulse-banner-notice">{notice}</p>}
       {error && <p role="alert" className="pulse-banner pulse-banner-alert">{error}</p>}
       {view.amountsNeedReview && view.active && (
         <p className="pulse-banner pulse-banner-alert">
-          The bill is now {billMoney(view.amountToSplit ?? 0, bill.currency)}, so your custom amounts no longer add up. Edit the split to
-          start the next period.
+          {t.amountsNeedReview(billMoney(view.amountToSplit ?? 0, bill.currency, locale))}
         </p>
       )}
 
@@ -234,60 +239,60 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
         <>
           <dl className="pulse-info-grid pulse-split-figures">
             <div className="pulse-info-cell">
-              <dt>Your share</dt>
-              <dd className="pulse-tabular">{text(yours)}</dd>
+              <dt>{t.yourShare}</dt>
+              <dd className="pulse-tabular">{moneyText(yours)}</dd>
             </div>
             <div className="pulse-info-cell">
-              <dt>Collected</dt>
+              <dt>{t.collected}</dt>
               <dd className="pulse-tabular">{totals(collected, yours.currency)}</dd>
             </div>
             <div className="pulse-info-cell">
-              <dt>Outstanding</dt>
+              <dt>{t.outstanding}</dt>
               <dd className="pulse-tabular">{totals(outstanding, yours.currency)}</dd>
             </div>
           </dl>
           <div>
             <h4 className="pulse-split-period">
-              <span>Charge on <time dateTime={current.dueDate}>{date(current.dueDate, fullDay)}</time></span>
+              <span>{t.chargeOnPrefix}<time dateTime={current.dueDate}>{fullDate(current.dueDate)}</time></span>
               <span className="pulse-tabular">
-                {billMoney(current.amountInMinorUnits, current.currency)}
-                {current.thbAmountInMinorUnits !== null && ` · ${billMoney(current.thbAmountInMinorUnits, "THB")}`}
+                {billMoney(current.amountInMinorUnits, current.currency, locale)}
+                {current.thbAmountInMinorUnits !== null && ` · ${billMoney(current.thbAmountInMinorUnits, "THB", locale)}`}
               </span>
             </h4>
             {current.currency !== "THB" && (
               needsBaht(current) || editBaht ? (
                 <form className="pulse-split-baht" onSubmit={(event) => void saveBaht(event)} noValidate>
                   <label className="pulse-field">
-                    <span>Baht amount to collect for the whole bill</span>
+                    <span>{t.bahtLabel}</span>
                     <input className="pulse-input" name="thbAmount" inputMode="decimal" autoComplete="off" placeholder="0.00" value={baht} onChange={(event) => setBaht(event.target.value)} />
                     <small className="pulse-field-hint">
-                      PromptPay is in baht only. WhatSubb doesn’t convert money, so enter what you were charged.
+                      {t.bahtHint}
                     </small>
                   </label>
                   <button type="submit" className="pulse-btn pulse-btn-sm pulse-btn-dark" disabled={disabled || busy !== null}>
-                    <ActionLabel idle="Save amount" busy="Saving…" isBusy={busy === "thb"} />
+                    <ActionLabel idle={t.saveAmount} busy={common.actions.saving} isBusy={busy === "thb"} />
                   </button>
                 </form>
               ) : (
                 <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-ghost" onClick={() => setEditBaht(true)}>
-                  Change baht amount
+                  {t.changeBahtAmount}
                 </button>
               )
             )}
             {view.canUpdateCurrent && (
               <div className="pulse-banner pulse-banner-notice pulse-split-update">
-                <span>The bill or the split changed. This period still has its original amounts.</span>
+                <span>{t.periodChangedBanner}</span>
                 <button
                   type="button"
                   className="pulse-btn pulse-btn-sm pulse-btn-surface"
                   disabled={disabled || busy !== null}
-                  onClick={() => void run("update", () => updateCurrentPeriod(bill.id, current.id), "This period was updated. Shares already paid stay the same.", "Couldn’t update this period. Try again.")}
+                  onClick={() => void run("update", () => updateCurrentPeriod(bill.id, current.id), t.periodUpdatedNotice, t.periodUpdateFailed)}
                 >
-                  <ActionLabel idle="Update this period" busy="Updating…" isBusy={busy === "update"} />
+                  <ActionLabel idle={t.updateThisPeriod} busy={t.updating} isBusy={busy === "update"} />
                 </button>
               </div>
             )}
-            <ul className="pulse-split-list" aria-label="Shares this period">
+            <ul className="pulse-split-list" aria-label={t.sharesThisPeriodAria}>
               {current.shares.map((share) => row(current, share, false))}
             </ul>
           </div>
@@ -297,11 +302,11 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
       {carried.length > 0 && (
         <div>
           <h4 className="pulse-split-period">
-            <span>Carried from earlier periods</span>
+            <span>{t.carriedHeading}</span>
             <span className="pulse-tabular">{totals(carriedTotal, "THB")}</span>
           </h4>
-          <p className="pulse-field-hint">Still unpaid. Counted in Outstanding, but not added to the shares above.</p>
-          <ul className="pulse-split-list" aria-label="Unpaid shares from earlier periods">
+          <p className="pulse-field-hint">{t.carriedHint}</p>
+          <ul className="pulse-split-list" aria-label={t.carriedAria}>
             {carried.map(({ collection, share }) => row(collection, share, true))}
           </ul>
         </div>
@@ -309,14 +314,14 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
 
       {settled.length > 0 && (
         <details className="pulse-split-past">
-          <summary>Past periods</summary>
+          <summary>{t.pastPeriods}</summary>
           {settled.map((collection) => (
             <div key={collection.id}>
               <h4 className="pulse-split-period">
-                <span>{date(collection.dueDate, fullDay)}</span>
-                <span className="pulse-tabular">{billMoney(collection.amountInMinorUnits, collection.currency)}</span>
+                <span>{fullDate(collection.dueDate)}</span>
+                <span className="pulse-tabular">{billMoney(collection.amountInMinorUnits, collection.currency, locale)}</span>
               </h4>
-              <ul className="pulse-split-list" aria-label={`Settled shares for ${date(collection.dueDate, fullDay)}`}>
+              <ul className="pulse-split-list" aria-label={t.settledAria(fullDate(collection.dueDate))}>
                 {collection.shares.filter((share) => share.status !== "unpaid").map((share) => row(collection, share, true))}
               </ul>
             </div>
@@ -326,24 +331,24 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
 
       {view.active && view.next && !view.amountsNeedReview && (
         <p className="pulse-section-sub">
-          {current ? "Next period" : "Collecting"} starts {date(view.next.createsOn, fullDay)} for the charge on {date(view.next.dueDate, fullDay)}.
+          {t.nextStartsLine(Boolean(current), fullDate(view.next.createsOn), fullDate(view.next.dueDate))}
         </p>
       )}
       {(view.active || current) && (
         promptPay.available ? (
           <div className="pulse-split-line pulse-split-pay">
             <div>
-              <strong>PromptPay</strong>
-              <small className="pulse-tabular">{promptPay.profile ? `${promptPay.profile.masked} · ${promptPay.profile.displayName}` : "Add your number to make QR codes."}</small>
+              <strong>{t.promptPayHeading}</strong>
+              <small className="pulse-tabular">{promptPay.profile ? `${promptPay.profile.masked} · ${promptPay.profile.displayName}` : t.promptPayEmptyHint}</small>
             </div>
             <div className="pulse-split-actions">
-              <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" aria-label={promptPay.profile ? "Change PromptPay" : "Add PromptPay"} onClick={() => setOpen({ kind: "promptpay", then: null })}>
-                {promptPay.profile ? "Change" : "Add"}
+              <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" aria-label={promptPay.profile ? t.changePromptPayAria : t.addPromptPayAria} onClick={() => setOpen({ kind: "promptpay", then: null })}>
+                {promptPay.profile ? t.changeBtn : common.actions.add}
               </button>
             </div>
           </div>
         ) : (
-          <p className="pulse-section-sub">QR codes aren’t available right now. You can still track who has paid.</p>
+          <p className="pulse-section-sub">{t.qrUnavailable}</p>
         )
       )}
       <p className="pulse-split-rule">
@@ -353,13 +358,13 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
             <a href={rule.url} target="_blank" rel="noopener noreferrer">
               {rule.source}
               <ArrowSquareOutIcon size={12} aria-hidden="true" />
-              <span className="sr"> (opens in a new tab)</span>
+              <span className="sr">{t.opensNewTabSr}</span>
             </a>
           </>
         ) : (
-          "Some services limit who can share a plan. Check the provider’s terms."
+          t.defaultTermsNote
         )}
-        {(view.active || current) && " WhatSubb only records who has paid. It doesn’t hold or check any money."}
+        {(view.active || current) && t.recordsOnlyNote}
       </p>
 
       {open?.kind === "setup" && (
@@ -383,7 +388,7 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
             setView((now) => now && { ...now, promptPay: next });
             // Go on to the QR the owner asked for before the number was saved.
             if (open.then) setOpen(open.then);
-            else setNotice("PromptPay saved.");
+            else setNotice(t.promptPaySaved);
           }}
         />
       )}

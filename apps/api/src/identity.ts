@@ -15,6 +15,7 @@ import {
   HttpException,
   Inject,
   Injectable,
+  OnApplicationShutdown,
   Patch,
   Post,
   Query,
@@ -25,6 +26,7 @@ import {
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import type { PoolClient } from "pg";
+import { isLocale, type Locale } from "../../../lib/i18n";
 import { recordDeletionAudit } from "./audit";
 import {
   dummyVerifyPassword,
@@ -226,6 +228,7 @@ export interface AccountInfo {
   emailVerified: boolean;
   timezone: string;
   remindersEnabled: boolean;
+  locale: Locale | null;
 }
 
 function formatAccount(row: {
@@ -235,6 +238,7 @@ function formatAccount(row: {
   email_verified: boolean;
   timezone: string;
   reminders_enabled: boolean;
+  locale?: string | null;
 }): AccountInfo {
   return {
     id: row.id,
@@ -243,12 +247,35 @@ function formatAccount(row: {
     emailVerified: Boolean(row.email_verified),
     timezone: row.timezone,
     remindersEnabled: Boolean(row.reminders_enabled),
+    locale: isLocale(row.locale) ? row.locale : null,
   };
 }
 
 @Injectable()
-export class Identity {
+export class Identity implements OnApplicationShutdown {
+  private readonly pendingDeliveries = new Set<Promise<unknown>>();
+
   constructor(@Inject(API_OPTIONS) private readonly options: ApiOptions) {}
+
+  async onApplicationShutdown(): Promise<void> {
+    if (this.pendingDeliveries.size === 0) return;
+    await Promise.allSettled([...this.pendingDeliveries]);
+  }
+
+  private scheduleDeliverCode(
+    codeId: string,
+    email: string,
+    code: string,
+    purpose: CodePurpose,
+    locale?: Locale,
+  ): void {
+    const task = this.deliverCode(codeId, email, code, purpose, locale).finally(
+      () => {
+        this.pendingDeliveries.delete(task);
+      },
+    );
+    this.pendingDeliveries.add(task);
+  }
 
   now(): Date {
     return this.options.now ? this.options.now() : new Date();
@@ -291,9 +318,10 @@ export class Identity {
     email: string,
     code: string,
     purpose: CodePurpose,
+    locale?: Locale,
   ): Promise<boolean> {
     try {
-      await this.options.sendCode(email, code, purpose);
+      await this.options.sendCode(email, code, purpose, locale);
       return true;
     } catch (error) {
       console.error(
@@ -327,6 +355,7 @@ export class Identity {
     email: string,
     password: string,
     ip: string,
+    locale?: Locale,
   ): Promise<string> {
     const now = this.now();
     const passwordHash = await hashPassword(password);
@@ -340,8 +369,8 @@ export class Identity {
       if (!(await withinLimit(db, "signup:email:" + email, 5, now))) {
         throw new HttpException("Too many requests", 429);
       }
-      const existing = await db.query<{ email_verified: boolean }>(
-        "SELECT email_verified FROM accounts WHERE lower(email) = $1",
+      const existing = await db.query<{ email_verified: boolean; locale: string | null }>(
+        "SELECT email_verified, locale FROM accounts WHERE lower(email) = $1",
         [email],
       );
       if (existing.rows[0]?.email_verified) {
@@ -349,18 +378,25 @@ export class Identity {
       }
       if (!existing.rowCount) {
         await db.query(
-          `INSERT INTO accounts (email, display_name, password_hash, email_verified, consent_accepted_at)
-           VALUES ($1, $2, $3, false, $4)`,
-          [email, name, passwordHash, now],
+          `INSERT INTO accounts (email, display_name, password_hash, email_verified, consent_accepted_at, locale)
+           VALUES ($1, $2, $3, false, $4, $5)`,
+          [email, name, passwordHash, now, locale ?? null],
+        );
+      } else if (locale) {
+        await db.query(
+          "UPDATE accounts SET locale = $2 WHERE lower(email) = $1 AND NOT email_verified",
+          [email, locale],
         );
       }
-      return this.issueCode(db, email, "verify_email", now, {
+      const resolvedLocale = locale ?? (isLocale(existing.rows[0]?.locale) ? existing.rows[0].locale : undefined);
+      const code = await this.issueCode(db, email, "verify_email", now, {
         passwordHash,
         displayName: name,
       });
+      return { ...code, locale: resolvedLocale };
     });
     if (!issued) return newPendingCookie(now);
-    void this.deliverCode(issued.id, email, issued.code, "verify_email");
+    this.scheduleDeliverCode(issued.id, email, issued.code, "verify_email", issued.locale);
     return issued.pendingToken!;
   }
 
@@ -368,6 +404,7 @@ export class Identity {
     email: string,
     rawPendingCookie: string | null,
     ip: string,
+    requestedLocale?: Locale,
   ): Promise<string> {
     const now = this.now();
     const pendingCookie = requirePendingCookie(rawPendingCookie, now);
@@ -380,11 +417,12 @@ export class Identity {
         throw new HttpException("Too many requests", 429);
       }
       const code = sixDigitCode();
-      const refreshed = await db.query<{ id: string }>(
-        `UPDATE auth_codes SET code_hash = $3, expires_at = $4, pending_token_digest = $5
-         WHERE pending_token_digest = $2 AND lower(email) = $1 AND purpose = 'verify_email'
-           AND EXISTS (SELECT 1 FROM accounts WHERE lower(email) = $1 AND NOT email_verified)
-         RETURNING id`,
+      const refreshed = await db.query<{ id: string; locale: string | null }>(
+        `UPDATE auth_codes c SET code_hash = $3, expires_at = $4, pending_token_digest = $5
+         FROM accounts a
+         WHERE c.pending_token_digest = $2 AND lower(c.email) = $1 AND c.purpose = 'verify_email'
+           AND lower(a.email) = $1 AND NOT a.email_verified
+         RETURNING c.id, a.locale`,
         [
           email,
           digest(pendingCookie),
@@ -393,10 +431,13 @@ export class Identity {
           digest(nextPendingCookie),
         ],
       );
-      return refreshed.rowCount ? { id: refreshed.rows[0].id, code } : null;
+      if (!refreshed.rowCount) return null;
+      const stored = refreshed.rows[0].locale;
+      const locale = requestedLocale ?? (isLocale(stored) ? stored : undefined);
+      return { id: refreshed.rows[0].id, code, locale };
     });
     if (issued) {
-      void this.deliverCode(issued.id, email, issued.code, "verify_email");
+      this.scheduleDeliverCode(issued.id, email, issued.code, "verify_email", issued.locale);
     }
     return nextPendingCookie;
   }
@@ -464,8 +505,9 @@ export class Identity {
       password_hash: string | null;
       display_name: string | null;
       email_verified: boolean;
+      locale: string | null;
     }>(
-      "SELECT id, password_hash, display_name, email_verified FROM accounts WHERE lower(email) = $1",
+      "SELECT id, password_hash, display_name, email_verified, locale FROM accounts WHERE lower(email) = $1",
       [email],
     );
     const account = lookup.rows[0];
@@ -500,7 +542,8 @@ export class Identity {
         }
         return this.issueCode(db, email, "verify_email", now, pending);
       });
-      if (!(await this.deliverCode(issued.id, email, issued.code, "verify_email"))) {
+      const accountLocale = isLocale(account.locale) ? account.locale : undefined;
+      if (!(await this.deliverCode(issued.id, email, issued.code, "verify_email", accountLocale))) {
         throw new ServiceUnavailableException();
       }
       return { pendingToken: issued.pendingToken! };
@@ -536,7 +579,7 @@ export class Identity {
       : null;
   }
 
-  async forgotPassword(email: string, ip: string) {
+  async forgotPassword(email: string, ip: string, requestedLocale?: Locale) {
     const now = this.now();
     const issued = await transaction(this.options.pool, async (db) => {
       if (!(await withinLimit(db, "code:source:" + ip, 30, now))) {
@@ -545,15 +588,18 @@ export class Identity {
       if (!(await withinLimit(db, "code:email:" + email, 5, now))) {
         throw new HttpException("Too many requests", 429);
       }
-      const existing = await db.query(
-        "SELECT id FROM accounts WHERE lower(email) = $1",
+      const existing = await db.query<{ id: string; locale: string | null }>(
+        "SELECT id, locale FROM accounts WHERE lower(email) = $1",
         [email],
       );
       if (!existing.rowCount) return null;
-      return this.issueCode(db, email, "reset_password", now);
+      const stored = existing.rows[0].locale;
+      const locale = isLocale(stored) ? stored : requestedLocale;
+      const code = await this.issueCode(db, email, "reset_password", now);
+      return { ...code, locale };
     });
     if (issued) {
-      void this.deliverCode(issued.id, email, issued.code, "reset_password");
+      this.scheduleDeliverCode(issued.id, email, issued.code, "reset_password", issued.locale);
     }
   }
 
@@ -759,8 +805,9 @@ export class Identity {
       email_verified: boolean;
       timezone: string;
       reminders_enabled: boolean;
+      locale: string | null;
     }>(
-      `SELECT a.id, a.email, a.display_name, a.email_verified, a.timezone, a.reminders_enabled
+      `SELECT a.id, a.email, a.display_name, a.email_verified, a.timezone, a.reminders_enabled, a.locale
        FROM accounts a JOIN sessions s ON s.account_id = a.id
        WHERE s.digest = $1 AND s.expires_at > $2`,
       [sessionHash(req), now],
@@ -788,7 +835,8 @@ export class Identity {
         "DELETE FROM subscriptions WHERE account_id = $1",
         [accountId],
       );
-      // Vehicles and spaces go after their bills, which point at them.
+      // Payment methods, vehicles and spaces go after their bills, which point at them.
+      await db.query("DELETE FROM payment_methods WHERE account_id = $1", [accountId]);
       await db.query("DELETE FROM vehicles WHERE account_id = $1", [accountId]);
       await db.query("DELETE FROM bill_spaces WHERE account_id = $1", [accountId]);
       // Splits, friends' names and shares went with their bills; the PromptPay number is the account's.
@@ -912,21 +960,26 @@ export class IdentityController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { name, email, password, consent } = fields(input, [
+    const { name, email, password, consent, locale } = fields(input, [
       "name",
       "email",
       "password",
       "consent",
+      "locale",
     ]);
     const cleanName = normalizeName(name);
     const cleanEmail = normalizeEmail(email);
     const cleanPassword = validateNewPassword(password);
     if (consent !== true) throw new BadRequestException("Consent required");
+    if (locale !== undefined && !isLocale(locale)) {
+      throw new BadRequestException("Invalid locale");
+    }
     const pendingToken = await this.identity.signup(
       cleanName,
       cleanEmail,
       cleanPassword,
       clientIp(req),
+      isLocale(locale) ? locale : undefined,
     );
     this.setPendingCookie(res, pendingToken);
     return { accepted: true };
@@ -961,12 +1014,16 @@ export class IdentityController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { email } = fields(input, ["email"]);
+    const { email, locale } = fields(input, ["email", "locale"]);
     const cleanEmail = normalizeEmail(email);
+    if (locale !== undefined && !isLocale(locale)) {
+      throw new BadRequestException("Invalid locale");
+    }
     const pendingCookie = await this.identity.resendVerification(
       cleanEmail,
       readCookie(req, pendingCookieName),
       clientIp(req),
+      isLocale(locale) ? locale : undefined,
     );
     this.setPendingCookie(res, pendingCookie);
     return { accepted: true };
@@ -1000,9 +1057,16 @@ export class IdentityController {
   @Post("auth/forgot-password")
   @HttpCode(202)
   async forgotPassword(@Body() input: unknown, @Req() req: Request) {
-    const { email } = fields(input, ["email"]);
+    const { email, locale } = fields(input, ["email", "locale"]);
     const cleanEmail = normalizeEmail(email);
-    await this.identity.forgotPassword(cleanEmail, clientIp(req));
+    if (locale !== undefined && !isLocale(locale)) {
+      throw new BadRequestException("Invalid locale");
+    }
+    await this.identity.forgotPassword(
+      cleanEmail,
+      clientIp(req),
+      isLocale(locale) ? locale : undefined,
+    );
     return { accepted: true };
   }
 
@@ -1140,7 +1204,7 @@ export class IdentityController {
   @Patch("me")
   async updateMe(@Req() req: Request, @Body() input: unknown) {
     const account = await this.identity.account(req);
-    const body = fields(input, ["timezone", "remindersEnabled"]);
+    const body = fields(input, ["timezone", "remindersEnabled", "locale"]);
     if (!Object.keys(body).length) throw new BadRequestException("Empty patch");
 
     let nextTimezone = account.timezone;
@@ -1167,6 +1231,18 @@ export class IdentityController {
       nextRemindersEnabled = body.remindersEnabled;
     }
 
+    let nextLocale: Locale | null = account.locale;
+    if (body.locale !== undefined) {
+      if (!isLocale(body.locale)) {
+        throw new BadRequestException("Invalid locale");
+      }
+      nextLocale = body.locale;
+    }
+
+    const reminderSettingsChanged =
+      nextTimezone !== account.timezone ||
+      nextRemindersEnabled !== account.remindersEnabled;
+
     const now = this.identity.now();
     const updatedRow = await transaction(this.options.pool, async (db) => {
       const updated = await db.query<{
@@ -1176,14 +1252,17 @@ export class IdentityController {
         email_verified: boolean;
         timezone: string;
         reminders_enabled: boolean;
+        locale: string | null;
       }>(
         `UPDATE accounts
-         SET timezone = $1, reminders_enabled = $2
-         WHERE id = $3
-         RETURNING id, email, display_name, email_verified, timezone, reminders_enabled`,
-        [nextTimezone, nextRemindersEnabled, account.id],
+         SET timezone = $1, reminders_enabled = $2, locale = $3
+         WHERE id = $4
+         RETURNING id, email, display_name, email_verified, timezone, reminders_enabled, locale`,
+        [nextTimezone, nextRemindersEnabled, nextLocale, account.id],
       );
-      await syncAccountReminders(db, account.id, now);
+      if (reminderSettingsChanged) {
+        await syncAccountReminders(db, account.id, now);
+      }
       return updated.rows[0];
     });
     return formatAccount(updatedRow);

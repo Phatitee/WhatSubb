@@ -9,6 +9,7 @@ import {
   type BillingCycle,
   type CustomDueDate,
 } from "../../../lib/cycles";
+import { isLocale } from "../../../lib/i18n";
 import { formatReminderEmail, formatSplitReminderEmail, type SendEmail } from "./mail";
 import { transaction } from "./shared";
 
@@ -540,6 +541,7 @@ export async function processDueReminders(
     const state = await pool.query<{
       email: string;
       timezone: string;
+      locale: string | null;
       account_reminders_enabled: boolean;
       name: string;
       amount_in_minor_units: number;
@@ -556,6 +558,7 @@ export async function processDueReminders(
     }>(
       `SELECT a.email,
               a.timezone,
+              a.locale,
               a.reminders_enabled AS account_reminders_enabled,
               s.name,
               s.amount_in_minor_units::float8 AS amount_in_minor_units,
@@ -664,6 +667,7 @@ export async function processDueReminders(
 
     let messageId: string | null;
     try {
+      const accountLocale = isLocale(row.locale) ? row.locale : undefined;
       const result = await sendEmail(
         job.target_kind === "split_unpaid" && unpaid
           ? formatSplitReminderEmail({
@@ -675,6 +679,7 @@ export async function processDueReminders(
               currency: unpaid.currency,
               origin,
               idempotencyKey: job.idempotency_key,
+              locale: accountLocale,
             })
           : formatReminderEmail({
               to: row.email,
@@ -685,6 +690,7 @@ export async function processDueReminders(
               targetKind: job.target_kind === "trial_end" ? "trial_end" : "due_date",
               origin,
               idempotencyKey: job.idempotency_key,
+              locale: accountLocale,
             }),
       );
       messageId = result?.messageId ?? null;

@@ -5,14 +5,16 @@ import { BookmarkSimpleIcon, EyeSlashIcon, InfoIcon, SlidersHorizontalIcon } fro
 import { isActiveBill } from "../lib/bills";
 import { FEED_FILTERS, FEED_TABS, type FeedFilter, type FeedTab } from "../lib/feed";
 import { feedApi } from "../lib/feed-api";
-import type { FeedItem, FeedPage } from "../lib/feed-view";
+import { isEnglishSourceText, type FeedItem, type FeedPage } from "../lib/feed-view";
 import { expireCachedFeed, getCachedFeedList, setCachedFeedList } from "../lib/session-cache";
 import { ApiError } from "../lib/tracker-api";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
+import { feedCatalog } from "../lib/i18n/messages/feed";
 import { useAddFlow } from "./add-flow-context";
 import { useRegisterAppHeader } from "./app-shell";
 import { BillLogo, billMoney } from "./bill-dashboard";
 import { FeedDetailView } from "./feed-detail";
-import { ACTION_LABEL, FeedBadges, itemDate, lastChecked } from "./feed-parts";
+import { FeedBadges, itemDate, lastChecked } from "./feed-parts";
 import { FeedScenarioView } from "./feed-scenario";
 import { FeedSettingsView } from "./feed-settings";
 import { InlineRetryCard, SectionRowsSkeleton, useDelayedVisible, useSlowWait } from "./loading-ui";
@@ -20,8 +22,6 @@ import { useSignedInPage } from "./use-bill-mutations";
 
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
-const TAB_LABEL: Record<FeedTab, string> = { for_you: "For You", explore: "Explore", saved: "Saved" };
-const FILTER_LABEL: Record<FeedFilter, string> = { all: "All", deals: "Deals", news: "News", insights: "Insights", tips: "Tips" };
 const FRESH_FOR = 60_000;
 const PAGE_SIZE = 20;
 
@@ -58,6 +58,7 @@ function addressFor(tab: FeedTab, filter: FeedFilter, screen: FeedScreen): strin
 }
 
 export function FeedPageView() {
+  const t = useCatalog(feedCatalog).page;
   const page = useSignedInPage("trigger");
   const { account, mode, bills, billsLoading, billsError, busy, stale, notice, error, formOpen, openForm, logout, loadAll, addButton } = page;
   const params = useSearchParams();
@@ -104,14 +105,14 @@ export function FeedPageView() {
   if (mode === "loading") {
     return (
       <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
-        {showAuthChecking && <p role="status" className="pulse-loading-card">Checking your account…</p>}
+        {showAuthChecking && <p role="status" className="pulse-loading-card">{t.checkingAccount}</p>}
       </main>
     );
   }
   if (mode === "error" || !account) {
     return (
       <main id="main" className="pulse-main" tabIndex={-1}>
-        <InlineRetryCard message="Couldn’t check your account." onRetry={() => void loadAll()} />
+        <InlineRetryCard message={t.checkAccountError} onRetry={() => void loadAll()} />
       </main>
     );
   }
@@ -184,7 +185,11 @@ function FeedList({
   onOpen: (screen: FeedScreen, from?: string) => void;
   onExpired: () => void;
 }) {
-  const key = `${tab}|${filter}`;
+  const { locale } = useLocale();
+  const ft = useCatalog(feedCatalog);
+  const t = ft.page;
+  const common = useMessages();
+  const key = `${tab}|${filter}|${locale}`;
   const [lists, setLists] = useState<Record<string, FeedPage | undefined>>({});
   const [loading, setLoading] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -285,7 +290,7 @@ function FeedList({
       const seen = new Set(page.items.map((i) => i.id));
       store(key, { ...next, items: [...page.items, ...next.items.filter((i) => !seen.has(i.id))] }, Date.now());
     } catch {
-      setMessage("Couldn’t load more. Try again.");
+      setMessage(t.loadMoreFailed);
     } finally {
       setMoreBusy(false);
     }
@@ -307,13 +312,13 @@ function FeedList({
   async function toggleSaved(item: FeedItem) {
     const on = !item.saved;
     patch(item.id, { saved: on });
-    setMessage(on ? "Saved. Find it in the Saved tab." : "Removed from Saved.");
+    setMessage(on ? t.savedNotice : t.removedSavedNotice);
     try {
       await feedApi.setSaved(item.id, on);
       settle();
     } catch {
       patch(item.id, { saved: !on });
-      setMessage(on ? "Couldn’t save this card. Try again." : "Couldn’t remove this card. Try again.");
+      setMessage(on ? t.saveCardFailed : t.removeCardFailed);
     }
   }
 
@@ -332,35 +337,36 @@ function FeedList({
       patch(item.id, { hidden: on });
     } catch {
       mark(!on);
-      setMessage(on ? "Couldn’t hide this card. Try again." : "Couldn’t bring this card back. Try again.");
+      setMessage(on ? t.hideCardFailed : t.unhideCardFailed);
     }
   }
 
   const items = page?.items ?? [];
   const savings = tab === "for_you" && filter === "all" ? page?.estimatedSavings : null;
-  const checked = page?.lastCheckedAt ? `Sources last checked ${lastChecked(page.lastCheckedAt)}.` : "Sources have not been checked yet.";
+  const checked = page?.lastCheckedAt ? t.sourcesChecked(lastChecked(page.lastCheckedAt, locale)) : t.sourcesNotChecked;
+  const filterName = locale === "en" ? ft.filters[filter].toLowerCase() : ft.filters[filter];
 
   return (
     <div className="pulse-feed-list" hidden={!active} aria-busy={loading === key}>
       <div className="pulse-page-head pulse-feed-head">
-        <h1>Feed</h1>
+        <h1>{t.title}</h1>
         <button type="button" id="feed-settings-open" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={() => onOpen({ kind: "settings" }, "feed-settings-open")}>
           <SlidersHorizontalIcon size={17} weight="bold" aria-hidden="true" />
-          Feed settings
+          {t.feedSettings}
         </button>
       </div>
 
-      <div className="pulse-feed-tabs" role="group" aria-label="Feed view">
+      <div className="pulse-feed-tabs" role="group" aria-label={t.feedViewAria}>
         {FEED_TABS.map((name) => (
           <button key={name} type="button" aria-pressed={name === tab} onClick={() => choose(name, filter)}>
-            {TAB_LABEL[name]}
+            {ft.tabs[name]}
           </button>
         ))}
       </div>
-      <div className="pulse-chip-scroll pulse-feed-filters" role="group" aria-label="Show">
+      <div className="pulse-chip-scroll pulse-feed-filters" role="group" aria-label={t.showAria}>
         {FEED_FILTERS.map((name) => (
           <button key={name} type="button" className="pulse-filter-chip" aria-pressed={name === filter} onClick={() => choose(tab, name)}>
-            {FILTER_LABEL[name]}
+            {ft.filters[name]}
           </button>
         ))}
       </div>
@@ -369,41 +375,40 @@ function FeedList({
 
       {failed === key && (
         <InlineRetryCard
-          message={page ? "Couldn’t refresh Feed. These are the cards you had before." : "Couldn’t load Feed. Your bills are not affected."}
+          message={page ? t.refreshError : t.loadError}
           retrying={loading === key}
           onRetry={() => void load()}
         />
       )}
-      {!page && failed !== key && <p role="status" className="sr">Loading price changes, news and offers for you…</p>}
+      {!page && failed !== key && <p role="status" className="sr">{t.loadingSr}</p>}
       {!page && failed !== key && showSkeleton && (
-        <SectionRowsSkeleton rows={3} testId="feed-skeleton" slowWait={slow} slowLabel="Still loading Feed. This is taking longer than usual." />
+        <SectionRowsSkeleton rows={3} testId="feed-skeleton" slowWait={slow} slowLabel={t.slowLoading} />
       )}
 
       {page && (
         <>
           {page.stale && tab !== "saved" && (
-            <p className="pulse-feed-note" data-tone="warn">Some sources could not be refreshed, so a card may be out of date. {checked}</p>
+            <p className="pulse-feed-note" data-tone="warn">{t.staleNote(checked)}</p>
           )}
           {!page.market.covered && tab !== "saved" && (
-            <p className="pulse-feed-note">Feed does not cover {page.market.name} yet. You can choose another country in Feed settings.</p>
+            <p className="pulse-feed-note">{t.marketUncovered(page.market.name)}</p>
           )}
           {tab === "for_you" && page.fallback === "no_bills" && (
             <div className="pulse-feed-note">
-              <p>{hasBills ? "Your bills are paused or closed, so these are public updates." : "These are public updates. Add a bill to see what changes for you."}</p>
+              <p>{hasBills ? t.pausedFallback : t.noBillsFallback}</p>
               <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={(e) => addFlow?.openChooser(e.currentTarget)}>
-                Add bill
+                {common.nav.addBill}
               </button>
             </div>
           )}
           {tab === "for_you" && page.fallback === "no_matches" && (
-            <p className="pulse-feed-note">Nothing new for your bills right now. {checked} These are public updates.</p>
+            <p className="pulse-feed-note">{t.noMatchesFallback(checked)}</p>
           )}
           {savings && (
             <p className="pulse-feed-savings">
-              <strong className="pulse-tabular">{billMoney(savings.next12Months, savings.currency)}</strong>{" "}
+              <strong className="pulse-tabular">{billMoney(savings.next12Months, savings.currency, locale)}</strong>{" "}
               <span>
-                estimated less over the next 12 months if you {savings.itemIds.length === 1 ? "took the offer below that fits you" : `took ${savings.itemIds.length} offers below that fit together`}.
-                Nothing is saved until you change a plan yourself.
+                {savings.itemIds.length === 1 ? t.savingsSingle : t.savingsMulti(savings.itemIds.length)}
               </span>
             </p>
           )}
@@ -435,15 +440,15 @@ function FeedList({
             <div className="pulse-card pulse-feed-empty">
               <p>
                 {tab === "saved"
-                  ? filter === "all" ? "Nothing saved yet. Tap Save on a card to keep it here." : `You have no saved ${FILTER_LABEL[filter].toLowerCase()}.`
-                  : filter === "all" ? `Nothing to show right now. ${checked}` : `No ${FILTER_LABEL[filter].toLowerCase()} right now. ${checked}`}
+                  ? filter === "all" ? t.emptySavedAll : t.emptySavedFilter(filterName)
+                  : filter === "all" ? t.emptyAll(checked) : t.emptyFilter(filterName, checked)}
               </p>
             </div>
           )}
 
           {page.nextCursor && (
             <button type="button" className="pulse-btn pulse-btn-surface pulse-feed-more" disabled={moreBusy} onClick={() => void loadMore()}>
-              {moreBusy ? "Loading…" : "Show more"}
+              {moreBusy ? common.actions.loading : t.showMore}
             </button>
           )}
           {items.length > 0 && tab !== "saved" && page.fallback !== "no_matches" && !page.stale && <p className="pulse-feed-foot">{checked}</p>}
@@ -454,13 +459,15 @@ function FeedList({
 }
 
 function HiddenCard({ item, onUndo }: { item: FeedItem; onUndo: () => void }) {
+  const t = useCatalog(feedCatalog).page;
+  const common = useMessages();
   const undo = useRef<HTMLButtonElement>(null);
   // The button that was pressed is gone, so focus goes to the one that reverses it.
   useIsomorphicLayoutEffect(() => undo.current?.focus({ preventScroll: true }), []);
   return (
     <div className="pulse-feed-hidden" role="status">
-      <span>Hidden: {item.headline}</span>
-      <button ref={undo} type="button" className="pulse-section-link" onClick={onUndo}>Undo</button>
+      <span>{t.hiddenPrefix}{item.headline}</span>
+      <button ref={undo} type="button" className="pulse-section-link" onClick={onUndo}>{common.actions.undo}</button>
     </div>
   );
 }
@@ -474,9 +481,18 @@ function FeedCard({
   onSave: () => void;
   onHide: (() => void) | null;
 }) {
+  const { locale } = useLocale();
+  const ft = useCatalog(feedCatalog);
+  const t = ft.page;
+  const common = useMessages();
   const [whyOpen, setWhyOpen] = useState(false);
-  const date = itemDate(item);
+  const date = itemDate(item, locale);
   const title = `feed-${item.id}`;
+  const showEnglishSourceLabel =
+    locale === "th" &&
+    item.type !== "bill_increase" &&
+    item.type !== "what_if" &&
+    isEnglishSourceText(item.headline, item.summary);
   return (
     <article className="pulse-card pulse-feed-card" aria-labelledby={title}>
       <div className="pulse-feed-card-top">
@@ -486,30 +502,33 @@ function FeedCard({
           <FeedBadges item={item} />
         </div>
       </div>
+      {showEnglishSourceLabel && (
+        <p className="pulse-feed-source-lang">{ft.badges.englishOriginal}</p>
+      )}
       <h2 id={title}>{item.headline}</h2>
       <p className="pulse-feed-summary">{item.summary}</p>
       {item.conditions.length > 0 && <p className="pulse-feed-conditions">{item.conditions.join(" · ")}</p>}
       {date && <p className="pulse-feed-date">{date}</p>}
       <div className="pulse-feed-actions">
         <button type="button" id={`open-${item.id}`} className="pulse-btn pulse-btn-accent" aria-describedby={title} onClick={onOpen}>
-          {ACTION_LABEL[item.type]}
+          {ft.actions[item.type]}
         </button>
-        <button type="button" className="pulse-feed-tool" aria-pressed={item.saved} aria-label={`Save: ${item.headline}`} onClick={onSave}>
+        <button type="button" className="pulse-feed-tool" aria-pressed={item.saved} aria-label={t.saveCardAria(item.headline)} onClick={onSave}>
           <BookmarkSimpleIcon size={19} weight={item.saved ? "fill" : "regular"} aria-hidden="true" />
-          {item.saved ? "Saved" : "Save"}
+          {item.saved ? t.savedLabel : common.actions.save}
         </button>
         {onHide && (
-          <button type="button" className="pulse-feed-tool" aria-label={`Hide: ${item.headline}`} onClick={onHide}>
+          <button type="button" className="pulse-feed-tool" aria-label={t.hideCardAria(item.headline)} onClick={onHide}>
             <EyeSlashIcon size={19} aria-hidden="true" />
-            Hide
+            {t.hideLabel}
           </button>
         )}
       </div>
       <button type="button" className="pulse-feed-why" aria-expanded={whyOpen} onClick={() => setWhyOpen((open) => !open)}>
         <InfoIcon size={16} aria-hidden="true" />
-        Why am I seeing this?
+        {t.whyAmISeeing}
       </button>
-      {whyOpen && <p className="pulse-feed-why-text">{item.why}{showWhy ? " Feed uses only your bills and the answers in Feed settings." : ""}</p>}
+      {whyOpen && <p className="pulse-feed-why-text">{item.why}{showWhy ? t.whyPrivateSuffix : ""}</p>}
     </article>
   );
 }

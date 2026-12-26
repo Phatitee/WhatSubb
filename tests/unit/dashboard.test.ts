@@ -170,6 +170,23 @@ describe("monthly category averages", () => {
     expect(billCategory({ category: "vehicle" })).toBe("Vehicles");
     expect(billCategory({ category: "insurance_health" })).toBe("Insurance & health");
     expect(billCategory({})).toBe("Other");
+    expect(billCategory({ category: "subscription" }, "th")).toBe("สมาชิกและบริการ");
+    expect(billCategory({ category: "vehicle" }, "th")).toBe("รถ");
+  });
+
+  it("formats Thai timing, peak summary, and Buddhist-era schedule range labels", () => {
+    const overdue = agendaEntries([
+      bill({ id: "el", name: "MEA", nextBillingDate: "2028-01-31" }),
+    ], "2028-02-01")[0];
+    expect(humanEntryTiming(overdue, "2028-02-01", "th")).toBe("เกินกำหนด 1 วัน");
+
+    const forecast = forecastMonths([
+      bill({ id: "nf", name: "Netflix", amountInMinorUnits: 34900, nextBillingDate: "2028-02-04" }),
+      bill({ id: "car", name: "Car tax", cycle: "annual", amountInMinorUnits: 1250000, nextBillingDate: "2028-04-15" }),
+    ], "2028-02-01");
+    const peak = forecastPeakSummary(forecast, "THB", (m) => `${(m / 100).toFixed(2)} บาท`, "th");
+    expect(peak.peakIndex).toBe(2);
+    expect(peak.headline).toContain("เมษายน");
   });
 });
 

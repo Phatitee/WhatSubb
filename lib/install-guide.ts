@@ -7,6 +7,8 @@
  * claims more than that. Preferences never hold credentials.
  */
 
+import type { Locale } from "./i18n";
+
 export const INSTALL_PREFS_KEY = "whatsubb.installGuide.v1";
 export const INSTALL_SESSION_KEY = "whatsubb.installGuide.shownThisSession.v1";
 
@@ -238,8 +240,240 @@ const INTRO: GuideSlide = {
   primary: "Show me how",
 };
 
+const INTRO_TH: GuideSlide = {
+  id: "intro",
+  heading: "เพิ่ม WhatSubb ไว้บนหน้าจอโฮม",
+  body: ["เปิดดูรายการบิลได้ในแตะเดียว เหมือนแอปทั่วไปบนมือถือของคุณ"],
+  illustration: "home",
+  art: "ตัวอย่าง: ไอคอน WhatSubb บนหน้าจอโฮมของมือถือ",
+  primary: "ดูวิธีทำ",
+};
+
+function guideSlidesTh(info: BrowserInfo): GuideSlide[] {
+  const kind = guideKind(info);
+  if (kind === "ios-safari") {
+    return [
+      INTRO_TH,
+      {
+        id: "page-menu",
+        heading: "เปิดเมนูของ Safari",
+        body: [
+          "แตะปุ่มเมนูหน้าเว็บ (…) ข้างช่องที่อยู่เว็บ บางเวอร์ชันจะแสดงเป็นคำว่า เพิ่มเติม",
+          "หากมีปุ่มแชร์อยู่บนแถบเครื่องมือแล้ว สามารถแตะได้ทันทีและข้ามขั้นตอนถัดไป",
+        ],
+        illustration: "page-menu",
+        art: "ตัวอย่าง: ปุ่มเมนูหน้าเว็บ (…) ข้างช่องที่อยู่เว็บของ Safari หรือปุ่มแชร์บนแถบเครื่องมือ",
+        primary: "ถัดไป",
+      },
+      {
+        id: "share",
+        heading: "แตะปุ่ม แชร์ (Share)",
+        body: ["ในเมนูที่เปิดขึ้น ให้แตะ แชร์ (ไอคอนสี่เหลี่ยมที่มีลูกศรชี้ขึ้น)"],
+        illustration: "menu-share",
+        art: "ตัวอย่าง: เมนูแชร์ที่เน้นไว้ใน Safari",
+        primary: "ถัดไป",
+      },
+      {
+        id: "add-to-home",
+        heading: "เลื่อนไปที่ เพิ่มไปยังหน้าจอโฮม",
+        body: [
+          "ในหน้าต่างแชร์ ให้เลื่อนลงแล้วแตะ เพิ่มไปยังหน้าจอโฮม (Add to Home Screen)",
+          "หากไม่เห็นในรายการ ให้เลื่อนลงล่างสุด แตะ แก้ไขการทำงาน แล้วเพิ่มรายการนี้",
+        ],
+        illustration: "share-sheet",
+        art: "ตัวอย่าง: ตัวเลือก เพิ่มไปยังหน้าจอโฮม ในหน้าต่างแชร์",
+        primary: "ถัดไป",
+      },
+      {
+        id: "confirm",
+        heading: "เปิด เปิดเป็นเว็บแอป แล้วแตะ เพิ่ม",
+        body: [
+          "หากมีตัวเลือก เปิดเป็นเว็บแอป (Open as Web App) ให้เปิดไว้เพื่อให้ WhatSubb เปิดเต็มหน้าจอ",
+          "แตะ เพิ่ม ที่มุมบน จากนั้นเปิดใช้งานจากไอคอน WhatSubb ใหม่บนหน้าจอโฮมได้เลย",
+        ],
+        illustration: "add",
+        art: "ตัวอย่าง: เปิดตัวเลือก เปิดเป็นเว็บแอป และแตะปุ่ม เพิ่ม",
+        primary: "เข้าใจแล้ว",
+      },
+    ];
+  }
+  if (kind === "ios-other") {
+    if (info.browser === "in-app" || info.browser === "other") {
+      return [
+        INTRO_TH,
+        {
+          id: "open-safari",
+          heading: "เปิดหน้านี้ใน Safari",
+          body: [
+            "เบราว์เซอร์นี้ไม่สามารถเพิ่มหน้าเว็บบนหน้าจอโฮมได้",
+            "เลือก เปิดใน Safari จากเมนู หรือคัดลอกลิงก์ไปวางใน Safari",
+          ],
+          illustration: "open-safari",
+          art: "ตัวอย่าง: ตัวเลือก เปิดใน Safari ในเมนูเบราว์เซอร์",
+          primary: "ถัดไป",
+        },
+        {
+          id: "add-to-home",
+          heading: "เลือก เพิ่มไปยังหน้าจอโฮม",
+          body: ["ใน Safari ให้แตะ แชร์ แล้วเลือก เพิ่มไปยังหน้าจอโฮม"],
+          illustration: "share-sheet",
+          art: "ตัวอย่าง: ตัวเลือก เพิ่มไปยังหน้าจอโฮม ในหน้าต่างแชร์",
+          primary: "ถัดไป",
+        },
+        {
+          id: "confirm",
+          heading: "แตะ เพิ่ม",
+          body: [
+            "เปิด เปิดเป็นเว็บแอป ไว้หากมีตัวเลือกนี้ แล้วแตะ เพิ่ม",
+            "แตะไอคอน WhatSubb ใหม่บนหน้าจอโฮมเพื่อเปิดดูบิลของคุณ",
+          ],
+          illustration: "add",
+          art: "ตัวอย่าง: เปิดตัวเลือก เปิดเป็นเว็บแอป และแตะปุ่ม เพิ่ม",
+          primary: "เข้าใจแล้ว",
+        },
+      ];
+    }
+    const name = info.browser === "chrome" ? "Chrome" : info.browser === "edge" ? "Edge" : "Firefox";
+    return [
+      INTRO_TH,
+      {
+        id: "share",
+        heading: "เปิดเมนู แชร์",
+        body: [
+          `แตะปุ่มแชร์ใน ${name} ที่ช่องที่อยู่เว็บหรือในเมนู`,
+          "หากเบราว์เซอร์ไม่มีตัวเลือก เพิ่มไปยังหน้าจอโฮม ให้เปิดหน้านี้ใน Safari แทน",
+        ],
+        illustration: "share",
+        art: `ตัวอย่าง: ปุ่มแชร์ที่เน้นไว้ในแถบที่อยู่ของ ${name}`,
+        primary: "ถัดไป",
+      },
+      {
+        id: "add-to-home",
+        heading: "เลือก เพิ่มไปยังหน้าจอโฮม",
+        body: ["เลื่อนในหน้าต่างแชร์แล้วแตะ เพิ่มไปยังหน้าจอโฮม (อาจต้องแตะ เพิ่มเติม ก่อน)"],
+        illustration: "share-sheet",
+        art: "ตัวอย่าง: ตัวเลือก เพิ่มไปยังหน้าจอโฮม ในหน้าต่างแชร์",
+        primary: "ถัดไป",
+      },
+      {
+        id: "confirm",
+        heading: "แตะ เพิ่ม",
+        body: [
+          "เปิด เปิดเป็นเว็บแอป ไว้หากมีตัวเลือกนี้ แล้วแตะ เพิ่ม",
+          "แตะไอคอน WhatSubb ใหม่เพื่อเปิดดูบิลของคุณ",
+        ],
+        illustration: "add",
+        art: "ตัวอย่าง: เปิดตัวเลือก เปิดเป็นเว็บแอป และแตะปุ่ม เพิ่ม",
+        primary: "เข้าใจแล้ว",
+      },
+    ];
+  }
+  if (kind === "android") {
+    if (info.browser === "chrome") {
+      return [
+        INTRO_TH,
+        {
+          id: "menu",
+          heading: "เปิดเมนูของ Chrome",
+          body: ["แตะปุ่มเมนู (⋮) ที่ด้านขวาของช่องที่อยู่เว็บ"],
+          illustration: "menu",
+          art: "ตัวอย่าง: ปุ่มเมนู (⋮) ของ Chrome ข้างช่องที่อยู่เว็บ",
+          primary: "ถัดไป",
+        },
+        {
+          id: "menu-install",
+          heading: "แตะ ติดตั้งแอป หรือ เพิ่มลงหน้าจอหลัก",
+          body: [
+            "เลื่อนในเมนูแล้วแตะ ติดตั้งและสร้างทางลัด (Install and create shortcut)",
+            "Chrome บางเวอร์ชันจะแสดงเป็น ติดตั้งแอป หรือ เพิ่มลงหน้าจอหลัก",
+          ],
+          illustration: "menu-install",
+          art: "ตัวอย่าง: เมนูติดตั้งแอปใน Chrome",
+          primary: "ถัดไป",
+        },
+        {
+          id: "confirm",
+          heading: "เลือก ติดตั้ง (Install)",
+          body: [
+            "แตะ ติดตั้ง เพื่อให้ WhatSubb เปิดเป็นหน้าต่างแอปแยกจากหน้าจอโฮมและรายการแอป",
+            "หากมีตัวเลือก สร้างทางลัด ให้เลือก ติดตั้ง แทนเพื่อให้เปิดได้เต็มหน้าจอ",
+          ],
+          illustration: "confirm",
+          art: "ตัวอย่าง: ปุ่มติดตั้งที่เน้นไว้ในหน้าต่างยืนยันของ Chrome",
+          primary: "เข้าใจแล้ว",
+        },
+      ];
+    }
+    const menu =
+      info.browser === "samsung"
+        ? "แตะปุ่มเมนู (ขีดสามเส้น) ที่ด้านล่างของ Samsung Internet"
+        : info.browser === "firefox"
+          ? "แตะปุ่มเมนูของ Firefox (จุดสามจุด)"
+          : "แตะปุ่มเมนูของเบราว์เซอร์";
+    return [
+      INTRO_TH,
+      {
+        id: "menu",
+        heading: "เปิดเมนูเบราว์เซอร์",
+        body: [menu],
+        illustration: "menu",
+        art: "ตัวอย่าง: ปุ่มเมนูของเบราว์เซอร์ที่เน้นไว้",
+        primary: "ถัดไป",
+      },
+      {
+        id: "menu-install",
+        heading: "เลือก ติดตั้งแอป",
+        body: [
+          info.browser === "samsung"
+            ? "แตะ เพิ่มหน้าเว็บไปยัง แล้วเลือก หน้าจอหลัก"
+            : "แตะ ติดตั้งแอป (บางเวอร์ชันแสดงเป็น เพิ่มลงหน้าจอหลัก แล้วค่อยเลือก ติดตั้ง)",
+          "เลือก ติดตั้ง เมื่อมีทั้งสองตัวเลือก เพื่อให้เปิดเป็นหน้าต่างแอปแยก",
+        ],
+        illustration: "menu-install",
+        art: "ตัวอย่าง: เมนูติดตั้งแอปในเบราว์เซอร์",
+        primary: "ถัดไป",
+      },
+      {
+        id: "confirm",
+        heading: "แตะ ติดตั้ง",
+        body: [
+          "กดยืนยันในหน้าต่างที่เปิดขึ้น",
+          "เปิด WhatSubb จากไอคอนใหม่บนหน้าจอโฮมหรือรายการแอปของคุณได้เลย",
+        ],
+        illustration: "confirm",
+        art: "ตัวอย่าง: ปุ่มติดตั้งที่เน้นไว้ในหน้าต่างยืนยัน",
+        primary: "เข้าใจแล้ว",
+      },
+    ];
+  }
+  return [
+    {
+      id: "intro",
+      heading: "ติดตั้ง WhatSubb บนคอมพิวเตอร์นี้",
+      body: ["เปิดดูรายการบิลในหน้าต่างแยกได้ทันทีจาก Dock หรือเมนู Start"],
+      illustration: "home",
+      art: "ตัวอย่าง: ไอคอน WhatSubb ในรายการแอป",
+      primary: "ดูวิธีทำ",
+    },
+    {
+      id: "menu-install",
+      heading: "ใช้ตัวเลือกติดตั้งของเบราว์เซอร์",
+      body: [
+        info.browser === "safari"
+          ? "ใน Safari บน Mac ให้เลือกเมนู ไฟล์ (File) แล้วเลือก เพิ่มไปยัง Dock"
+          : "มองหาไอคอนติดตั้งที่ด้านขวาของช่องที่อยู่เว็บ หรือเปิดเมนูเบราว์เซอร์แล้วเลือก ติดตั้ง WhatSubb",
+        "Firefox บนคอมพิวเตอร์ยังไม่มีตัวเลือกติดตั้ง สามารถบันทึกเป็นบุ๊กมาร์กแทนได้",
+      ],
+      illustration: "menu-install",
+      art: "ตัวอย่าง: เมนูติดตั้ง WhatSubb บนคอมพิวเตอร์",
+      primary: "เข้าใจแล้ว",
+    },
+  ];
+}
+
 /** The steps for each browser. The text stays readable without the illustrations. */
-export function guideSlides(info: BrowserInfo): GuideSlide[] {
+export function guideSlides(info: BrowserInfo, locale: Locale = "en"): GuideSlide[] {
+  if (locale === "th") return guideSlidesTh(info);
   const kind = guideKind(info);
   if (kind === "ios-safari") {
     // Apple's steps: Page Menu (More on some versions) then Share, or Share straight from the

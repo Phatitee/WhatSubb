@@ -1,4 +1,6 @@
 import { DEFAULT_BILL_CATEGORY, type Bill, type BillCategory } from "./bills";
+import { formatDate, formatDayMonth, formatWeekday, type Locale } from "./i18n";
+import { commonCatalog } from "./i18n/messages/common";
 import {
   addFractions,
   daysUntil,
@@ -155,20 +157,20 @@ export function billCategorySlug(bill: Pick<Bill, "category">): BillCategory {
   return bill.category ?? DEFAULT_BILL_CATEGORY;
 }
 
-export function billCategoryLabel(category: BillCategory): string {
-  return CATEGORY_LABELS[category];
+export function billCategoryLabel(category: BillCategory, locale: Locale = "en"): string {
+  return locale === "th" ? commonCatalog.th.categories[category] : CATEGORY_LABELS[category];
 }
 
-export function billCategory(bill: Pick<Bill, "category">): string {
-  return billCategoryLabel(billCategorySlug(bill));
+export function billCategory(bill: Pick<Bill, "category">, locale: Locale = "en"): string {
+  return billCategoryLabel(billCategorySlug(bill), locale);
 }
 
-export function categoryAverages(bills: readonly Bill[]) {
+export function categoryAverages(bills: readonly Bill[], locale: Locale = "en") {
   const fractions = new Map<Currency, Map<string, Fraction>>();
   for (const bill of bills) {
     const fraction = monthlyAverageFraction(bill);
     if (!fraction) continue;
-    const category = billCategory(bill);
+    const category = billCategory(bill, locale);
     const categories = fractions.get(bill.currency) ?? new Map<string, Fraction>();
     const previous = categories.get(category);
     categories.set(category, previous ? addFractions(previous, fraction) : fraction);
@@ -222,7 +224,32 @@ function isOverdueOccurrence(entry: BillOccurrence, today: string): boolean {
   return entry.date < today && entry.date === entry.bill.nextBillingDate;
 }
 
-export function humanEntryTiming(entry: BillOccurrence, today: string): string {
+export function humanEntryTiming(
+  entry: BillOccurrence,
+  today: string,
+  locale: Locale = "en",
+): string {
+  if (locale === "th") {
+    if (isOverdueOccurrence(entry, today)) {
+      const days = daysUntil(entry.date, today);
+      return `เกินกำหนด ${days} วัน`;
+    }
+    const diff = daysUntil(today, entry.date);
+    if (entry.trialEnds && entry.amountInMinorUnits === null) {
+      if (diff === 0) return "หมดทดลองใช้วันนี้";
+      if (diff === 1) return "หมดทดลองใช้พรุ่งนี้";
+      if (diff <= 6) return `หมดทดลองใช้${formatWeekday(entry.date, "th", "long")}`;
+      return "สิ้นสุดทดลองใช้";
+    }
+    if (entry.trialEnds) {
+      return diff === 0 ? "หมดทดลองใช้วันนี้ · เก็บเงินรอบแรก" : "สิ้นสุดทดลองใช้ · เก็บเงินรอบแรก";
+    }
+    const prefix = isEstimatedBill(entry.bill) ? "ประมาณ · " : "";
+    if (diff === 0) return `${prefix}ครบกำหนดวันนี้`;
+    if (diff === 1) return `${prefix}ครบกำหนดพรุ่งนี้`;
+    if (diff <= 6) return `${prefix}ครบกำหนด${formatWeekday(entry.date, "th", "long")}`;
+    return `${prefix}อีก ${diff} วัน`;
+  }
   if (isOverdueOccurrence(entry, today)) {
     const days = daysUntil(entry.date, today);
     return days === 1 ? "1 day overdue" : `${days} days overdue`;
@@ -248,7 +275,54 @@ export function humanDueHeadline(
   entries: readonly BillOccurrence[],
   today: string,
   formatAmount: (minor: number, currency: Currency) => string,
+  locale: Locale = "en",
 ): string {
+  if (locale === "th") {
+    if (entries.length === 0) return "ช่วงนี้สบายๆ ไม่มีบิลครบกำหนดใน 30 วันข้างหน้า";
+    const overdue = entries.filter((entry) => isOverdueOccurrence(entry, today));
+    const upcoming = entries.filter((entry) => entry.date >= today);
+    const next = upcoming[0];
+
+    const describeUpcoming = (entry: BillOccurrence): string => {
+      const diff = daysUntil(today, entry.date);
+      if (diff >= 7) {
+        const sameMonth = entry.date.slice(0, 7) === today.slice(0, 7);
+        const when = sameMonth
+          ? `วันที่ ${Number(entry.date.slice(-2))}`
+          : formatDayMonth(entry.date, "th");
+        return `สัปดาห์นี้ยังไม่มีบิล รอบถัดไปวันที่ ${when}`;
+      }
+      const when = diff === 0
+        ? "วันนี้"
+        : diff === 1
+          ? "พรุ่งนี้"
+          : formatWeekday(entry.date, "th", "long");
+      if (entry.trialEnds && entry.amountInMinorUnits === null) {
+        return `ช่วงทดลองใช้ ${entry.bill.name} สิ้นสุด${when}`;
+      }
+      const amount = formatAmount(entry.amountInMinorUnits ?? 0, entry.bill.currency);
+      if (entry.trialEnds) {
+        return `ช่วงทดลองใช้ ${entry.bill.name} สิ้นสุด${when} (${amount})`;
+      }
+      return `${entry.bill.name} ตัดยอด ${amount} ${when}`;
+    };
+
+    if (overdue.length > 0) {
+      const first = overdue[0];
+      const lateDays = daysUntil(first.date, today);
+      const lateLabel = `เกินกำหนด ${lateDays} วัน`;
+      if (next && daysUntil(today, next.date) <= 6) {
+        return `${first.bill.name} ${lateLabel} · ${describeUpcoming(next)}`;
+      }
+      if (overdue.length > 1) {
+        return `มีบิลเกินกำหนด ${overdue.length} รายการ — ${first.bill.name} ${lateLabel}`;
+      }
+      return `${first.bill.name} ${lateLabel}`;
+    }
+
+    return next ? describeUpcoming(next) : "ช่วงนี้สบายๆ ไม่มีบิลครบกำหนดใน 30 วันข้างหน้า";
+  }
+
   if (entries.length === 0) return "Quiet stretch — nothing due in the next 30 days.";
 
   const overdue = entries.filter((entry) => isOverdueOccurrence(entry, today));
@@ -299,7 +373,36 @@ export function humanReceiptLead(
   entry: BillOccurrence,
   today: string,
   formatAmount: (minor: number, currency: Currency) => string,
+  locale: Locale = "en",
 ): string {
+  if (locale === "th") {
+    const fullWhen = formatDate(entry.date, "th", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
+    if (isOverdueOccurrence(entry, today)) {
+      const lateDays = daysUntil(entry.date, today);
+      const ago = lateDays === 1 ? "เมื่อวาน" : `${lateDays} วันที่แล้ว`;
+      const amount = entry.amountInMinorUnits !== null
+        ? ` (${isEstimatedBill(entry.bill) ? "ประมาณ " : ""}${formatAmount(entry.amountInMinorUnits, entry.bill.currency)})`
+        : "";
+      return `${entry.bill.name} ครบกำหนดไปตั้งแต่${ago}${amount}`;
+    }
+    if (entry.trialEnds && entry.amountInMinorUnits === null) {
+      return `ช่วงทดลองใช้ ${entry.bill.name} สิ้นสุด${fullWhen}`;
+    }
+    const amount = formatAmount(entry.amountInMinorUnits ?? 0, entry.bill.currency);
+    if (entry.trialEnds) {
+      return `ช่วงทดลองใช้ ${entry.bill.name} สิ้นสุด${fullWhen} · เก็บเงินรอบแรก ${amount}`;
+    }
+    if (isEstimatedBill(entry.bill)) {
+      return `${entry.bill.name} คาดว่าประมาณ ${amount} ใน${fullWhen}`;
+    }
+    return `${entry.bill.name} ตัดยอด ${amount} ใน${fullWhen}`;
+  }
+
   const fullWhen = longDateWithWeekday.format(utcDate(entry.date));
   if (isOverdueOccurrence(entry, today)) {
     const lateDays = daysUntil(entry.date, today);
@@ -326,13 +429,17 @@ export function forecastPeakSummary(
   months: readonly { month: string; totals: Map<Currency, number> }[],
   currency: Currency,
   formatAmount: (minor: number, currency: Currency) => string,
+  locale: Locale = "en",
 ): { peakIndex: number | null; headline: string } {
   const amounts = months.map(({ totals }) => totals.get(currency) ?? 0);
   const total = amounts.reduce((sum, amount) => sum + amount, 0);
   if (total === 0) {
     return {
       peakIndex: null,
-      headline: `No scheduled ${currency} charges in the next 12 months.`,
+      headline:
+        locale === "th"
+          ? `ยังไม่มีรายการ${currency === "THB" ? "เงินบาท" : ` ${currency}`}ใน 12 เดือนข้างหน้า`
+          : `No scheduled ${currency} charges in the next 12 months.`,
     };
   }
   let peakIndex = 0;
@@ -344,7 +451,17 @@ export function forecastPeakSummary(
   if (peakAmount === minAmount) {
     return {
       peakIndex: null,
-      headline: `Steady at ${formatAmount(peakAmount, currency)} every month.`,
+      headline:
+        locale === "th"
+          ? `ยอดคงที่ทุกเดือนที่ ${formatAmount(peakAmount, currency)}`
+          : `Steady at ${formatAmount(peakAmount, currency)} every month.`,
+    };
+  }
+  if (locale === "th") {
+    const peakMonth = formatDate(months[peakIndex].month, "th", { month: "long" });
+    return {
+      peakIndex,
+      headline: `เดือน${peakMonth}มียอดสูงสุดที่ ${formatAmount(peakAmount, currency)}`,
     };
   }
   const peakMonth = monthLong.format(utcDate(months[peakIndex].month));
@@ -387,9 +504,26 @@ const longDayMonthYear = new Intl.DateTimeFormat("en-GB", {
  * "24–30 Dec" in one month, "31 Dec–6 Jan" across months. `full` names both dates with their
  * years for assistive technology: "31 December 2026 to 6 January 2027".
  */
-export function scheduleRangeLabel(start: string, end: string): { short: string; full: string } {
+export function scheduleRangeLabel(
+  start: string,
+  end: string,
+  locale: Locale = "en",
+): { short: string; full: string } {
   const startDay = Number(start.slice(8, 10));
   const endDay = Number(end.slice(8, 10));
+  if (locale === "th") {
+    const startMonth = formatDate(start, "th", { month: "short" });
+    const endMonth = formatDate(end, "th", { month: "short" });
+    const short = start.slice(0, 7) === end.slice(0, 7)
+      ? `${startDay}–${endDay} ${endMonth}`
+      : `${startDay} ${startMonth}–${endDay} ${endMonth}`;
+    const fullStart = formatDate(start, "th", { day: "numeric", month: "long", year: "numeric" });
+    const fullEnd = formatDate(end, "th", { day: "numeric", month: "long", year: "numeric" });
+    return {
+      short,
+      full: `${fullStart} ถึง ${fullEnd}`,
+    };
+  }
   const startMonth = monthShort.format(utcDate(start));
   const endMonth = monthShort.format(utcDate(end));
   const short = start.slice(0, 7) === end.slice(0, 7)

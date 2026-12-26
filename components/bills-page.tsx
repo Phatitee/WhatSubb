@@ -47,10 +47,16 @@ import {
 } from "./loading-ui";
 import { useSignedInPage } from "./use-bill-mutations";
 import { ApiError } from "../lib/tracker-api";
+import { billsCatalog } from "../lib/i18n/messages/bills";
+import { scheduleCatalog } from "../lib/i18n/messages/schedule";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
 import type { BillPreset } from "./add-flow-context";
 import { HOME_SPACE, billsInSpace, type Space } from "../lib/spaces";
 import { isUuid, type Vehicle } from "../lib/vehicles";
 import { vehiclesApi } from "../lib/vehicles-api";
+import { paymentMethodsCatalog } from "../lib/i18n/messages/payment-methods";
+import { MethodSwatch, methodTitle } from "./payment-methods";
+import { usePaymentMethods } from "./use-payment-methods";
 import { useSpaces } from "./use-spaces";
 import { forgetVehicle, storeVehicle, useVehicles } from "./use-vehicles";
 import {
@@ -93,6 +99,12 @@ const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export function BillsPageView() {
+  const { locale } = useLocale();
+  const common = useMessages();
+  const t = useCatalog(billsCatalog).page;
+  const sched = useCatalog(scheduleCatalog);
+  const loadT = sched.loading;
+  const calT = sched.calendar;
   const [space, setSpaceState] = useState<Space>({ kind: "all" });
   const vehicleState = useVehicles();
   const vehicles = vehicleState.vehicles;
@@ -111,7 +123,7 @@ export function BillsPageView() {
     () => (presetChoice ? { choice: presetChoice, vehicleId: presetVehicleId } : undefined),
     [presetChoice, presetVehicleId],
   );
-  const groupName = space.kind === "home" ? "Home" : (customSpace?.name ?? null);
+  const groupName = space.kind === "home" ? t.homeGroup : (customSpace?.name ?? null);
   const {
     account,
     mode,
@@ -166,8 +178,8 @@ export function BillsPageView() {
 
   const scopedBills = useMemo(() => billsInSpace(bills, space), [bills, space]);
   const vehicleNames = useMemo(
-    () => new Map((vehicles ?? []).map((v) => [v.id, v.archivedAt ? `${v.name} (archived)` : v.name])),
-    [vehicles],
+    () => new Map((vehicles ?? []).map((v) => [v.id, v.archivedAt ? t.archivedSuffix(v.name) : v.name])),
+    [vehicles, t],
   );
   const showVehicleList = space.kind === "vehicles" && !space.vehicleId;
   const [search, setSearch] = useState("");
@@ -220,6 +232,17 @@ export function BillsPageView() {
     return counts;
   }, [scopedBills]);
 
+  // C-07: "none" shows the bills without a method. A deleted method's filter falls back to all.
+  const paymentText = useCatalog(paymentMethodsCatalog);
+  const { methods } = usePaymentMethods();
+  const [methodFilter, setMethodFilter] = useState("all");
+  const methodOf = useCallback(
+    (bill: Bill) => methods?.find((m) => m.id === bill.paymentMethodId) ?? null,
+    [methods],
+  );
+  const activeMethodFilter =
+    methodFilter === "none" || methods?.some((m) => m.id === methodFilter) ? methodFilter : "all";
+
   const activeCategoryFilter =
     categoryFilter === "all" || categoryCounts.has(categoryFilter)
       ? categoryFilter
@@ -228,7 +251,8 @@ export function BillsPageView() {
   const hasActiveFilter =
     search.trim().length > 0 ||
     currencyFilter !== "ALL" ||
-    activeCategoryFilter !== "all";
+    activeCategoryFilter !== "all" ||
+    activeMethodFilter !== "all";
 
   const filteredBills = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -238,9 +262,11 @@ export function BillsPageView() {
         if (activeCategoryFilter !== "all" && billCategorySlug(bill) !== activeCategoryFilter) {
           return false;
         }
+        const method = methodOf(bill);
+        if (activeMethodFilter !== "all" && (method?.id ?? "none") !== activeMethodFilter) return false;
         if (query) {
           const vehicleName = bill.vehicleId ? (vehicleNames.get(bill.vehicleId) ?? "") : "";
-          const hay = `${bill.name} ${billCategory(bill)} ${cycleLabel(bill)} ${vehicleName}`.toLowerCase();
+          const hay = `${bill.name} ${billCategory(bill, locale)} ${cycleLabel(bill, locale)} ${vehicleName} ${method ? methodTitle(method) : ""}`.toLowerCase();
           if (!hay.includes(query)) return false;
         }
         return true;
@@ -253,7 +279,7 @@ export function BillsPageView() {
         const dueB = (today ? getNextDueDate(b, today) : b.nextBillingDate) || "9999-12-31";
         return dueA.localeCompare(dueB) || a.name.localeCompare(b.name);
       });
-  }, [scopedBills, currencyFilter, activeCategoryFilter, search, today, vehicleNames]);
+  }, [scopedBills, currencyFilter, activeCategoryFilter, activeMethodFilter, methodOf, search, today, vehicleNames, locale]);
 
   // M08: Fade ONLY newly appearing rows when filtering/searching (never stagger whole list)
   const newlyVisibleIds = useMemo(() => {
@@ -319,6 +345,7 @@ export function BillsPageView() {
     setSearch("");
     setCurrencyFilter("ALL");
     setCategoryFilter("all");
+    setMethodFilter("all");
     searchInputRef.current?.focus();
   }
 
@@ -337,12 +364,12 @@ export function BillsPageView() {
     try {
       const restored = await vehiclesApi.restore(vehicle);
       storeVehicle(restored);
-      setVehicleNotice(`${restored.name} restored.`);
+      setVehicleNotice(t.vehicleRestored(restored.name));
     } catch (e) {
       setVehicleNotice(
         e instanceof ApiError && e.code === "vehicle_name_taken"
-          ? `Rename the active vehicle called ${vehicle.name} first, then restore this one.`
-          : "Couldn’t restore the vehicle. Try again.",
+          ? t.vehicleRestoreTaken(vehicle.name)
+          : t.vehicleRestoreFailed,
       );
       void vehicleState.refresh();
     } finally {
@@ -352,19 +379,19 @@ export function BillsPageView() {
 
   async function deleteVehicle(vehicle: Vehicle) {
     if (vehicleBusy) return;
-    if (!window.confirm(`Delete ${vehicle.name}? It has no bills, so nothing else changes.`)) return;
+    if (!window.confirm(t.vehicleDeleteConfirm(vehicle.name))) return;
     setVehicleBusy(true);
     setVehicleNotice("");
     try {
       await vehiclesApi.remove(vehicle);
       forgetVehicle(vehicle.id);
       setSpace({ kind: "vehicles" });
-      setVehicleNotice(`${vehicle.name} deleted.`);
+      setVehicleNotice(t.vehicleDeleted(vehicle.name));
     } catch (e) {
       setVehicleNotice(
         e instanceof ApiError && e.code === "vehicle_has_bills"
-          ? "This vehicle has bills now, so it can only be archived."
-          : "Couldn’t delete the vehicle. Try again.",
+          ? t.vehicleDeleteHasBills
+          : t.vehicleDeleteFailed,
       );
       void vehicleState.refresh();
       void loadAll();
@@ -392,9 +419,7 @@ export function BillsPageView() {
       <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
         {showAuthChecking && (
           <p role="status" className="pulse-loading-card">
-            {slowAuthChecking
-              ? "Still checking your account — this is taking longer than usual."
-              : "Checking your account…"}
+            {slowAuthChecking ? loadT.checkingAccountSlow : loadT.checkingAccount}
           </p>
         )}
       </main>
@@ -405,7 +430,7 @@ export function BillsPageView() {
     return (
       <main id="main" className="pulse-main" tabIndex={-1}>
         <InlineRetryCard
-          message="Couldn’t check your account."
+          message={loadT.checkAccountFailed}
           onRetry={() => void loadAll()}
         />
       </main>
@@ -427,15 +452,15 @@ export function BillsPageView() {
       >
         <div className="pulse-page-head">
           <div>
-            <h1>Your bills</h1>
+            <h1>{t.title}</h1>
             <p className="pulse-page-sub pulse-tabular">
               {billsLoading
-                ? "Loading recurring items…"
+                ? t.loadingItems
                 : showVehicleList
-                  ? `${(vehicles ?? []).filter((v) => v.archivedAt === null).length} vehicles`
+                  ? t.vehicleCount((vehicles ?? []).filter((v) => v.archivedAt === null).length)
                   : hasActiveFilter || space.kind !== "all"
-                  ? `${filteredBills.length} of ${bills.length} recurring ${bills.length === 1 ? "item" : "items"}`
-                  : `${bills.length} recurring ${bills.length === 1 ? "item" : "items"}${presentCurrencies.length > 0 ? ` · ${presentCurrencies.join(" & ")}` : ""}`}
+                  ? t.filteredCount(filteredBills.length, bills.length)
+                  : t.totalCount(bills.length, presentCurrencies.join(" & "))}
             </p>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -444,10 +469,10 @@ export function BillsPageView() {
                 {showUpdatingPill && (
                   <span className="pulse-updating-pill">
                     <span className="pulse-updating-dot" aria-hidden="true" />
-                    Updating…
+                    {loadT.updating}
                   </span>
                 )}
-                {updatedLabel && !showUpdatingPill && <span>Updated {updatedLabel}</span>}
+                {updatedLabel && !showUpdatingPill && <span>{loadT.updatedAt(updatedLabel)}</span>}
               </div>
             )}
             <ReceiptInboxLink key={account.id} accountId={account.id} />
@@ -494,14 +519,14 @@ export function BillsPageView() {
         {space.kind === "vehicles" && space.vehicleId && !selectedVehicle && !vehicleState.loading && (
           <div className="pulse-card pulse-vehicle-empty">
             <p className="pulse-page-sub">
-              {vehicleState.error ? "Couldn’t load your vehicles." : "This vehicle isn’t available any more."}
+              {vehicleState.error ? t.vehicleUnavailableError : t.vehicleUnavailableGone}
             </p>
             <button
               type="button"
               className="pulse-btn pulse-btn-sm pulse-btn-surface"
               onClick={() => (vehicleState.error ? void vehicleState.refresh() : setSpace({ kind: "vehicles" }))}
             >
-              {vehicleState.error ? "Try again" : "Show all vehicles"}
+              {vehicleState.error ? common.actions.retry : t.showAllVehicles}
             </button>
           </div>
         )}
@@ -509,14 +534,14 @@ export function BillsPageView() {
         {space.kind === "custom" && !customSpace && !spaceState.loading && (
           <div className="pulse-card pulse-vehicle-empty">
             <p className="pulse-page-sub">
-              {spaceState.error ? "Couldn’t load your spaces." : "This space isn’t available any more. Its bills are in All Bills."}
+              {spaceState.error ? t.spaceUnavailableError : t.spaceUnavailableGone}
             </p>
             <button
               type="button"
               className="pulse-btn pulse-btn-sm pulse-btn-surface"
               onClick={() => (spaceState.error ? void spaceState.refresh() : setSpace({ kind: "all" }))}
             >
-              {spaceState.error ? "Try again" : "Show all bills"}
+              {spaceState.error ? common.actions.retry : t.showAllBills}
             </button>
           </div>
         )}
@@ -557,7 +582,7 @@ export function BillsPageView() {
               className="pulse-btn pulse-btn-surface"
               onClick={loadLatest}
             >
-              Load latest bills
+              {t.loadLatest}
             </button>
           </div>
         )}
@@ -571,22 +596,22 @@ export function BillsPageView() {
                   ref={searchInputRef}
                   type="search"
                   className="pulse-search-input"
-                  aria-label="Search bills"
-                  placeholder="Search Netflix, Electricity..."
+                  aria-label={t.searchAria}
+                  placeholder={t.searchPlaceholder}
                   value={search}
                   disabled={billsLoading}
                   onChange={(event) => setSearch(event.target.value)}
                 />
               </div>
               {presentCurrencies.length > 1 && (
-                <div className="pulse-seg" role="group" aria-label="Filter by currency">
+                <div className="pulse-seg" role="group" aria-label={t.filterCurrencyAria}>
                   <button
                     type="button"
                     className="pulse-seg-btn"
                     aria-pressed={currencyFilter === "ALL"}
                     onClick={() => setCurrencyFilter("ALL")}
                   >
-                    All
+                    {t.all}
                   </button>
                   {presentCurrencies.map((code) => (
                     <button
@@ -607,7 +632,7 @@ export function BillsPageView() {
               <div
                 className="pulse-chip-scroll"
                 role="group"
-                aria-label="Filter bills by category"
+                aria-label={t.filterCategoryAria}
               >
                 <button
                   type="button"
@@ -615,7 +640,7 @@ export function BillsPageView() {
                   aria-pressed={activeCategoryFilter === "all"}
                   onClick={() => setCategoryFilter("all")}
                 >
-                  All <span className="pulse-filter-count">{scopedBills.length}</span>
+                  {t.all} <span className="pulse-filter-count">{scopedBills.length}</span>
                 </button>
                 {[...categoryCounts.entries()].map(([slug, count]) => (
                   <button
@@ -625,10 +650,40 @@ export function BillsPageView() {
                     aria-pressed={activeCategoryFilter === slug}
                     onClick={() => setCategoryFilter(slug)}
                   >
-                    {billCategoryLabel(slug)}{" "}
+                    {billCategoryLabel(slug, locale)}{" "}
                     <span className="pulse-filter-count">{count}</span>
                   </button>
                 ))}
+              </div>
+            )}
+
+            {methods && methods.length > 0 && !billsLoading && (
+              <div className="pulse-chip-scroll" role="group" aria-label={paymentText.filterLabel}>
+                <button
+                  type="button"
+                  className="pulse-filter-chip"
+                  aria-pressed={activeMethodFilter === "all"}
+                  onClick={() => setMethodFilter("all")}
+                >
+                  {paymentText.filterAll}
+                </button>
+                {[...methods, null].map((method) => {
+                  const key = method?.id ?? "none";
+                  const count = scopedBills.filter((bill) => (methodOf(bill)?.id ?? "none") === key).length;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className="pulse-filter-chip"
+                      aria-pressed={activeMethodFilter === key}
+                      onClick={() => setMethodFilter(key)}
+                    >
+                      <MethodSwatch method={method} />
+                      {method ? methodTitle(method) : paymentText.none}{" "}
+                      <span className="pulse-filter-count">{count}</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </>
@@ -637,7 +692,7 @@ export function BillsPageView() {
         {!showVehicleList && (space.kind !== "custom" || customSpace) && (
         <section
           className="billList pulse-bills-list"
-          aria-label={selectedVehicle ? `${selectedVehicle.name} bills` : groupName ? `${groupName} bills` : "All bills"}
+          aria-label={selectedVehicle ? t.billsAriaVehicle(selectedVehicle.name) : groupName ? t.billsAriaGroup(groupName) : t.billsAriaAll}
         >
           {billsError ? (
             <InlineRetryCard
@@ -653,12 +708,12 @@ export function BillsPageView() {
             <div className="pulse-card" style={{ textAlign: "center", padding: "28px 20px" }}>
               <p className="pulse-page-sub" style={{ margin: "0 0 12px" }}>
                 {selectedVehicle
-                  ? `No bills for ${selectedVehicle.name} yet.`
+                  ? t.emptyVehicle(selectedVehicle.name)
                   : space.kind === "home"
-                    ? "Keep rent, electricity, water and internet together here."
+                    ? t.emptyHome
                     : groupName
-                      ? `No bills in ${groupName} yet.`
-                      : "No vehicle bills yet."}
+                      ? t.emptyGroup(groupName)
+                      : t.emptyVehicleGeneric}
               </p>
               {selectedVehicle && selectedVehicle.archivedAt === null && (
                 <button
@@ -666,7 +721,7 @@ export function BillsPageView() {
                   className="pulse-btn pulse-btn-sm pulse-btn-accent"
                   onClick={(event) => addBillForVehicle(selectedVehicle, event.currentTarget)}
                 >
-                  Add a bill for {selectedVehicle.name}
+                  {t.addBillForVehicle(selectedVehicle.name)}
                 </button>
               )}
               {groupName && (
@@ -676,34 +731,34 @@ export function BillsPageView() {
                   disabled={busy || stale}
                   onClick={(event) => handleAdd(event.currentTarget)}
                 >
-                  Add bill to {groupName}
+                  {t.addBillToGroup(groupName)}
                 </button>
               )}
             </div>
           ) : bills.length === 0 ? (
             <div className="pulse-card" style={{ textAlign: "center", padding: "32px 20px" }}>
               <p className="pulse-page-sub" style={{ margin: "0 0 14px" }}>
-                Add your first bill to see what you’ll owe each month.
+                {t.emptyAll}
               </p>
               <button
                 type="button"
                 className="pulse-btn pulse-btn-accent"
                 onClick={(event) => openForm(null, event.currentTarget)}
               >
-                Add first bill
+                {t.addFirstBill}
               </button>
             </div>
           ) : filteredBills.length === 0 ? (
             <div className="pulse-card" style={{ textAlign: "center", padding: "28px 20px" }}>
               <p className="pulse-page-sub" style={{ margin: "0 0 12px" }}>
-                No bills match your search or filters.
+                {t.noFilterMatch}
               </p>
               <button
                 type="button"
                 className="pulse-btn pulse-btn-sm pulse-btn-surface"
                 onClick={clearFilters}
               >
-                Clear search and filters
+                {t.clearFilters}
               </button>
             </div>
           ) : (
@@ -721,27 +776,27 @@ export function BillsPageView() {
 
               let statusBadge: { label: string; cls: string } | null = null;
               if (closed) {
-                statusBadge = { label: "Closed", cls: "pulse-badge pulse-badge-soft" };
+                statusBadge = { label: t.closedBadge, cls: "pulse-badge pulse-badge-soft" };
               } else if (isOverdue && diff !== null) {
                 const late = Math.abs(diff);
                 statusBadge = {
-                  label: late === 1 ? "1 day overdue" : `${late} days overdue`,
+                  label: t.overdueDays(late),
                   cls: "pulse-badge pulse-badge-overdue",
                 };
               } else if (trial) {
                 statusBadge = {
-                  label: `Trial ends ${billDate(trial)}`,
+                  label: t.trialEnds(billDate(trial, locale)),
                   cls: "pulse-badge pulse-badge-trial",
                 };
               } else if (diff !== null && diff === 0) {
-                statusBadge = { label: "Due today", cls: "pulse-badge pulse-badge-lime" };
+                statusBadge = { label: t.dueToday, cls: "pulse-badge pulse-badge-lime" };
               } else if (diff !== null && diff > 0 && diff <= 3) {
                 statusBadge = {
-                  label: diff === 1 ? "Tomorrow" : `In ${diff} days`,
+                  label: diff === 1 ? t.tomorrow : t.inDays(diff),
                   cls: "pulse-badge pulse-badge-warn",
                 };
               } else if (diff !== null && diff > 3) {
-                statusBadge = { label: `In ${diff} days`, cls: "pulse-badge pulse-badge-soft" };
+                statusBadge = { label: t.inDays(diff), cls: "pulse-badge pulse-badge-soft" };
               }
 
               return (
@@ -770,11 +825,11 @@ export function BillsPageView() {
                         )}
                       </div>
                       <div className="pulse-bill-meta">
-                        {billCategory(bill)} · {cycleLabel(bill)}
+                        {billCategory(bill, locale)} · {cycleLabel(bill, locale)}
                         {trial && due
-                          ? ` · First charge ${billDate(due)}`
+                          ? t.firstCharge(billDate(due, locale))
                           : due && !closed
-                            ? ` · Due ${billDate(due)}`
+                            ? t.dueOn(billDate(due, locale))
                             : ""}
                         {bill.vehicleId && !selectedVehicle && vehicleNames.get(bill.vehicleId) && (
                           <span className="pulse-bill-vehicle"> · {vehicleNames.get(bill.vehicleId)}</span>
@@ -786,14 +841,16 @@ export function BillsPageView() {
                   <div className="pulse-bills-row-right">
                     <div className="pulse-bill-right">
                       <span className="pulse-bill-price">
-                        {billMoney(amount, bill.currency)}
+                        {billMoney(amount, bill.currency, locale)}
                       </span>
                       <span className="pulse-bill-subprice">
                         {estimated
-                          ? `${bill.currency} · Estimate`
+                          ? t.estimateSuffix(bill.currency)
                           : !closed && bill.cycle !== "monthly" && bill.cycle !== "one_time"
-                            ? `${billMoney(average, bill.currency)} / mo`
-                            : bill.currency}
+                            ? t.perMonthAvg(billMoney(average, bill.currency, locale))
+                            : locale === "en"
+                              ? bill.currency
+                              : ""}
                       </span>
                     </div>
 
@@ -803,7 +860,7 @@ export function BillsPageView() {
                           type="button"
                           disabled={busy || stale}
                           className="pulse-quick-pay"
-                          aria-label={`Mark ${bill.name} paid`}
+                          aria-label={t.markPaidAria(bill.name)}
                           onClick={() =>
                             void markPaid(bill, {
                               paidOn: today,
@@ -813,8 +870,8 @@ export function BillsPageView() {
                         >
                           <CheckIcon size={13} weight="bold" aria-hidden="true" />
                           <ActionLabel
-                            idle="Mark paid"
-                            busy="Recording…"
+                            idle={t.markPaid}
+                            busy={t.recording}
                             isBusy={payingBillId === bill.id}
                           />
                         </button>
@@ -823,7 +880,7 @@ export function BillsPageView() {
                         type="button"
                         disabled={busy || stale}
                         className="pulse-btn-icon"
-                        aria-label={"Edit " + bill.name}
+                        aria-label={t.editAria(bill.name)}
                         onClick={(event) => openForm(bill, event.currentTarget)}
                       >
                         <PencilSimpleIcon size={16} aria-hidden="true" />
@@ -832,7 +889,7 @@ export function BillsPageView() {
                         type="button"
                         disabled={busy || stale}
                         className="pulse-btn-icon"
-                        aria-label={"Delete " + bill.name}
+                        aria-label={t.deleteAria(bill.name)}
                         onClick={() => void remove(bill)}
                       >
                         <TrashIcon size={16} aria-hidden="true" />
@@ -870,7 +927,7 @@ export function BillsPageView() {
             void vehicleState.refresh();
           }}
           onSaved={(vehicle, created) => {
-            setVehicleNotice(created ? `${vehicle.name} added.` : "Vehicle details saved.");
+            setVehicleNotice(created ? t.vehicleAdded(vehicle.name) : t.vehicleSaved);
             if (created) setSpace({ kind: "vehicles", vehicleId: vehicle.id });
           }}
         />
@@ -889,8 +946,8 @@ export function BillsPageView() {
             if (space.kind === "custom" && space.spaceId === archived.id) setSpace({ kind: "all" });
             setVehicleNotice(
               count > 0
-                ? `${archived.name} archived. Its ${count === 1 ? "bill is" : "bills are"} in All Bills with their history.`
-                : `${archived.name} archived.`,
+                ? t.spaceArchivedWithBills(archived.name, count)
+                : t.spaceArchivedEmpty(archived.name),
             );
             void loadAll();
           }}
@@ -908,8 +965,8 @@ export function BillsPageView() {
           onArchived={(vehicle, cancelled) => {
             setVehicleNotice(
               cancelled
-                ? `${vehicle.name} archived. Its bills are marked Cancelled and their history is kept.`
-                : `${vehicle.name} archived. Its bills stay active.`,
+                ? t.vehicleArchivedCancelled(vehicle.name)
+                : t.vehicleArchivedKept(vehicle.name),
             );
             if (cancelled) void loadAll();
           }}
@@ -927,12 +984,12 @@ export function BillsPageView() {
           onBlur={() => setPaidToastPaused(false)}
         >
           <p>
-            Marked <strong>{paidBanner.billName}</strong> paid ·{" "}
+            {calT.paidToastPrefix} <strong>{paidBanner.billName}</strong> {calT.paidToastSuffix} ·{" "}
             {paidBanner.closed
-              ? "Bill closed"
+              ? calT.paidToastClosed
               : paidBanner.nextDueDate
-                ? `Next due ${billShortDate(paidBanner.nextDueDate)}`
-                : "Recorded"}
+                ? calT.paidToastNextDue(billShortDate(paidBanner.nextDueDate, locale))
+                : calT.paidToastRecorded}
           </p>
           <button
             type="button"
@@ -944,14 +1001,14 @@ export function BillsPageView() {
             }}
           >
             <ArrowCounterClockwiseIcon size={13} weight="bold" aria-hidden="true" />
-            Undo
+            {common.actions.undo}
           </button>
         </div>
       )}
 
       {!billsLoading && bills.length > 0 && (
         <footer className="pulse-footer">
-          <small>Product logos identify services and belong to their respective owners.</small>
+          <small>{calT.logosFootnote}</small>
         </footer>
       )}
     </>

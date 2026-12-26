@@ -440,4 +440,24 @@ describe("Identity and Tracker over HTTP", () => {
     );
     expect(fixed.status).toBe(200);
   });
+
+  it("persists and validates display locale preference on /me", async () => {
+    const cookie = await signupAndLogin("locale-http@example.test");
+    const initial = await (await call("/me", "GET", undefined, { cookie })).json();
+    expect(initial.locale).toBeNull();
+
+    const toThai = await call("/me", "PATCH", { locale: "th" }, { cookie });
+    expect(toThai.status).toBe(200);
+    expect(await toThai.json()).toMatchObject({ locale: "th" });
+    expect(
+      await (await call("/me", "GET", undefined, { cookie })).json(),
+    ).toMatchObject({ locale: "th" });
+
+    const invalid = await call("/me", "PATCH", { locale: "jp" }, { cookie });
+    expect(invalid.status).toBe(400);
+
+    const toEnglish = await call("/me", "PATCH", { locale: "en" }, { cookie });
+    expect(toEnglish.status).toBe(200);
+    expect(await toEnglish.json()).toMatchObject({ locale: "en" });
+  });
 });

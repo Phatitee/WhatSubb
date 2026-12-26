@@ -12,6 +12,7 @@ import {
   addMonthsClamped,
 } from "./cycles";
 import { monthStart, rangeEntries } from "./dashboard";
+import { formatMoney, type Locale } from "./i18n";
 
 type Currency = Bill["currency"];
 
@@ -221,11 +222,14 @@ export type OfferComparison = {
 };
 
 /** Full current cost against the full cost of an offer that starts on `start`. */
-export function compareOffer(input: {
-  current: readonly CurrentCost[];
-  offer: OfferTerms;
-  start: string;
-}): OfferComparison {
+export function compareOffer(
+  input: {
+    current: readonly CurrentCost[];
+    offer: OfferTerms;
+    start: string;
+  },
+  locale: Locale = "en",
+): OfferComparison {
   const { current, offer, start } = input;
   const windowEnd = shiftCalendarMonths(start, 12);
   const missing = missingTerms(offer);
@@ -250,14 +254,23 @@ export function compareOffer(input: {
     offer12Months,
     difference12Months: comparable && offer12Months !== null ? current12Months - offer12Months : null,
     commitmentBeyond12Months: commitmentBeyond(offer, start, windowEnd),
-    introLabel: offer.promo ? introLabel(offer) : null,
+    introLabel: offer.promo ? introLabel(offer, locale) : null,
     missing,
   };
 }
 
 /** "79.00 THB total for 3 months": a promotional total is never shown as a monthly price. */
-export function introLabel({ promo, currency }: Pick<OfferTerms, "promo" | "currency">): string | null {
+export function introLabel(
+  { promo, currency }: Pick<OfferTerms, "promo" | "currency">,
+  locale: Locale = "en",
+): string | null {
   if (!promo) return null;
+  if (locale === "th") {
+    const price = formatMoney(promo.amountMinor, currency, "th");
+    return promo.basis === "total"
+      ? `รวม ${price} สำหรับ ${promo.months} เดือน`
+      : `${price} ต่อเดือน นาน ${promo.months} เดือน`;
+  }
   const months = `${promo.months} ${promo.months === 1 ? "month" : "months"}`;
   const price = formatMinorUnits(promo.amountMinor, currency);
   return promo.basis === "total" ? `${price} total for ${months}` : `${price} per month for ${months}`;

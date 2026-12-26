@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import type { Bill } from "../../../../lib/bills";
 import { addDaysIso, formatMinorUnits, getNextDueDate, occurrenceAmountInMinorUnits } from "../../../../lib/cycles";
+import { formatDate as formatLocaleDate, formatMoney as formatLocaleMoney } from "../../../../lib/i18n";
 import {
   chargesThrough,
   planCollections,
@@ -12,7 +13,7 @@ import {
   type SplitMode,
 } from "../../../../lib/splits";
 import type { SplitCollection, SplitMember, SplitShare } from "../../../../lib/splits-api";
-import { insertNotification } from "../discovery/discovery-core";
+import { accountLocale, insertNotification } from "../discovery/discovery-core";
 import { syncSplitReminders, todayInTimeZone } from "../reminders";
 import { transaction } from "../shared";
 import { loadOwnedSubscription, type SubscriptionRow } from "../tracker";
@@ -158,6 +159,7 @@ export async function ensureCollections(
     result.moved = 1;
   }
   const members = create.length ? await loadMembers(db, accountId, split.id) : [];
+  const locale = create.length ? await accountLocale(db, accountId) : "en";
   for (const charge of create) {
     const plan = planShares({
       total: charge.amountInMinorUnits,
@@ -168,10 +170,16 @@ export async function ensureCollections(
     });
     if (!plan.ok) {
       // Never guess new custom amounts. Ask the owner, and create nothing until they decide.
+      const totalStr =
+        locale === "th"
+          ? formatLocaleMoney(charge.amountInMinorUnits, bill.currency, "th")
+          : formatMinorUnits(charge.amountInMinorUnits, bill.currency);
       await insertNotification(db, accountId, {
         kind: "split_amounts",
-        title: `Check how ${bill.name} is split`,
-        body: `The amounts no longer add up to ${formatMinorUnits(charge.amountInMinorUnits, bill.currency)}. The next collection starts after you update them.`,
+        title: locale === "th" ? `ตรวจสอบยอดหารของบิล ${bill.name}` : `Check how ${bill.name} is split`,
+        body: locale === "th"
+          ? `ยอดที่แบ่งไว้ไม่ตรงกับยอดบิล ${totalStr} รอบเก็บเงินถัดไปจะเริ่มหลังคุณอัปเดตยอดแล้ว`
+          : `The amounts no longer add up to ${totalStr}. The next collection starts after you update them.`,
         subscriptionId: bill.id,
         dedupeKey: `split-amounts:${split.id}:${charge.dueDate}`,
       }, now);
@@ -188,8 +196,10 @@ export async function ensureCollections(
     await insertShares(db, accountId, rows[0].id, plan.shares, null);
     await insertNotification(db, accountId, {
       kind: "split_ready",
-      title: `Time to collect for ${bill.name}`,
-      body: `The charge is on ${charge.dueDate}. Open the bill to send each friend a QR.`,
+      title: locale === "th" ? `ถึงเวลาเก็บเงินหารบิล ${bill.name}` : `Time to collect for ${bill.name}`,
+      body: locale === "th"
+        ? `รอบบิลวันที่ ${formatLocaleDate(charge.dueDate, "th")} เปิดบิลเพื่อส่ง QR ให้เพื่อนแต่ละคน`
+        : `The charge is on ${charge.dueDate}. Open the bill to send each friend a QR.`,
       subscriptionId: bill.id,
       dedupeKey: `split-ready:${rows[0].id}`,
     }, now);
@@ -418,10 +428,15 @@ export async function runSplitPass(pool: Pool, now: Date, accountId?: string): P
   );
   for (const item of overdue) {
     try {
+      const locale = await accountLocale(pool, item.accountId);
       const inserted = await insertNotification(pool, item.accountId, {
         kind: "split_unpaid",
-        title: `${item.unpaidCount} unpaid ${item.unpaidCount === 1 ? "share" : "shares"} for ${item.name}`,
-        body: `The charge was on ${item.dueDate}. Open the bill to send the QR again or mark a share as paid.`,
+        title: locale === "th"
+          ? `บิล ${item.name} มีเพื่อนค้างจ่าย ${item.unpaidCount} คน`
+          : `${item.unpaidCount} unpaid ${item.unpaidCount === 1 ? "share" : "shares"} for ${item.name}`,
+        body: locale === "th"
+          ? `รอบบิลวันที่ ${formatLocaleDate(item.dueDate, "th")} เปิดบิลเพื่อส่ง QR ซ้ำหรือบันทึกว่าจ่าย`
+          : `The charge was on ${item.dueDate}. Open the bill to send the QR again or mark a share as paid.`,
         subscriptionId: item.subscriptionId,
         dedupeKey: `split-unpaid:${item.collectionId}`,
       }, now);

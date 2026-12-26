@@ -9,9 +9,12 @@ import {
   api,
   ApiError,
   consumeReadyMeSync,
+  normalizeAccountProfile,
   type AccountProfile,
 } from "../lib/tracker-api";
 import { currentLocation, loginUrl } from "../lib/app-actions";
+import { scheduleCatalog } from "../lib/i18n/messages/schedule";
+import { useCatalog } from "../lib/i18n/react";
 import { useAppShell } from "./app-shell";
 import { InlineRetryCard, useDelayedVisible, useSlowWait } from "./loading-ui";
 import { Tracker } from "./tracker";
@@ -20,6 +23,7 @@ const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export function AccountTracker() {
+  const t = useCatalog(scheduleCatalog).loading;
   const shell = useAppShell();
   const [account, setAccount] = useState<AccountProfile | null>(() =>
     getVerifiedAccount(),
@@ -78,20 +82,13 @@ export function AccountTracker() {
     try {
       const response = await api("/me");
       const me = (await response.json()) as Partial<AccountProfile>;
-      if (!me.id || !me.email) throw Error();
+      const verified = normalizeAccountProfile(me);
+      if (!verified) throw Error();
       if (id === revision.current) {
-        if (previousAccountId.current && previousAccountId.current !== me.id) {
+        if (previousAccountId.current && previousAccountId.current !== verified.id) {
           clearAccountCache();
         }
-        previousAccountId.current = me.id;
-        const verified: AccountProfile = {
-          id: me.id,
-          email: me.email,
-          name: me.name || me.email.split("@")[0],
-          emailVerified: Boolean(me.emailVerified),
-          timezone: me.timezone || "Asia/Bangkok",
-          remindersEnabled: me.remindersEnabled ?? true,
-        };
+        previousAccountId.current = verified.id;
         setVerifiedAccount(verified);
         setAccount(verified);
         setMode("ready");
@@ -161,7 +158,7 @@ export function AccountTracker() {
         redirectToLogin(undefined, false);
       } else {
         signingOutRef.current = false;
-        setMessage("Couldn’t sign out. Try again.");
+        setMessage(t.signOutFailed);
         setBusy(false);
       }
     }
@@ -182,9 +179,7 @@ export function AccountTracker() {
       <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
         {showCheckingStatus && (
           <p role="status" className="pulse-loading-card">
-            {slowChecking
-              ? "Still checking your account — this is taking longer than usual."
-              : "Checking your account…"}
+            {slowChecking ? t.checkingAccountSlow : t.checkingAccount}
           </p>
         )}
       </main>
@@ -195,7 +190,7 @@ export function AccountTracker() {
     return (
       <main id="main" className="pulse-main" tabIndex={-1}>
         <InlineRetryCard
-          message="Couldn’t check your account."
+          message={t.checkAccountFailed}
           retrying={retrying}
           onRetry={() => {
             if (inFlight.current) return;

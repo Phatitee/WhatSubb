@@ -10,6 +10,7 @@ import { FeedController } from "./feed/feed-controller";
 import { FeedService } from "./feed/feed-service";
 import { Identity, IdentityController } from "./identity";
 import { LogoService, LogosController } from "./logos";
+import { PaymentMethodsController } from "./payment-methods";
 import { PaymentsController } from "./payments";
 import { ReceiptOcrService } from "./receipts/receipt-service";
 import { ReceiptsController } from "./receipts/receipts-controller";
@@ -36,6 +37,7 @@ export async function createApi(options: ApiOptions, serveWeb = false) {
       DiscoveryController,
       VehiclesController,
       SpacesController,
+      PaymentMethodsController,
       SplitsController,
       PromptPayController,
       FeedController,

@@ -29,60 +29,44 @@ export function readGmailOutcome(value: string | null): GmailConnectOutcome | nu
   return value && OUTCOMES.has(value as GmailConnectOutcome) ? (value as GmailConnectOutcome) : null;
 }
 
-/** The note shown while the Google OAuth app is in Testing. */
-export const GMAIL_TESTING_NOTE =
-  "Gmail sync is in testing. Only Google accounts that have been invited can connect, and Google asks you to reconnect every seven days. Reconnecting doesn’t need a new invite.";
+import { pickCatalog, type Locale } from "./i18n";
+import { receiptsCatalog } from "./i18n/messages/receipts";
 
-export function gmailOutcomeMessage(outcome: GmailConnectOutcome, testing: boolean): GmailOutcomeMessage {
+export function gmailTestingNote(locale: Locale = "en"): string {
+  return pickCatalog(receiptsCatalog, locale).gmail.testingNote;
+}
+
+/** The note shown while the Google OAuth app is in Testing. */
+export const GMAIL_TESTING_NOTE = receiptsCatalog.en.gmail.testingNote;
+
+export function gmailOutcomeMessage(
+  outcome: GmailConnectOutcome,
+  testing: boolean,
+  locale: Locale = "en",
+): GmailOutcomeMessage {
+  const t = pickCatalog(receiptsCatalog, locale).gmail.outcomes;
   switch (outcome) {
     case "connected":
-      return {
-        tone: "notice",
-        text: "Gmail connected. The first search runs in the background, and anything it finds waits in Pending Review.",
-        retry: false,
-      };
+      return { tone: "notice", text: t.connected, retry: false };
     case "cancelled":
-      return { tone: "notice", text: "Gmail was not connected. Nothing changed.", retry: true };
+      return { tone: "notice", text: t.cancelled, retry: true };
     case "denied":
-      return {
-        tone: "alert",
-        text: testing
-          ? "Google didn’t give WhatSubb access to Gmail, so nothing changed. If you chose Cancel, you can try again. If Google said access is blocked, this Google account may not be invited yet: ask the person who invited you to add it, then try again."
-          : "Google didn’t give WhatSubb access to Gmail, so nothing changed. If you meant to connect, try again.",
-        retry: true,
-      };
+      return { tone: "alert", text: testing ? t.deniedTesting : t.denied, retry: true };
     case "scope_missing":
-      return {
-        tone: "alert",
-        text: "Gmail wasn’t connected because read access wasn’t allowed on Google’s screen. Try again and tick the box that lets WhatSubb read your email.",
-        retry: true,
-      };
+      return { tone: "alert", text: t.scope_missing, retry: true };
     case "expired":
-      return {
-        tone: "alert",
-        text: "That Google sign-in link expired or was already used. Start again to connect Gmail.",
-        retry: true,
-      };
+      return { tone: "alert", text: t.expired, retry: true };
     case "setup":
-      return {
-        tone: "alert",
-        text: "Gmail sync isn’t set up correctly on this server, so connecting didn’t work. Everything else in WhatSubb works as usual.",
-        retry: false,
-      };
+      return { tone: "alert", text: t.setup, retry: false };
     case "unavailable":
-      return {
-        tone: "alert",
-        text: "Gmail sync isn’t set up on this server yet. You can still scan receipts or add subscriptions yourself.",
-        retry: false,
-      };
+      return { tone: "alert", text: t.unavailable, retry: false };
     case "failed":
-      return { tone: "alert", text: "Gmail couldn’t be connected. Try again in a moment.", retry: true };
+      return { tone: "alert", text: t.failed, retry: true };
   }
 }
 
 /** Status line for a mailbox whose access ended. */
-export function gmailAccessEndedText(testing: boolean): string {
-  return testing
-    ? "Gmail access has ended. Google ends access for apps in testing after seven days. Reconnect Gmail to keep finding subscriptions; you won’t need a new invite."
-    : "Gmail access has ended. Reconnect Gmail to keep finding subscriptions.";
+export function gmailAccessEndedText(testing: boolean, locale: Locale = "en"): string {
+  const t = pickCatalog(receiptsCatalog, locale).gmail;
+  return testing ? t.accessEndedTesting : t.accessEnded;
 }

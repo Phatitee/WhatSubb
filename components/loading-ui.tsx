@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { ArrowClockwiseIcon } from "@phosphor-icons/react";
+import { scheduleCatalog } from "../lib/i18n/messages/schedule";
+import { useCatalog } from "../lib/i18n/react";
 
 export function useDelayedVisible(active: boolean, delayMs = 250): boolean {
   const [visible, setVisible] = useState(false);
@@ -57,13 +59,14 @@ export function InlineRetryCard({
   message,
   onRetry,
   retrying = false,
-  retryLabel = "Retry",
+  retryLabel,
 }: {
   message: string;
   onRetry: () => void;
   retrying?: boolean;
   retryLabel?: string;
 }) {
+  const t = useCatalog(scheduleCatalog).loading;
   return (
     <div role="alert" className="pulse-error-card">
       <p className="pulse-error-card-msg">{message}</p>
@@ -74,13 +77,14 @@ export function InlineRetryCard({
         onClick={onRetry}
       >
         <ArrowClockwiseIcon size={15} weight="bold" aria-hidden="true" />
-        <ActionLabel idle={retryLabel} busy="Retrying…" isBusy={retrying} />
+        <ActionLabel idle={retryLabel ?? t.retry} busy={t.retrying} isBusy={retrying} />
       </button>
     </div>
   );
 }
 
 export function ScheduleSkeleton({ slowWait = false }: { slowWait?: boolean }) {
+  const t = useCatalog(scheduleCatalog).loading;
   return (
     <div className="pulse-home-grid pulse-skeleton-region" data-testid="schedule-skeleton">
       <div className="pulse-card-dark pulse-home-summary" aria-hidden="true">
@@ -144,7 +148,7 @@ export function ScheduleSkeleton({ slowWait = false }: { slowWait?: boolean }) {
 
       {slowWait && (
         <p className="pulse-slow-note pulse-form-span-2" role="status">
-          Still loading your schedule — this is taking longer than usual.
+          {t.scheduleSlow}
         </p>
       )}
     </div>
@@ -158,6 +162,7 @@ export function BillsListSkeleton({
   rows?: number;
   slowWait?: boolean;
 }) {
+  const t = useCatalog(scheduleCatalog).loading;
   return (
     <div className="pulse-bills-list pulse-skeleton-region" data-testid="bills-skeleton">
       {Array.from({ length: rows }, (_, i) => (
@@ -175,7 +180,7 @@ export function BillsListSkeleton({
       ))}
       {slowWait && (
         <p className="pulse-slow-note" role="status">
-          Still loading your bills — this is taking longer than usual.
+          {t.billsSlow}
         </p>
       )}
     </div>
@@ -183,6 +188,7 @@ export function BillsListSkeleton({
 }
 
 export function CalendarDaySkeleton({ slowWait = false }: { slowWait?: boolean }) {
+  const t = useCatalog(scheduleCatalog).loading;
   return (
     <div className="pulse-stack pulse-skeleton-region" data-testid="calendar-day-skeleton">
       {Array.from({ length: 2 }, (_, i) => (
@@ -197,7 +203,7 @@ export function CalendarDaySkeleton({ slowWait = false }: { slowWait?: boolean }
       ))}
       {slowWait && (
         <p className="pulse-slow-note" role="status">
-          Still loading scheduled bills for this month…
+          {t.calendarSlow}
         </p>
       )}
     </div>
@@ -208,13 +214,14 @@ export function SectionRowsSkeleton({
   rows = 2,
   testId,
   slowWait = false,
-  slowLabel = "Still loading this section…",
+  slowLabel,
 }: {
   rows?: number;
   testId?: string;
   slowWait?: boolean;
   slowLabel?: string;
 }) {
+  const t = useCatalog(scheduleCatalog).loading;
   return (
     <div className="pulse-stack pulse-skeleton-region" data-testid={testId}>
       {Array.from({ length: rows }, (_, i) => (
@@ -231,7 +238,7 @@ export function SectionRowsSkeleton({
       ))}
       {slowWait && (
         <p className="pulse-slow-note" role="status">
-          {slowLabel}
+          {slowLabel ?? t.sectionSlow}
         </p>
       )}
     </div>

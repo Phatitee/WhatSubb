@@ -4,12 +4,14 @@ import {
   type BillCategory,
   type CustomDueDate,
 } from "./bills";
+import { isLocale, type Locale } from "./i18n";
 import type { VehicleRenewalType } from "./vehicles";
 
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code?: string,
+    readonly detail?: string,
   ) {
     super("HTTP " + status);
   }
@@ -22,6 +24,7 @@ export interface AccountProfile {
   emailVerified: boolean;
   timezone: string;
   remindersEnabled?: boolean;
+  locale?: Locale | null;
 }
 
 export interface PaymentRecord {
@@ -56,6 +59,7 @@ export function normalizeAccountProfile(
     emailVerified: Boolean(me.emailVerified),
     timezone: me.timezone || "Asia/Bangkok",
     remindersEnabled: me.remindersEnabled ?? true,
+    locale: isLocale(me.locale) ? me.locale : null,
   };
 }
 
@@ -88,6 +92,12 @@ function consumePrefetchedMe(): Promise<PrefetchedMeResult> | null {
   return pending;
 }
 
+function activeClientLocale(): Locale | null {
+  if (typeof document === "undefined") return null;
+  const lang = document.documentElement?.lang;
+  return isLocale(lang) ? lang : null;
+}
+
 export async function api(
   path: string,
   method = "GET",
@@ -96,15 +106,17 @@ export async function api(
   extraHeaders?: Record<string, string>,
 ) {
   let response: Response;
+  const clientLocale = activeClientLocale();
   if (path === "/me" && method === "GET" && !body && version === undefined && !extraHeaders) {
     const prefetched = consumePrefetchedMe();
     if (prefetched) {
       const settled = await prefetched;
       if ("error" in settled) throw settled.error;
       if (!settled.ok) {
-        const payload = settled.data as { error?: unknown } | null;
+        const payload = settled.data as { error?: unknown; message?: unknown } | null;
         const code = typeof payload?.error === "string" ? payload.error : undefined;
-        throw new ApiError(settled.status, code);
+        const detail = typeof payload?.message === "string" ? payload.message : undefined;
+        throw new ApiError(settled.status, code, detail);
       }
       return new Response(JSON.stringify(settled.data), {
         status: settled.status,
@@ -115,6 +127,7 @@ export async function api(
       method,
       credentials: "same-origin",
       cache: "no-store",
+      ...(clientLocale ? { headers: { "X-WhatSubb-Locale": clientLocale } } : {}),
     });
   } else {
     response = await fetch("/api/v1" + path, {
@@ -124,6 +137,7 @@ export async function api(
       headers: {
         ...(body && { "Content-Type": "application/json" }),
         ...(version !== undefined && { "If-Match": '"' + version + '"' }),
+        ...(clientLocale && { "X-WhatSubb-Locale": clientLocale }),
         ...extraHeaders,
       },
       body: body && JSON.stringify(body),
@@ -131,15 +145,43 @@ export async function api(
   }
   if (!response.ok) {
     let code: string | undefined;
+    let detail: string | undefined;
     try {
-      const payload = (await response.json()) as { error?: unknown };
+      const payload = (await response.json()) as { error?: unknown; message?: unknown };
       if (typeof payload.error === "string") code = payload.error;
+      if (typeof payload.message === "string") detail = payload.message;
     } catch {
       // ignore non-JSON error responses
     }
-    throw new ApiError(response.status, code);
+    throw new ApiError(response.status, code, detail);
   }
   return response;
+}
+
+/**
+ * Posts to an auth endpoint that accepts an optional `locale` field.
+ * During deploy windows where the web frontend ships before the API, an older
+ * API rejects the unknown `locale` key with a bare HTTP 400 (`message: "Bad Request"`).
+ * Retries once without `locale` while never retrying explicit field validation errors.
+ */
+export async function postAuthWithLocaleFallback<T extends Record<string, unknown>>(
+  path: "/auth/signup" | "/auth/resend-verification" | "/auth/forgot-password",
+  body: T,
+  locale: Locale,
+  requestFn: typeof api = api,
+): Promise<Response> {
+  try {
+    return await requestFn(path, "POST", { ...body, locale });
+  } catch (err) {
+    if (
+      err instanceof ApiError &&
+      err.status === 400 &&
+      (!err.detail || err.detail === "Bad Request")
+    ) {
+      return requestFn(path, "POST", body);
+    }
+    throw err;
+  }
 }
 
 export type ApiSubscriptionRow = {
@@ -166,6 +208,7 @@ export type ApiSubscriptionRow = {
   vehicleId?: string | null;
   vehicleRenewalType?: VehicleRenewalType | null;
   space?: string | null;
+  paymentMethodId?: string | null;
   version?: number;
 };
 
@@ -210,6 +253,7 @@ export function accountBill(row: ApiSubscriptionRow): TrackerBill {
       ? { vehicleRenewalType: row.vehicleRenewalType }
       : {}),
     ...(row.space ? { space: row.space } : {}),
+    ...(row.paymentMethodId ? { paymentMethodId: row.paymentMethodId } : {}),
     ...(row.nextBillingDateSource !== undefined
       ? { nextBillingDateSource: row.nextBillingDateSource }
       : {}),

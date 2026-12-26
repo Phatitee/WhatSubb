@@ -805,4 +805,37 @@ describe("Subscription discovery and confirmation", () => {
     await sync(cookie, mailbox, { rangeDays: 365 });
     expect(await names(cookie)).toEqual(["RescuedCloud"]);
   });
+
+  it("writes notifications in Thai with Buddhist-era dates and baht when account locale is th", async () => {
+    const cookie = await signup("thai-notify@example.test");
+    expect((await call("/me", "PATCH", { locale: "th" }, { cookie })).status).toBe(200);
+    const inThreeDays = new Date(currentNow.getTime() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const expectedBeYear = String(Number(inThreeDays.slice(0, 4)) + 543);
+    const createdSub = await call(
+      "/subscriptions",
+      "POST",
+      {
+        name: "Netflix",
+        amountInMinorUnits: 41900,
+        currency: "THB",
+        cycle: "monthly",
+        nextBillingDate: inThreeDays,
+        nextBillingDateSource: "user-confirmed",
+      },
+      { cookie },
+    );
+    expect(createdSub.status).toBe(201);
+
+    const notifications = await json<{ kind: string; title: string; body: string | null }[]>(
+      await call("/notifications", "GET", undefined, { cookie }),
+    );
+    const upcoming = notifications.find((n) => n.kind === "upcoming_charge")!;
+    const monthly = notifications.find((n) => n.kind === "monthly_summary")!;
+    expect(upcoming.title).toContain("Netflix ครบกำหนดวันที่");
+    expect(upcoming.title).toContain(expectedBeYear);
+    expect(upcoming.body).toContain("419.00 บาท");
+    expect(monthly.title).toContain(expectedBeYear);
+    expect(monthly.body).toContain("บาท");
+    expect(upcoming.title).not.toMatch(/[๐-๙]/);
+  });
 });

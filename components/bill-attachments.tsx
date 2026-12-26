@@ -19,6 +19,8 @@ import {
   type ReceiptDocumentItem,
 } from "../lib/receipts-api";
 import { ApiError } from "../lib/tracker-api";
+import { receiptsCatalog } from "../lib/i18n/messages/receipts";
+import { useCatalog, useMessages } from "../lib/i18n/react";
 import {
   ActionLabel,
   InlineRetryCard,
@@ -34,6 +36,10 @@ export function BillAttachmentsCard({
   subscriptionId: string;
   disabled?: boolean;
 }) {
+  const common = useMessages();
+  const rT = useCatalog(receiptsCatalog);
+  const t = rT.attachments;
+  const scanT = rT.scan;
   const [docs, setDocs] = useState<ReceiptDocumentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -60,13 +66,13 @@ export function BillAttachmentsCard({
         // Degrade silently if endpoint is unmounted in isolated static mocks
         setDocs([]);
       } else {
-        setLoadError("Couldn’t load attachments for this bill.");
+        setLoadError(t.loadError);
       }
     } finally {
       setLoading(false);
       loadInFlightRef.current = false;
     }
-  }, [subscriptionId]);
+  }, [subscriptionId, t.loadError]);
 
   useEffect(() => {
     void load();
@@ -81,11 +87,11 @@ export function BillAttachmentsCard({
     setNotice("");
 
     if (file.size === 0) {
-      setError("File is empty.");
+      setError(scanT.fileEmpty);
       return;
     }
     if (file.size > MAX_DOCUMENT_BYTES) {
-      setError("File exceeds the 10 MB size limit.");
+      setError(scanT.fileTooLarge);
       return;
     }
 
@@ -99,11 +105,11 @@ export function BillAttachmentsCard({
       setLoadError("");
       setNotice(
         uploaded.duplicateOfDocumentId
-          ? `Attached ${uploaded.originalFilename} (an identical file already exists in your account).`
-          : `Attached ${uploaded.originalFilename}.`,
+          ? t.attachedDuplicate(uploaded.originalFilename)
+          : t.attached(uploaded.originalFilename),
       );
     } catch (err) {
-      setError(receiptActionError(err, "Couldn’t attach this file. Try again."));
+      setError(receiptActionError(err, t.attachFailed));
     } finally {
       setUploading(false);
     }
@@ -117,22 +123,20 @@ export function BillAttachmentsCard({
     try {
       await deleteDocument(doc.id);
       setDocs((prev) => prev.filter((item) => item.id !== doc.id));
-      setNotice(`Deleted ${doc.originalFilename}.`);
+      setNotice(scanT.deletedFile(doc.originalFilename));
     } catch (err) {
-      setError(receiptActionError(err, "Couldn’t delete that attachment. Try again."));
+      setError(receiptActionError(err, t.deleteFailed));
     } finally {
       setDeletingId(null);
     }
   }
 
   return (
-    <div className="pulse-card" aria-label="Bill attachments" aria-busy={loading || uploading}>
+    <div className="pulse-card" aria-label={t.ariaLabel} aria-busy={loading || uploading}>
       <div className="pulse-section-head" style={{ marginBottom: 8 }}>
         <div>
-          <h3 className="pulse-section-title">Attachments</h3>
-          <p className="pulse-section-sub">
-            JPEG, PNG, or PDF up to 10 MB · visible only to you
-          </p>
+          <h3 className="pulse-section-title">{t.title}</h3>
+          <p className="pulse-section-sub">{t.subtitle}</p>
         </div>
         <button
           type="button"
@@ -141,12 +145,12 @@ export function BillAttachmentsCard({
           onClick={() => fileInputRef.current?.click()}
         >
           <PaperclipIcon size={15} aria-hidden="true" />
-          <ActionLabel idle="Attach file" busy="Uploading…" isBusy={uploading} />
+          <ActionLabel idle={t.attachFile} busy={scanT.uploading} isBusy={uploading} />
         </button>
         <input
           ref={fileInputRef}
           type="file"
-          aria-label="Attach document file"
+          aria-label={t.attachAria}
           className="pulse-sr-file"
           onChange={(e) => void handleFileChange(e)}
         />
@@ -175,12 +179,12 @@ export function BillAttachmentsCard({
             rows={2}
             testId="attachments-skeleton"
             slowWait={slowWait}
-            slowLabel="Still loading attachments…"
+            slowLabel={t.stillLoading}
           />
         ) : null
       ) : docs.length === 0 ? (
         <p className="pulse-section-sub" style={{ margin: 0 }}>
-          No receipts, policies, or tax slips attached yet.
+          {t.empty}
         </p>
       ) : (
         <ul className="pulse-attach-list">
@@ -209,19 +213,19 @@ export function BillAttachmentsCard({
                   className="pulse-btn pulse-btn-sm pulse-btn-surface"
                 >
                   <ArrowSquareOutIcon size={14} aria-hidden="true" />
-                  View
+                  {scanT.viewBtn}
                 </a>
                 <button
                   type="button"
                   className="pulse-btn pulse-btn-sm pulse-btn-danger-outline"
-                  aria-label={`Delete ${doc.originalFilename}`}
+                  aria-label={scanT.deleteFileAria(doc.originalFilename)}
                   disabled={disabled || deletingId === doc.id}
                   onClick={() => void handleDelete(doc)}
                 >
                   <TrashIcon size={14} aria-hidden="true" />
                   <ActionLabel
-                    idle="Delete"
-                    busy="Deleting…"
+                    idle={common.actions.delete}
+                    busy={t.deleting}
                     isBusy={deletingId === doc.id}
                   />
                 </button>

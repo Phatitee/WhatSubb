@@ -50,6 +50,7 @@ import type {
   ScenarioResponse,
 } from "../../../../lib/feed-view";
 import { compareOffer, previewScenario, type OfferComparison, type OfferTerms } from "../../../../lib/scenario";
+import { formatDate as formatLocaleDate, formatMoney as formatLocaleMoney, isLocale, type Locale } from "../../../../lib/i18n";
 import { accountBill, type TrackerBill } from "../../../../lib/tracker-api";
 import { todayInTimeZone } from "../reminders";
 import { API_OPTIONS, type ApiOptions, transaction } from "../shared";
@@ -84,6 +85,7 @@ type Context = {
   now: Date;
   today: string;
   marketToday: string;
+  locale: Locale;
   profile: FeedProfile;
   tracked: Tracked[];
   charges: Map<string, ConfirmedCharge[]>;
@@ -92,7 +94,7 @@ type Context = {
   offers: OfferRow[];
 };
 
-export type FeedAccount = { id: string; timezone: string };
+export type FeedAccount = { id: string; timezone: string; locale?: Locale | null };
 
 const HOUR = 3_600_000;
 const STALE_AFTER = 48 * HOUR;
@@ -102,16 +104,40 @@ const NEWS_DAYS = 120;
 const CHANGE_DAYS = 60;
 
 const longDate = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" });
-const spoken = (iso: string) => longDate.format(new Date(iso + "T00:00:00Z"));
+const spoken = (iso: string, locale: Locale = "en") =>
+  locale === "th"
+    ? formatLocaleDate(iso, "th", { day: "numeric", month: "long", year: "numeric" })
+    : longDate.format(new Date(iso + "T00:00:00Z"));
 const isoDate = (value: Date) => value.toISOString().slice(0, 10);
-const price = (minor: number, currency: string) => money(minor / 100, currency);
+const price = (minor: number, currency: string, locale: Locale = "en") =>
+  locale === "th" && (currency === "THB" || currency === "USD")
+    ? formatLocaleMoney(minor, currency, "th")
+    : money(minor / 100, currency);
 const same = (a: string, b: string) => normalizeMerchantKey(a) === normalizeMerchantKey(b);
 
 const PROVIDERS = [...MOBILE_PROVIDERS, ...INTERNET_PROVIDERS, ...MEMBERSHIPS, ...FIXTURE_INTERNET_PROVIDERS];
 const providerName = (key: string) => PROVIDERS.find((p) => p.key === key)?.name ?? key;
 
-const perCycle = (bill: Bill) =>
-  bill.cycle === "monthly" ? "a month" : bill.cycle === "annual" ? "a year" : bill.cycle === "weekly" ? "a week" : "each time";
+const COUNTRY_NAMES_TH: Record<string, string> = {
+  TH: "ประเทศไทย",
+  JP: "ญี่ปุ่น",
+  MY: "มาเลเซีย",
+  SG: "สิงคโปร์",
+  US: "สหรัฐอเมริกา",
+};
+
+const perCycle = (bill: Bill, locale: Locale = "en") => {
+  if (locale === "th") {
+    return bill.cycle === "monthly"
+      ? "ต่อเดือน"
+      : bill.cycle === "annual"
+        ? "ต่อปี"
+        : bill.cycle === "weekly"
+          ? "ต่อสัปดาห์"
+          : "ต่อรอบ";
+  }
+  return bill.cycle === "monthly" ? "a month" : bill.cycle === "annual" ? "a year" : bill.cycle === "weekly" ? "a week" : "each time";
+};
 
 const offerTerms = (o: OfferRow): OfferTerms => ({
   currency: o.currency,
@@ -126,8 +152,19 @@ const offerTerms = (o: OfferRow): OfferTerms => ({
 /** A service that comes at no extra cost with a plan the customer already pays for. */
 const isIncludedBenefit = (o: OfferRow) => o.offerType === "bundle" && o.providerKey !== null && o.ongoingMinor === 0;
 
-function conditionsOf(o: OfferRow): string[] {
+function conditionsOf(o: OfferRow, locale: Locale = "en"): string[] {
   const conditions: string[] = [];
+  if (locale === "th") {
+    if (o.newSubscribersOnly) conditions.push("สมาชิกใหม่เท่านั้น");
+    if (o.studentOnly) conditions.push("สำหรับนักศึกษาเท่านั้น");
+    if (o.providerKey) {
+      conditions.push(
+        `ลูกค้า ${providerName(o.providerKey)}${o.providerPlans.length ? ` (${o.providerPlans.join(" หรือ ")})` : ""}`,
+      );
+    }
+    if (o.contractMonths) conditions.push(`สัญญา ${o.contractMonths} เดือน`);
+    return conditions;
+  }
   if (o.newSubscribersOnly) conditions.push("New members only");
   if (o.studentOnly) conditions.push("Students only");
   if (o.providerKey) conditions.push(`${providerName(o.providerKey)} customers${o.providerPlans.length ? ` (${o.providerPlans.join(" or ")})` : ""}`);
@@ -135,13 +172,23 @@ function conditionsOf(o: OfferRow): string[] {
   return conditions;
 }
 
-const REASONS: Record<Eligibility["reasons"][number], string> = {
-  country: "This offer is for another country.",
-  current_subscriber: "This offer is for new members, and you already track this service.",
-  past_subscriber: "This offer is for new members, and you said you were a member before.",
-  provider: "This offer is for customers of another provider.",
-  plan: "This offer needs another plan from your provider.",
-  not_student: "This offer is for students.",
+const REASONS: Record<Locale, Record<Eligibility["reasons"][number], string>> = {
+  en: {
+    country: "This offer is for another country.",
+    current_subscriber: "This offer is for new members, and you already track this service.",
+    past_subscriber: "This offer is for new members, and you said you were a member before.",
+    provider: "This offer is for customers of another provider.",
+    plan: "This offer needs another plan from your provider.",
+    not_student: "This offer is for students.",
+  },
+  th: {
+    country: "ข้อเสนอนี้สำหรับประเทศอื่น",
+    current_subscriber: "ข้อเสนอนี้สำหรับสมาชิกใหม่ แต่คุณติดตามบริการนี้อยู่แล้ว",
+    past_subscriber: "ข้อเสนอนี้สำหรับสมาชิกใหม่ และคุณระบุว่าเคยเป็นสมาชิกมาก่อน",
+    provider: "ข้อเสนอนี้สำหรับลูกค้าของผู้ให้บริการรายอื่น",
+    plan: "ข้อเสนอนี้ต้องใช้แพ็กเกจอื่นของผู้ให้บริการของคุณ",
+    not_student: "ข้อเสนอนี้สำหรับนักเรียน/นักศึกษาเท่านั้น",
+  },
 };
 
 @Injectable()
@@ -399,6 +446,7 @@ export class FeedService {
       now,
       today: todayInTimeZone(now, account.timezone),
       marketToday: todayInTimeZone(now, FEED_DEFAULTS.timeZone),
+      locale: isLocale(account.locale) ? account.locale : "en",
       profile: { ...preferences, priorServices },
       tracked,
       charges,
@@ -438,9 +486,13 @@ export class FeedService {
       date: story.effectiveOn
         ? { kind: "effective", value: story.effectiveOn }
         : { kind: "published", value: story.publishedOn ?? isoDate(story.firstPublishedAt) },
-      why: bill
-        ? `You track ${bill.bill.name}${bill.plan ? ` and confirmed the ${bill.plan} plan` : ""}.`
-        : `${story.serviceName} is a service Feed follows in ${this.countryName(ctx)}.`,
+      why: ctx.locale === "th"
+        ? bill
+          ? `คุณติดตาม ${bill.bill.name}${bill.plan ? ` และยืนยันแพ็กเกจ ${bill.plan} แล้ว` : ""}`
+          : `${story.serviceName} เป็นบริการที่ฟีดติดตามใน${this.countryName(ctx)}`
+        : bill
+          ? `You track ${bill.bill.name}${bill.plan ? ` and confirmed the ${bill.plan} plan` : ""}.`
+          : `${story.serviceName} is a service Feed follows in ${this.countryName(ctx)}.`,
       match: null,
       status: null,
       billId: bill?.bill.id ?? null,
@@ -449,6 +501,9 @@ export class FeedService {
   }
 
   private countryName(ctx: Context) {
+    if (ctx.locale === "th") {
+      return COUNTRY_NAMES_TH[ctx.profile.country] ?? ctx.profile.country;
+    }
     return FEED_COUNTRIES.find((c) => c.key === ctx.profile.country)?.name ?? ctx.profile.country;
   }
 
@@ -474,15 +529,20 @@ export class FeedService {
     );
     const samePlan = Boolean(bill?.plan && offer.planName && same(bill.plan, offer.planName));
     const from = bill && this.planBenefits(ctx, bill);
-    const benefits = from && !samePlan ? compareBenefits(from, offer.benefits) : null;
+    const benefits = from && !samePlan ? compareBenefits(from, offer.benefits, ctx.locale) : null;
 
     const items: { label: string; amountInMinorUnits: number; currency: Bill["currency"]; next12MonthsMinor?: number }[] = [];
     if (bill) items.push(this.currentCost(ctx, bill.bill));
     const replacesProvider = Boolean(offer.providerKind && !included);
     const providerCost = offer.providerKind === "internet" ? ctx.profile.internetMonthlyMinor : null;
-    if (replacesProvider && providerCost !== null)
-      items.push({ label: `${providerName(offer.providerKey!)} home internet`, amountInMinorUnits: providerCost, currency: "THB" });
-    let comparison: OfferComparison = compareOffer({ current: items, offer: offerTerms(offer), start: ctx.today });
+    if (replacesProvider && providerCost !== null) {
+      const label =
+        ctx.locale === "th"
+          ? `อินเทอร์เน็ตบ้าน ${providerName(offer.providerKey!)}`
+          : `${providerName(offer.providerKey!)} home internet`;
+      items.push({ label, amountInMinorUnits: providerCost, currency: "THB" });
+    }
+    let comparison: OfferComparison = compareOffer({ current: items, offer: offerTerms(offer), start: ctx.today }, ctx.locale);
     // Without the price of the plan a bundle replaces, a difference would be wrong, so none is shown.
     if (!bill || (replacesProvider && providerCost === null)) comparison = { ...comparison, monthlyDifference: null, difference12Months: null };
 
@@ -526,15 +586,23 @@ export class FeedService {
       category: offer.offerType === "annual" ? "tips" : "deals",
       headline: offer.headline,
       summary: offer.summary,
-      conditions: conditionsOf(offer),
+      conditions: conditionsOf(offer, ctx.locale),
       date: offer.validUntil ? { kind: "until", value: offer.validUntil } : null,
-      why: a?.bill
-        ? included && held
-          ? `You track ${a.bill.bill.name} and use ${providerName(offer.providerKey!)}, which lists it as included.`
-          : `You track ${a.bill.bill.name}.`
-        : personal && offer.providerKey && held
-          ? `You use ${providerName(offer.providerKey)}.`
-          : `${offer.serviceName} is a service Feed follows in ${this.countryName(ctx)}.`,
+      why: ctx.locale === "th"
+        ? a?.bill
+          ? included && held
+            ? `คุณติดตาม ${a.bill.bill.name} และใช้ ${providerName(offer.providerKey!)} ซึ่งระบุว่ารวมบริการนี้ไว้ในแพ็กเกจ`
+            : `คุณติดตาม ${a.bill.bill.name}`
+          : personal && offer.providerKey && held
+            ? `คุณใช้งาน ${providerName(offer.providerKey)}`
+            : `${offer.serviceName} เป็นบริการที่ฟีดติดตามใน${this.countryName(ctx)}`
+        : a?.bill
+          ? included && held
+            ? `You track ${a.bill.bill.name} and use ${providerName(offer.providerKey!)}, which lists it as included.`
+            : `You track ${a.bill.bill.name}.`
+          : personal && offer.providerKey && held
+            ? `You use ${providerName(offer.providerKey)}.`
+            : `${offer.serviceName} is a service Feed follows in ${this.countryName(ctx)}.`,
       match: outcome === "check" ? (included && held && a?.bill ? "possible_overlap" : "check") : outcome,
       status,
       billId: a?.bill?.bill.id ?? null,
@@ -561,11 +629,22 @@ export class FeedService {
   }
 
   private increaseItem(ctx: Context, { tracked, increase }: { tracked: Tracked; increase: PriceIncrease }): FeedItem {
-    const [was, is, more] = [increase.oldMinor, increase.newMinor, increase.deltaMinor].map((m) => price(m, increase.currency));
+    const [was, is, more] = [increase.oldMinor, increase.newMinor, increase.deltaMinor].map((m) =>
+      price(m, increase.currency, ctx.locale),
+    );
+    if (ctx.locale === "th") {
+      return this.billItem(ctx, tracked, `increase-${increase.paymentId}`, {
+        type: "bill_increase",
+        headline: `บิล ${tracked.bill.name} ของคุณปรับราคาขึ้น`,
+        summary: `คุณบันทึกยอดเดิม ${was} และยอดล่าสุด ${is} เพิ่มขึ้น ${more} ${perCycle(tracked.bill, "th")}`,
+        date: { kind: "charged", value: increase.newDate },
+        why: "รายการจ่าย 2 รอบติดกันที่คุณบันทึกไว้มีจำนวนเงินต่างกัน",
+      });
+    }
     return this.billItem(ctx, tracked, `increase-${increase.paymentId}`, {
       type: "bill_increase",
       headline: `Your ${tracked.bill.name} bill increased`,
-      summary: `You recorded ${was}, then ${is}. That is ${more} more ${perCycle(tracked.bill)}.`,
+      summary: `You recorded ${was}, then ${is}. That is ${more} more ${perCycle(tracked.bill, "en")}.`,
       date: { kind: "charged", value: increase.newDate },
       why: "Two payments you recorded, one billing period apart, have different amounts.",
     });
@@ -573,6 +652,15 @@ export class FeedService {
 
   private whatIfItem(ctx: Context, tracked: Tracked): FeedItem {
     const due = getNextDueDate(tracked.bill, ctx.today);
+    if (ctx.locale === "th") {
+      return this.billItem(ctx, tracked, `whatif-${tracked.bill.id}`, {
+        type: "what_if",
+        headline: `ถ้าเปลี่ยนแพ็กเกจ ${tracked.bill.name} จะต่างกันแค่ไหน?`,
+        summary: "เปรียบเทียบระหว่างใช้แพ็กเกจเดิม เปลี่ยนแพ็กเกจ หรือไม่ต่ออายุ บิลจริงของคุณจะไม่เปลี่ยนแปลง",
+        date: due ? { kind: "due", value: due } : null,
+        why: "นี่คือบิลสมาชิกที่ใกล้ถึงรอบต่ออายุถัดไปของคุณ",
+      });
+    }
     return this.billItem(ctx, tracked, `whatif-${tracked.bill.id}`, {
       type: "what_if",
       headline: `What if you changed ${tracked.bill.name}?`,
@@ -760,7 +848,7 @@ export class FeedService {
         whatChanged: story.whatChanged, affectedPlans: story.affectedPlans, publishedOn: story.publishedOn, effectiveOn: story.effectiveOn,
         source: { name: story.sourceName, url: story.sourceUrl, kind: story.sourceKind },
         lastCheckedAt: (story.lastCheckedAt ?? story.lastVerifiedAt).toISOString(),
-        benefits: story.benefitsBefore && story.benefitsAfter ? compareBenefits(story.benefitsBefore, story.benefitsAfter) : null,
+        benefits: story.benefitsBefore && story.benefitsAfter ? compareBenefits(story.benefitsBefore, story.benefitsAfter, ctx.locale) : null,
         impact: this.storyImpact(ctx, story, tracked),
       };
     }
@@ -782,9 +870,9 @@ export class FeedService {
           url: open ? offer.sourceUrl : null,
         },
         comparison: { ...a.comparison, items: a.items.map(({ label, amountInMinorUnits, currency }) => ({ label, amountInMinorUnits, currency })) },
-        impact: this.offerImpact(offer, a),
+        impact: this.offerImpact(ctx, offer, a),
         questions: a.questions,
-        reasons: a.eligibility.reasons.map((r) => REASONS[r]),
+        reasons: a.eligibility.reasons.map((r) => REASONS[ctx.locale][r]),
       };
     }
 
@@ -797,9 +885,13 @@ export class FeedService {
       return {
         ...empty,
         increase: { ...entry.increase, announcement: announcement ? { id: `story-${announcement.id}`, headline: announcement.headline } : null },
-        impact: announcement
-          ? `${announcement.sourceName} announced a price change that may explain this.`
-          : "This compares your own records. It does not show why the amount changed.",
+        impact: ctx.locale === "th"
+          ? announcement
+            ? `${announcement.sourceName} ประกาศปรับราคาซึ่งอาจเป็นสาเหตุของยอดนี้`
+            : "เปรียบเทียบจากประวัติการจ่ายที่คุณบันทึกไว้เอง ไม่ได้ระบุสาเหตุที่ยอดเปลี่ยน"
+          : announcement
+            ? `${announcement.sourceName} announced a price change that may explain this.`
+            : "This compares your own records. It does not show why the amount changed.",
       };
     }
     return empty;
@@ -813,25 +905,49 @@ export class FeedService {
 
   private storyImpact(ctx: Context, story: StoryRow, tracked: Tracked | null): string | null {
     if (!tracked) return null;
+    if (ctx.locale === "th") {
+      if (!story.affectedPlans.length) return `คุณติดตาม ${tracked.bill.name} อยู่ แต่แหล่งข้อมูลไม่ได้ระบุชื่อแพ็กเกจที่ได้รับผลกระทบ`;
+      if (!tracked.plan) return `มีผลกับแพ็กเกจ ${story.affectedPlans.join(", ")} ยืนยันแพ็กเกจของคุณเพื่อดูว่ากระทบกับคุณหรือไม่`;
+      if (!story.affectedPlans.some((p) => same(p, tracked.plan!))) return `คุณยืนยันแพ็กเกจ ${tracked.plan} ซึ่งไม่อยู่ในรายการที่ได้รับผลกระทบ`;
+      if (!story.effectiveOn) return `แพ็กเกจ ${tracked.plan} ของคุณได้รับผลกระทบ แต่แหล่งข้อมูลไม่ได้ระบุวันที่มีผล`;
+      return story.effectiveOn > ctx.today
+        ? `แพ็กเกจ ${tracked.plan} ของคุณจะได้รับผลกระทบตั้งแต่วันที่ ${spoken(story.effectiveOn, "th")}`
+        : `แพ็กเกจ ${tracked.plan} ของคุณได้รับผลกระทบมาตั้งแต่วันที่ ${spoken(story.effectiveOn, "th")}`;
+    }
     if (!story.affectedPlans.length) return `You track ${tracked.bill.name}. The source does not name the plans it affects.`;
     if (!tracked.plan) return `It affects ${story.affectedPlans.join(", ")}. Confirm your plan to see whether that includes you.`;
     if (!story.affectedPlans.some((p) => same(p, tracked.plan!))) return `You confirmed the ${tracked.plan} plan, which is not listed as affected.`;
     if (!story.effectiveOn) return `Your ${tracked.plan} plan is affected. The source does not give a date.`;
     return story.effectiveOn > ctx.today
-      ? `Your ${tracked.plan} plan is affected from ${spoken(story.effectiveOn)}.`
-      : `Your ${tracked.plan} plan has been affected since ${spoken(story.effectiveOn)}.`;
+      ? `Your ${tracked.plan} plan is affected from ${spoken(story.effectiveOn, "en")}.`
+      : `Your ${tracked.plan} plan has been affected since ${spoken(story.effectiveOn, "en")}.`;
   }
 
-  private offerImpact(offer: OfferRow, a: ReturnType<FeedService["assess"]>): string | null {
+  private offerImpact(ctx: Context, offer: OfferRow, a: ReturnType<FeedService["assess"]>): string | null {
     if (a.eligibility.outcome === "ineligible" || !a.bill) return null;
     const { monthlyDifference: monthly, missing } = a.comparison;
+    if (ctx.locale === "th") {
+      if (a.included) {
+        return a.eligibility.outcome === "eligible"
+          ? `คุณอาจกำลังจ่ายค่า ${a.bill.bill.name} ซ้ำซ้อน เพราะ ${providerName(offer.providerKey!)} ระบุว่ารวมอยู่ในแพ็กเกจของคุณแล้ว`
+          : `หากแพ็กเกจ ${providerName(offer.providerKey!)} ของคุณรวมบริการนี้อยู่ คุณอาจกำลังจ่ายค่า ${a.bill.bill.name} ซ้ำซ้อน`;
+      }
+      if (monthly === null) return null;
+      const amount = price(Math.abs(monthly), offer.currency, "th");
+      const fees = missing.includes("upfront_fees") ? " (ยังไม่รวมค่าธรรมเนียมเพิ่มเติม)" : "";
+      if (monthly === 0) return "ค่าใช้จ่ายเฉลี่ยต่อเดือนเท่าเดิม";
+      if (monthly < 0) return `แพงกว่าที่จ่ายอยู่ตอนนี้ประมาณ ${amount} ต่อเดือน${fees}`;
+      if (a.benefits?.downgrade) return `ถูกกว่าประมาณ ${amount} ต่อเดือน${fees} แต่สิทธิ์บางอย่างจะลดลง`;
+      if (!a.samePlan && !a.benefits) return `ถูกกว่าบิลปัจจุบันของคุณประมาณ ${amount} ต่อเดือน${fees} ยืนยันแพ็กเกจของคุณเพื่อเทียบสิทธิ์ที่ได้รับ`;
+      return `ประหยัดได้ประมาณ ${amount} ต่อเดือน${fees}`;
+    }
     if (a.included) {
       return a.eligibility.outcome === "eligible"
         ? `You may be paying for ${a.bill.bill.name} twice: ${providerName(offer.providerKey!)} lists it as included in your plan.`
         : `If your ${providerName(offer.providerKey!)} plan includes it, you could be paying for ${a.bill.bill.name} twice.`;
     }
     if (monthly === null) return null;
-    const amount = price(Math.abs(monthly), offer.currency);
+    const amount = price(Math.abs(monthly), offer.currency, "en");
     const fees = missing.includes("upfront_fees") ? " before any extra fees" : "";
     if (monthly === 0) return "The monthly cost is the same.";
     if (monthly < 0) return `This costs about ${amount} more a month than you pay now${fees}.`;

@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  GENERAL_TEMPLATES,
-  HOME_TEMPLATES,
   applyTemplate,
   billPlace,
+  clearTemplate,
   dropBlankName,
   editDraft,
   emptyDraft,
@@ -13,13 +12,14 @@ import {
   type DraftContext,
 } from "../../lib/bill-draft";
 import type { Bill } from "../../lib/bills";
+import { QUICK_GENERAL_IDS, QUICK_HOME_IDS, findTemplate, toBillTemplate } from "../../lib/templates";
 
 const WORK = "11111111-1111-4111-8111-111111111111";
 const general: DraftContext = { choice: "general", vehicleName: "", renewalType: "" };
 const vehicle: DraftContext = { choice: "vehicle", vehicleName: "Civic", renewalType: "" };
 const tax: DraftContext = { choice: "vehicle", vehicleName: "Civic", renewalType: "annual_tax" };
 const home: DraftContext = { choice: "home", vehicleName: "", renewalType: "" };
-const template = (name: string) => [...GENERAL_TEMPLATES, ...HOME_TEMPLATES].find((t) => t.name === name)!;
+const template = (id: string) => toBillTemplate(findTemplate(id)!, "en");
 
 describe("Bill draft when the bill type changes (plan 6)", () => {
   it("starts as an ordinary monthly THB bill", () => {
@@ -55,9 +55,9 @@ describe("Bill draft when the bill type changes (plan 6)", () => {
     expect(resolveDraft(draft, tax)).toMatchObject({ name: "Annual vehicle tax · Civic", amount: "1155", cycle: "annual" });
   });
 
-  it("keeps a chosen template in Home and in a space, but not its price on a vehicle bill", () => {
-    const draft = applyTemplate(emptyDraft(), template("Netflix"));
-    const netflix = { name: "Netflix", amount: "349", cycle: "monthly", category: "subscription", logo: "si:netflix" };
+  it("keeps a chosen template in Home and in a space, but not its name or logo on a vehicle bill", () => {
+    const draft = applyTemplate(emptyDraft(), template("netflix"));
+    const netflix = { name: "Netflix", amount: "", cycle: "monthly", category: "subscription", logo: "si:netflix" };
     expect(resolveDraft(draft, general)).toMatchObject(netflix);
     expect(resolveDraft(draft, { ...general, choice: WORK })).toMatchObject(netflix);
     expect(resolveDraft(draft, home)).toMatchObject(netflix);
@@ -65,27 +65,31 @@ describe("Bill draft when the bill type changes (plan 6)", () => {
     expect(resolveDraft(draft, general)).toMatchObject(netflix);
   });
 
-  it("a template replaces the name and price it brings, and only suggests a category", () => {
+  it("a template replaces the name it brings, keeps a typed amount, and only suggests a category", () => {
     let draft = editDraft(emptyDraft(), { name: "Something", amount: "5", category: "education" });
-    draft = applyTemplate(draft, template("Spotify Premium"));
-    expect(resolveDraft(draft, general)).toMatchObject({ name: "Spotify Premium", amount: "149", category: "education" });
+    draft = applyTemplate(draft, template("spotify"));
+    expect(resolveDraft(draft, general)).toMatchObject({ name: "Spotify Premium", amount: "5", category: "education" });
   });
 
   it("Home templates bring a name, category and cycle but no amount, and keep a typed one", () => {
-    expect(HOME_TEMPLATES.map((t) => [t.name, t.cycle])).toEqual([
-      ["Rent", "monthly"], ["Electricity", "variable"], ["Water", "variable"], ["Internet", "monthly"],
+    expect(QUICK_HOME_IDS.map((id) => [template(id).name, template(id).cycle, template(id).category])).toEqual([
+      ["Rent", "monthly", "home_utilities"], ["Electricity", "variable", "home_utilities"], ["Water", "variable", "home_utilities"], ["Home internet", "monthly", "home_utilities"],
     ]);
-    expect(HOME_TEMPLATES.every((t) => t.amount === undefined && t.category === "home_utilities")).toBe(true);
-    expect(resolveDraft(applyTemplate(emptyDraft(), template("Rent")), home)).toMatchObject({ name: "Rent", amount: "", cycle: "monthly", category: "home_utilities" });
-    const typed = applyTemplate(editDraft(emptyDraft(), { amount: "12000" }), template("Rent"));
+    expect(resolveDraft(applyTemplate(emptyDraft(), template("rent")), home)).toMatchObject({ name: "Rent", amount: "", cycle: "monthly", category: "home_utilities" });
+    const typed = applyTemplate(editDraft(emptyDraft(), { amount: "12000" }), template("rent"));
     expect(resolveDraft(typed, home).amount).toBe("12000");
-    // A price left over from another template is not carried into the next one.
-    const switched = applyTemplate(applyTemplate(emptyDraft(), template("Netflix")), template("Rent"));
-    expect(resolveDraft(switched, home).amount).toBe("");
+    // Nothing from another template is carried into the next one.
+    const switched = applyTemplate(applyTemplate(emptyDraft(), template("netflix")), template("rent"));
+    expect(resolveDraft(switched, home)).toMatchObject({ amount: "", logo: "auto" });
   });
 
-  it("General templates are the subscription ones, with today's prices", () => {
-    expect(GENERAL_TEMPLATES.map((t) => [t.name, t.amount])).toEqual([["YouTube Premium", "159"], ["Netflix", "349"], ["Spotify Premium", "149"]]);
+  it("the short row for a general bill is the subscription templates (C-06)", () => {
+    expect(QUICK_GENERAL_IDS.map((id) => template(id).category)).toEqual(["subscription", "subscription", "subscription"]);
+  });
+
+  it("starting from blank takes the template back and keeps what the user typed", () => {
+    const draft = editDraft(applyTemplate(emptyDraft(), template("netflix")), { amount: "419" });
+    expect(resolveDraft(clearTemplate(draft), general)).toEqual({ name: "", amount: "419", currency: "THB", cycle: "monthly", category: "other", logo: "auto" });
   });
 
   it("an emptied name stays empty while typing and is offered again after the next choice", () => {

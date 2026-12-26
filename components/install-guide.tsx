@@ -49,6 +49,8 @@ import {
   subscribeInstallPrompt,
   wasInstalledThisVisit,
 } from "../lib/install-prompt";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
+import { accountCatalog } from "../lib/i18n/messages/account";
 import { prefersReducedMotion } from "./loading-ui";
 import { lockPageScroll } from "./scroll-lock";
 
@@ -259,6 +261,9 @@ export function InstallGuideDialog({
   initialDontShow: boolean;
   onExit: (exit: GuideExit, dontShowAgain: boolean) => void;
 }) {
+  const { locale } = useLocale();
+  const t = useCatalog(accountCatalog).install;
+  const common = useMessages();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [index, setIndex] = useState(0);
@@ -270,7 +275,7 @@ export function InstallGuideDialog({
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const headingId = useId();
   const statusId = useId();
-  const slides = useMemo(() => guideSlides(info), [info]);
+  const slides = useMemo(() => guideSlides(info, locale), [info, locale]);
   const total = slides.length;
   const slide = slides[Math.min(index, total - 1)];
   const showStatusOnly = standalone || installed;
@@ -347,7 +352,7 @@ export function InstallGuideDialog({
     <dialog
       ref={dialogRef}
       className="pulse-install"
-      aria-label="Home Screen guide"
+      aria-label={t.dialogAria}
       aria-describedby={statusId}
       data-reduced-motion={reduced || undefined}
       onKeyDown={onKeyDown}
@@ -377,12 +382,12 @@ export function InstallGuideDialog({
       >
         <div className="pulse-install-top">
           <p id={statusId} className="pulse-install-step" aria-live="polite">
-            {showStatusOnly ? "Installed" : `Step ${index + 1} of ${total}`}
+            {showStatusOnly ? t.installedBadge : t.stepOf(index + 1, total)}
           </p>
           <button
             type="button"
             className="pulse-install-close"
-            aria-label="Close"
+            aria-label={common.actions.close}
             onClick={() => exit(showStatusOnly ? "completed" : "dismissed")}
           >
             <XIcon size={18} weight="bold" aria-hidden="true" />
@@ -391,16 +396,14 @@ export function InstallGuideDialog({
 
         {showStatusOnly ? (
           <div className="pulse-install-slide">
-            <div className="pulse-install-art" role="img" aria-label="WhatSubb icon on a Home Screen">
+            <div className="pulse-install-art" role="img" aria-label={t.homeArtAria}>
               <HomeScreenArt />
             </div>
             <h2 id={headingId} ref={headingRef} tabIndex={-1} className="pulse-install-heading">
-              {standalone ? "You’re using WhatSubb from your Home Screen" : "WhatSubb is installed"}
+              {standalone ? t.standaloneHeading : t.installedHeading}
             </h2>
             <p className="pulse-install-text">
-              {standalone
-                ? "This window opened from the WhatSubb icon, so there is nothing more to set up."
-                : "Open it from the new WhatSubb icon on your Home Screen or in your apps."}
+              {standalone ? t.standaloneBody : t.installedBody}
             </p>
           </div>
         ) : (
@@ -422,11 +425,11 @@ export function InstallGuideDialog({
             ))}
             {index === 0 && (
               <p className="pulse-install-note">
-                This shows where to tap. Your browser’s own menus finish the setup.
+                {t.introNote}
               </p>
             )}
             {promptResult === "dismissed" && (
-              <p role="status" className="pulse-install-note">The install was cancelled.</p>
+              <p role="status" className="pulse-install-note">{t.installCancelled}</p>
             )}
           </div>
         )}
@@ -441,28 +444,28 @@ export function InstallGuideDialog({
           )}
           <label className="pulse-install-optout">
             <input type="checkbox" checked={dontShow} onChange={(e) => setDontShow(e.target.checked)} />
-            <span>Don’t show this again</span>
+            <span>{t.dontShowAgain}</span>
           </label>
           <div className="pulse-install-actions">
             {showStatusOnly ? (
               <button type="button" className="pulse-btn pulse-btn-accent pulse-install-primary" onClick={() => exit("completed")}>
-                Done
+                {t.doneBtn}
               </button>
             ) : (
               <>
                 {index === 0 ? (
                   <button type="button" className="pulse-btn pulse-btn-surface" onClick={() => exit("dismissed")}>
-                    Maybe later
+                    {t.maybeLater}
                   </button>
                 ) : (
                   <button type="button" className="pulse-btn pulse-btn-surface" onClick={() => go(index - 1)}>
-                    <CaretLeftIcon size={16} weight="bold" aria-hidden="true" /> Back
+                    <CaretLeftIcon size={16} weight="bold" aria-hidden="true" /> {common.actions.back}
                   </button>
                 )}
                 {index === 0 && canPrompt ? (
                   <>
                     <button type="button" className="pulse-btn pulse-btn-surface" onClick={() => go(1)}>
-                      Show me how
+                      {t.showMeHow}
                     </button>
                     <button
                       type="button"
@@ -470,7 +473,7 @@ export function InstallGuideDialog({
                       disabled={prompting}
                       onClick={() => void install()}
                     >
-                      Install WhatSubb
+                      {t.installWhatSubb}
                     </button>
                   </>
                 ) : (
@@ -526,6 +529,7 @@ function Filler({ width = "62%" }: { width?: string }) {
 }
 
 function GuideArt({ kind, info }: { kind: GuideIllustration; info: BrowserInfo }) {
+  const t = useCatalog(accountCatalog).install;
   if (kind === "home") return <HomeScreenArt />;
   if (kind === "page-menu") {
     // Safari's compact layout: the Page Menu sits beside the address bar. Where the tab bar is
@@ -541,7 +545,7 @@ function GuideArt({ kind, info }: { kind: GuideIllustration; info: BrowserInfo }
           </span>
         </div>
         <p className="pulse-art-caption">
-          Or tap <ExportIcon size={14} weight="bold" aria-hidden="true" /> in your toolbar
+          {t.orTapToolbarBefore}<ExportIcon size={14} weight="bold" aria-hidden="true" />{t.orTapToolbarAfter}
         </p>
       </div>
     );
@@ -595,7 +599,7 @@ function GuideArt({ kind, info }: { kind: GuideIllustration; info: BrowserInfo }
           <div className="pulse-art-row pulse-art-row-muted">Edit Actions…</div>
         </div>
         <p className="pulse-art-caption">
-          <CaretDownIcon size={14} weight="bold" aria-hidden="true" /> Scroll down
+          <CaretDownIcon size={14} weight="bold" aria-hidden="true" /> {t.scrollDown}
         </p>
       </div>
     );
@@ -726,20 +730,21 @@ function GuideArt({ kind, info }: { kind: GuideIllustration; info: BrowserInfo }
 
 /** Account entry for reopening the guide and turning automatic tips back on. */
 export function InstallWhatSubbCard() {
+  const t = useCatalog(accountCatalog).install;
   const guide = useInstallGuide();
   if (!guide) return null;
   const { standalone, prefs, canPrompt } = guide;
   return (
     <section className="pulse-card" id="install-whatsubb" aria-labelledby="install-heading">
       <h2 id="install-heading" className="pulse-section-title">
-        <CheckCircleIcon size={18} aria-hidden="true" /> Install WhatSubb
+        <CheckCircleIcon size={18} aria-hidden="true" /> {t.cardTitle}
       </h2>
       <p className="pulse-section-sub">
         {standalone
-          ? "You’re using WhatSubb from your Home Screen."
+          ? t.cardStandaloneSub
           : prefs.installed
-            ? "This browser reported that WhatSubb was installed. Open it from its icon."
-            : "Keep WhatSubb on your Home Screen to open your bills in one tap."}
+            ? t.cardInstalledSub
+            : t.cardDefaultSub}
       </p>
       <div className="pulse-attach-actions" style={{ justifyContent: "flex-start", marginTop: 10 }}>
         <button
@@ -748,23 +753,23 @@ export function InstallWhatSubbCard() {
           aria-haspopup="dialog"
           onClick={(event) => guide.openGuide(event.currentTarget)}
         >
-          {standalone ? "Installation status" : "Show me how"}
+          {standalone ? t.installStatusBtn : t.showMeHow}
         </button>
         {canPrompt && !standalone && (
           <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface" onClick={() => void guide.installNow()}>
-            Install now
+            {t.installNowBtn}
           </button>
         )}
       </div>
       <div className="pulse-switch-row" style={{ marginTop: 12 }}>
         <div className="pulse-switch-info">
-          <strong>Install tips on phones</strong>
-          <small>Show the Home Screen guide by itself in this browser, at most once per visit.</small>
+          <strong>{t.tipsTitle}</strong>
+          <small>{t.tipsSub}</small>
         </div>
         <label className="pulse-toggle">
           <input
             type="checkbox"
-            aria-label="Show install tips automatically"
+            aria-label={t.tipsAria}
             checked={!prefs.optedOut}
             onChange={(e) => guide.setAutoTips(e.target.checked)}
           />

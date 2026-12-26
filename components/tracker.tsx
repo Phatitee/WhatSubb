@@ -14,7 +14,9 @@ import {
   type AccountProfile,
 } from "../lib/tracker-api";
 import { useRegisterAppHeader } from "./app-shell";
-import { BillDashboard, BillLogo, billDate } from "./bill-dashboard";
+import { findTemplate } from "../lib/templates";
+import { BillDashboard, billDate } from "./bill-dashboard";
+import { TemplateMark } from "./template-picker";
 import {
   InlineRetryCard,
   ScheduleSkeleton,
@@ -25,6 +27,8 @@ import { localToday, useBillMutations } from "./use-bill-mutations";
 import { ReviewBanner } from "./review-center";
 import { BILLS_CHANGED_EVENT } from "../lib/review-api";
 import { isActiveBill } from "../lib/bills";
+import { scheduleCatalog } from "../lib/i18n/messages/schedule";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
 import { ViewSwitch } from "./view-switch";
 
 export function Tracker({
@@ -40,6 +44,12 @@ export function Tracker({
   logoutBusy: boolean;
   accountMessage: string;
 }) {
+  const { locale } = useLocale();
+  const common = useMessages();
+  const sched = useCatalog(scheduleCatalog);
+  const t = sched.tracker;
+  const loadT = sched.loading;
+  const calT = sched.calendar;
   const initialCache = getCachedAccountBills(account.id);
   const [ready, setReady] = useState(() => Boolean(initialCache));
   const [loading, setLoading] = useState(() => !initialCache);
@@ -147,18 +157,16 @@ export function Tracker({
         if (cached) {
           const stamp = formatUpdatedTime(cached.updatedAt);
           setRefreshError(
-            stamp
-              ? `Couldn’t refresh your bills — showing data from ${stamp}.`
-              : "Couldn’t refresh your bills — showing previously loaded data.",
+            stamp ? t.refreshErrorStamp(stamp) : t.refreshErrorFallback,
           );
         } else {
-          setLoadError("Couldn’t load your bills.");
+          setLoadError(t.loadError);
         }
       } finally {
         fetchInFlightRef.current = false;
       }
     },
-    [account.id, onExpired, setBills, setError],
+    [account.id, onExpired, setBills, setError, t],
   );
 
   useEffect(() => {
@@ -207,18 +215,18 @@ export function Tracker({
         aria-busy={loading || refreshing}
       >
         <div className="pulse-page-head">
-          <h1>My bills</h1>
+          <h1>{t.title}</h1>
           <ViewSwitch view="week" />
           {(showUpdatingPill || updatedLabel) && ready && (
             <div className="pulse-refresh-meta">
               {showUpdatingPill && (
                 <span className="pulse-updating-pill">
                   <span className="pulse-updating-dot" aria-hidden="true" />
-                  Updating…
+                  {loadT.updating}
                 </span>
               )}
               {updatedLabel && !showUpdatingPill && (
-                <span>Updated {updatedLabel}</span>
+                <span>{loadT.updatedAt(updatedLabel)}</span>
               )}
             </div>
           )}
@@ -248,7 +256,7 @@ export function Tracker({
               className="pulse-btn pulse-btn-surface"
               onClick={loadLatest}
             >
-              Load latest bills
+              {t.loadLatest}
             </button>
           </div>
         )}
@@ -271,20 +279,20 @@ export function Tracker({
 
         {ready && today && bills.length === 0 ? (
           <section className="pulse-card-dark pulse-first-bill">
-            <h2>Start your schedule</h2>
-            <p>Enter a name and amount for a monthly bill. You can change the currency and cycle or add a due date later.</p>
+            <h2>{t.emptyTitle}</h2>
+            <p>{t.emptyBody}</p>
             <button type="button" className="pulse-btn pulse-btn-accent pulse-btn-full"
               disabled={busy || stale}
               onClick={event => openForm(null, event.currentTarget)}>
-              Add your first bill
+              {t.addFirstBill}
             </button>
             <div className="pulse-template-row">
-              {(["Netflix", "Electricity (MEA)", undefined] as const).map(choice => (
+              {(["netflix", "electricity-mea", undefined] as const).map(choice => (
                 <button key={choice ?? "custom"} type="button" className="pulse-tpl-chip"
                   disabled={busy || stale}
                   onClick={event => openForm(null, event.currentTarget, choice)}>
-                  {choice && <BillLogo name={choice} size="xs" />}
-                  {choice === "Electricity (MEA)" ? "Electricity" : choice ?? "Custom"}
+                  {choice && <TemplateMark template={findTemplate(choice)!} size="xs" />}
+                  {choice === "electricity-mea" ? t.starterElectricity : choice ? "Netflix" : t.starterCustom}
                 </button>
               ))}
             </div>
@@ -317,12 +325,12 @@ export function Tracker({
           onBlur={() => setPaidToastPaused(false)}
         >
           <p>
-            Marked <strong>{paidBanner.billName}</strong> paid ·{" "}
+            {calT.paidToastPrefix} <strong>{paidBanner.billName}</strong> {calT.paidToastSuffix} ·{" "}
             {paidBanner.closed
-              ? "Bill closed"
+              ? calT.paidToastClosed
               : paidBanner.nextDueDate
-                ? `Next due ${billDate(paidBanner.nextDueDate)}`
-                : "Recorded"}
+                ? calT.paidToastNextDue(billDate(paidBanner.nextDueDate, locale))
+                : calT.paidToastRecorded}
           </p>
           <button
             type="button"
@@ -334,14 +342,14 @@ export function Tracker({
             }}
           >
             <ArrowCounterClockwiseIcon size={13} weight="bold" aria-hidden="true" />
-            Undo
+            {common.actions.undo}
           </button>
         </div>
       )}
 
       {ready && bills.length > 0 && (
         <footer className="pulse-footer">
-          <small>Product logos identify services and belong to their respective owners.</small>
+          <small>{calT.logosFootnote}</small>
         </footer>
       )}
     </>

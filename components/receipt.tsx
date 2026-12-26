@@ -6,21 +6,16 @@ import {
 } from "@phosphor-icons/react";
 import { examples, money } from "../lib/bills";
 import { shiftCalendarDays } from "../lib/cycles";
+import { landingCatalog } from "../lib/i18n/messages/landing";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
 import { localToday } from "./use-bill-mutations";
-
-const dateLabel = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
-const weekday = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "short" });
-
-function exampleDate(today: string, index: number) {
-  const iso = shiftCalendarDays(today, 1 + index * 2);
-  const date = new Date(iso + "T00:00:00Z");
-  const relative = index === 0 ? "Tomorrow" : weekday.format(date);
-  return { iso, relative, label: dateLabel.format(date) };
-}
 
 const BAR_COLORS = ["#C6FF3D", "#5EEAD4", "#94A3B8"] as const;
 
 export function Receipt() {
+  const { locale, formatDayMonth, formatWeekday, formatMajorMoney } = useLocale();
+  const t = useCatalog(landingCatalog).demo;
+  const common = useMessages();
   const [added, setAdded] = useState(false);
   const [today, setToday] = useState("");
   useEffect(() => {
@@ -33,10 +28,19 @@ export function Receipt() {
       document.removeEventListener("visibilitychange", sync);
     };
   }, []);
-  const visibleItems = examples.slice(0, added ? 3 : 2).map((item, index) => ({
-    ...item,
-    due: today ? exampleDate(today, index) : null,
-  }));
+
+  const formatAmount = (amount: number) =>
+    locale === "th" ? formatMajorMoney(amount, "THB") : money(amount, "THB");
+
+  const visibleItems = examples.slice(0, added ? 3 : 2).map((item, index) => {
+    if (!today) return { ...item, due: null };
+    const iso = shiftCalendarDays(today, 1 + index * 2);
+    const relative = index === 0 ? t.tomorrow : formatWeekday(iso, "short");
+    return {
+      ...item,
+      due: { iso, relative, label: formatDayMonth(iso, "short") },
+    };
+  });
   const total = visibleItems.reduce((sum, item) => sum + item.amount, 0);
 
   return (
@@ -44,23 +48,27 @@ export function Receipt() {
       id="demo"
       tabIndex={-1}
       className="pulse-preview-stage"
-      aria-label="Interactive monthly schedule preview"
+      aria-label={t.ariaLabel}
     >
       <div className="pulse-card-dark pulse-preview-summary">
         <div className="pulse-hero-top">
-          <p className="pulse-hero-label">Monthly average · THB</p>
-          <span className="pulse-preview-pill">Example</span>
+          <p className="pulse-hero-label">{t.monthlyAvgLabel}</p>
+          <span className="pulse-preview-pill">{t.examplePill}</span>
         </div>
         <p className="pulse-hero-amount" aria-live="polite">
-          {money(total, "THB")}
-          <span className="pulse-hero-unit">/mo</span>
+          {formatAmount(total)}
+          <span className="pulse-hero-unit">{common.cycles.perMonth}</span>
         </p>
         <div className="pulse-hero-subrow">
           <span>
-            Active bills: <strong>{visibleItems.length}</strong>
+            {t.activeBills} <strong>{visibleItems.length}</strong>
           </span>
           <span>
-            Next up: <strong>{visibleItems[0].name}{visibleItems[0].due && ` · ${visibleItems[0].due.label}`}</strong>
+            {t.nextUp}{" "}
+            <strong>
+              {visibleItems[0].name}
+              {visibleItems[0].due && ` · ${visibleItems[0].due.label}`}
+            </strong>
           </span>
         </div>
         <div className="pulse-cat-bar" aria-hidden="true">
@@ -84,21 +92,28 @@ export function Receipt() {
           })}
         </div>
         <div className="pulse-demo-action">
-          <button type="button" className="pulse-btn pulse-btn-accent pulse-preview-action"
-            onClick={() => setAdded(prev => !prev)}>
-            {added ? <ArrowCounterClockwiseIcon size={17} aria-hidden="true" /> : <PlusIcon size={17} aria-hidden="true" />}
-            {added ? "Remove YouTube" : "Try adding YouTube"}
+          <button
+            type="button"
+            className="pulse-btn pulse-btn-accent pulse-preview-action"
+            onClick={() => setAdded((prev) => !prev)}
+          >
+            {added ? (
+              <ArrowCounterClockwiseIcon size={17} aria-hidden="true" />
+            ) : (
+              <PlusIcon size={17} aria-hidden="true" />
+            )}
+            {added ? t.removeYoutube : t.addYoutube}
           </button>
           <strong className={added ? "pulse-preview-delta pulse-tabular" : undefined}>
-            {added && "+" + money(examples[2].amount, "THB")}
+            {added && "+" + formatAmount(examples[2].amount)}
           </strong>
         </div>
       </div>
 
       <div className="pulse-card pulse-preview-list-card">
         <div className="pulse-section-head">
-          <p className="pulse-section-title">Upcoming schedule</p>
-          <span className="pulse-badge pulse-badge-soft">THB</span>
+          <p className="pulse-section-title">{t.upcomingSchedule}</p>
+          <span className="pulse-badge pulse-badge-soft">{common.currencies.THB}</span>
         </div>
 
         <div className="pulse-stack pulse-preview-rows">
@@ -124,9 +139,13 @@ export function Receipt() {
               </div>
               <div className="pulse-bill-right">
                 <span className="pulse-bill-price">
-                  {money(item.amount, "THB")}
+                  {formatAmount(item.amount)}
                 </span>
-                {item.due && <time dateTime={item.due.iso}>{item.due.relative} · {item.due.label}</time>}
+                {item.due && (
+                  <time dateTime={item.due.iso}>
+                    {item.due.relative} · {item.due.label}
+                  </time>
+                )}
               </div>
             </div>
           ))}

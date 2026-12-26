@@ -3,6 +3,7 @@
 import type { Bill } from "./bills";
 import { advanceDueDate } from "./cycles";
 import { normalizeMerchantKey } from "./discovery";
+import type { Locale } from "./i18n";
 
 export const FEED_TABS = ["for_you", "explore", "saved"] as const;
 export type FeedTab = (typeof FEED_TABS)[number];
@@ -155,11 +156,19 @@ export type BenefitDifference = { key: keyof PlanBenefits; from: string; to: str
 
 const QUALITY = ["sd", "480p", "720p", "hd", "1080p", "fullhd", "4k", "uhd"];
 const qualityRank = (value: string) => QUALITY.indexOf(value.toLowerCase().replace(/[^a-z0-9]/g, ""));
-const benefitText = (key: keyof PlanBenefits, value: string | number | boolean) =>
-  key === "ads" ? (value ? "With ads" : "No ads") : String(value);
+const benefitText = (key: keyof PlanBenefits, value: string | number | boolean, locale: Locale) =>
+  key === "ads"
+    ? locale === "th"
+      ? value
+        ? "มีโฆษณา"
+        : "ไม่มีโฆษณา"
+      : value
+        ? "With ads"
+        : "No ads"
+    : String(value);
 
 /** Differences in what a plan includes. Plans are equivalent only when both are known and equal. */
-export function compareBenefits(from: PlanBenefits, to: PlanBenefits) {
+export function compareBenefits(from: PlanBenefits, to: PlanBenefits, locale: Locale = "en") {
   const differences: BenefitDifference[] = [];
   let known = 0;
   let unknown = 0;
@@ -178,7 +187,7 @@ export function compareBenefits(from: PlanBenefits, to: PlanBenefits) {
       : key === "ads"
         ? b === true
         : key === "quality" && qualityRank(String(a)) > qualityRank(String(b));
-    differences.push({ key, from: benefitText(key, a), to: benefitText(key, b), worse });
+    differences.push({ key, from: benefitText(key, a, locale), to: benefitText(key, b, locale), worse });
   }
   return {
     downgrade: differences.some((d) => d.worse),

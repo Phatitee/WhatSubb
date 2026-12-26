@@ -4,17 +4,20 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { isValidIsoDate } from "../lib/cycles";
 import { monthStart } from "../lib/dashboard";
+import { scheduleCatalog } from "../lib/i18n/messages/schedule";
+import { useCatalog } from "../lib/i18n/react";
 
 function Links({ view, date }: { view: "week" | "month"; date: string | null }) {
+  const t = useCatalog(scheduleCatalog).viewSwitch;
   const week = date ? `/app/?date=${date}` : "/app/";
   const month = date ? `/app/calendar/?month=${monthStart(date)}&date=${date}` : "/app/calendar/";
   return (
-    <nav className="pulse-view-switch" aria-label="Schedule view">
+    <nav className="pulse-view-switch" aria-label={t.ariaLabel}>
       <Link href={week} aria-current={view === "week" ? "page" : undefined}>
-        Week
+        {t.week}
       </Link>
       <Link href={month} aria-current={view === "month" ? "page" : undefined}>
-        Month
+        {t.month}
       </Link>
     </nav>
   );

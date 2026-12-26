@@ -23,6 +23,7 @@ import {
   getCandidate,
   hashAccountKey,
   ingestEvidence,
+  accountLocale,
   insertNotification,
   linkCandidate,
   listCandidates,
@@ -590,20 +591,31 @@ export class DiscoveryService {
           [job.account_id, job.email_account_id, startHistory, finished, job.range_days],
         );
         if (created > 0) {
+          const locale = await accountLocale(db, job.account_id);
           // One summary per sync, never one alert per email.
           await insertNotification(db, job.account_id, {
             kind: "sync_summary",
-            title: `${created} subscription${created === 1 ? "" : "s"} found in Gmail need your review`,
-            body: "Nothing is tracked until you confirm it in Pending Review.",
+            title: locale === "th"
+              ? `พบ ${created} รายการใน Gmail ที่รอคุณตรวจสอบ`
+              : `${created} subscription${created === 1 ? "" : "s"} found in Gmail need your review`,
+            body: locale === "th"
+              ? "ระบบจะยังไม่เริ่มติดตามจนกว่าคุณจะยืนยันในหน้ารอตรวจสอบ"
+              : "Nothing is tracked until you confirm it in Pending Review.",
             dedupeKey: `sync:${jobId}`,
           }, finished);
         }
       });
       this.logger({ event: "gmail_sync_succeeded", jobId, accountHash: hashIdentifier(job.account_id), scanned, created, matched });
     } catch (error) {
+      const locale = await accountLocale(this.pool, job.account_id).catch(() => "en" as const);
       if (error instanceof GmailAuthError) {
         await this.markAccessEnded(job.account_id, job.email_account_id);
-        await fail("access_revoked", "Gmail access has ended. Reconnect Gmail, then retry.");
+        await fail(
+          "access_revoked",
+          locale === "th"
+            ? "สิทธิ์เข้าถึง Gmail หมดอายุแล้ว เชื่อมต่อ Gmail ใหม่แล้วลองอีกครั้ง"
+            : "Gmail access has ended. Reconnect Gmail, then retry.",
+        );
         return;
       }
       if (error instanceof GmailConfigError) {
@@ -612,14 +624,24 @@ export class DiscoveryService {
           "UPDATE email_sync_jobs SET messages_scanned = $2, candidates_created = $3, payments_matched = $4 WHERE id = $1",
           [jobId, scanned, created, matched],
         );
-        await fail("gmail_setup", "Gmail sync isn’t set up correctly on this server. Your connection is kept; try again later.");
+        await fail(
+          "gmail_setup",
+          locale === "th"
+            ? "เซิร์ฟเวอร์นี้ยังตั้งค่าการเชื่อมต่อ Gmail ไม่สมบูรณ์ การเชื่อมต่อของคุณยังอยู่ กรุณาลองใหม่ภายหลัง"
+            : "Gmail sync isn’t set up correctly on this server. Your connection is kept; try again later.",
+        );
         return;
       }
       await this.pool.query(
         "UPDATE email_sync_jobs SET messages_scanned = $2, candidates_created = $3, payments_matched = $4 WHERE id = $1",
         [jobId, scanned, created, matched],
       );
-      await fail("sync_interrupted", "The sync stopped before it finished. Retry to continue from where it stopped.");
+      await fail(
+        "sync_interrupted",
+        locale === "th"
+          ? "การค้นหาหยุดลงก่อนเสร็จสมบูรณ์ กดลองใหม่เพื่อค้นหาต่อจากจุดเดิม"
+          : "The sync stopped before it finished. Retry to continue from where it stopped.",
+      );
     }
   }
 

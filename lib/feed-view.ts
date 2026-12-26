@@ -118,3 +118,14 @@ export type ScenarioResponse = ScenarioPreview & {
   bill: { id: string; name: string; plan: string | null; logo: string | null; currency: Bill["currency"] };
   offer: { id: string; headline: string; downgrade: boolean; equivalent: boolean } | null;
 };
+
+/**
+ * True when external source copy (article headline/summary/changes/terms) is written
+ * in English (has Latin words and no Thai characters), so Thai mode can display a
+ * subtle original-language label without machine-translating the source text.
+ */
+export function isEnglishSourceText(...parts: Array<string | null | undefined>): boolean {
+  const joined = parts.filter((p): p is string => Boolean(p && p.trim())).join(" ");
+  if (!joined) return false;
+  return /[A-Za-z]{3,}/.test(joined) && !/[\u0E00-\u0E7F]/.test(joined);
+}

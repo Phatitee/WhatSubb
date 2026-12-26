@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { brevoSender, mailerFromEnv } from "../../apps/api/src/mail";
+import {
+  brevoSender,
+  formatReminderEmail,
+  formatSplitReminderEmail,
+  mailerFromEnv,
+} from "../../apps/api/src/mail";
 
 function fakeFetch(status: number) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -63,5 +68,54 @@ describe("mailerFromEnv", () => {
     expect(() => mailerFromEnv({ MAIL_FROM: "a@example.test" })).toThrow(
       "Missing BREVO_API_KEY or SMTP_URL",
     );
+  });
+});
+
+describe("localized Thai emails", () => {
+  it("formats verification and password reset emails in Thai when locale is th", async () => {
+    const { calls, fetchImpl } = fakeFetch(201);
+    const send = brevoSender("key-1", "app@example.test", fetchImpl);
+    await send("user@example.test", "654321", "verify_email", "th");
+    await send("user@example.test", "112233", "reset_password", "th");
+
+    const verifyBody = JSON.parse(String(calls[0].init.body));
+    expect(verifyBody.subject).toBe("รหัสยืนยันอีเมล WhatSubb");
+    expect(verifyBody.textContent).toContain("654321");
+
+    const resetBody = JSON.parse(String(calls[1].init.body));
+    expect(resetBody.subject).toBe("รหัสรีเซ็ตรหัสผ่าน WhatSubb");
+    expect(resetBody.textContent).toContain("112233");
+  });
+
+  it("formats bill and split reminders in Thai with Buddhist-era date and 0-9 digits", () => {
+    const due = formatReminderEmail({
+      to: "user@example.test",
+      billName: "Netflix",
+      dueDate: "2026-12-27",
+      amountInMinorUnits: 34900,
+      currency: "THB",
+      targetKind: "due_date",
+      origin: "https://whatsubb.example.test",
+      idempotencyKey: "k1",
+      locale: "th",
+    });
+    expect(due.subject).toBe("แจ้งเตือน WhatSubb: Netflix ครบกำหนดวันที่ 27 ธ.ค. 2569");
+    expect(due.text).toContain("349.00 บาท");
+    expect(due.text).toContain("27 ธ.ค. 2569");
+
+    const split = formatSplitReminderEmail({
+      to: "user@example.test",
+      billName: "Spotify Family",
+      dueDate: "2026-12-27",
+      unpaidCount: 2,
+      outstandingInMinorUnits: 21000,
+      currency: "THB",
+      origin: "https://whatsubb.example.test",
+      idempotencyKey: "k2",
+      locale: "th",
+    });
+    expect(split.subject).toContain("Spotify Family");
+    expect(split.text).toContain("210.00 บาท");
+    expect(split.text).toContain("27 ธ.ค. 2569");
   });
 });

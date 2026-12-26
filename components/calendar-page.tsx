@@ -10,6 +10,9 @@ import {
   humanEntryTiming,
   monthStart,
 } from "../lib/dashboard";
+import { formatMonthYear } from "../lib/i18n";
+import { scheduleCatalog } from "../lib/i18n/messages/schedule";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
 import { formatUpdatedTime } from "../lib/session-cache";
 import { useRegisterAppHeader } from "./app-shell";
 import {
@@ -50,14 +53,12 @@ function readInitialDate(month: string, today: string): string {
   return raw && isValidIsoDate(raw) && monthStart(raw) === month ? raw : fallback;
 }
 
-const monthYearLabel = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "UTC",
-  month: "long",
-  year: "numeric",
-});
-const utc = (date: string) => new Date(date + "T00:00:00Z");
-
 export function CalendarPageView() {
+  const { locale } = useLocale();
+  const common = useMessages();
+  const sched = useCatalog(scheduleCatalog);
+  const t = sched.calendar;
+  const loadT = sched.loading;
   const {
     account,
     mode,
@@ -225,9 +226,7 @@ export function CalendarPageView() {
       <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
         {showAuthChecking && (
           <p role="status" className="pulse-loading-card">
-            {slowAuthChecking
-              ? "Still checking your account — this is taking longer than usual."
-              : "Checking your account…"}
+            {slowAuthChecking ? loadT.checkingAccountSlow : loadT.checkingAccount}
           </p>
         )}
       </main>
@@ -238,7 +237,7 @@ export function CalendarPageView() {
     return (
       <main id="main" className="pulse-main" tabIndex={-1}>
         <InlineRetryCard
-          message="Couldn’t check your account."
+          message={loadT.checkAccountFailed}
           onRetry={() => void loadAll()}
         />
       </main>
@@ -249,6 +248,7 @@ export function CalendarPageView() {
     ? bills.find((item) => item.id === receipt.entry.bill.id) ?? receipt.entry.bill
     : null;
   const updatedLabel = lastUpdatedAt ? formatUpdatedTime(lastUpdatedAt) : "";
+  const monthLabel = effectiveMonth ? formatMonthYear(effectiveMonth, locale) : "";
 
   return (
     <>
@@ -260,13 +260,13 @@ export function CalendarPageView() {
       >
         <div className="pulse-page-head">
           <div>
-            <h1>Bill calendar</h1>
+            <h1>{t.title}</h1>
             <p className="pulse-page-sub">
               {billsLoading
-                ? effectiveMonth
-                  ? `${monthYearLabel.format(utc(effectiveMonth))} · loading bills…`
-                  : "Loading calendar…"
-                : `${entries.length} ${entries.length === 1 ? "event" : "events"}${effectiveMonth ? ` in ${monthYearLabel.format(utc(effectiveMonth))}` : ""}`}
+                ? monthLabel
+                  ? t.loadingMonth(monthLabel)
+                  : t.loadingCalendar
+                : t.eventsSummary(entries.length, monthLabel)}
             </p>
           </div>
           <ViewSwitch
@@ -278,10 +278,10 @@ export function CalendarPageView() {
               {showUpdatingPill && (
                 <span className="pulse-updating-pill">
                   <span className="pulse-updating-dot" aria-hidden="true" />
-                  Updating…
+                  {loadT.updating}
                 </span>
               )}
-              {updatedLabel && !showUpdatingPill && <span>Updated {updatedLabel}</span>}
+              {updatedLabel && !showUpdatingPill && <span>{loadT.updatedAt(updatedLabel)}</span>}
             </div>
           )}
         </div>
@@ -332,12 +332,11 @@ export function CalendarPageView() {
             >
               <div className="pulse-section-head">
                 <h2 ref={dayHeading} tabIndex={-1} id="pulse-selected-day-title" className="pulse-section-title">
-                  {effectiveSelectedDate ? billDate(effectiveSelectedDate) : "Selected day"}
+                  {effectiveSelectedDate ? billDate(effectiveSelectedDate, locale) : t.selectedDayFallback}
                 </h2>
                 {!billsLoading && !billsError && (
                   <span className="pulse-badge pulse-badge-soft">
-                    {selectedDayEntries.length}{" "}
-                    {selectedDayEntries.length === 1 ? "bill" : "bills"}
+                    {t.billCount(selectedDayEntries.length)}
                   </span>
                 )}
               </div>
@@ -345,7 +344,11 @@ export function CalendarPageView() {
               {!billsLoading && !billsError && dayTotals.size > 0 && (
                 <p className="pulse-day-total pulse-tabular">
                   {[...dayTotals]
-                    .map(([code, amount]) => `${billMoney(amount, code)} ${code}`)
+                    .map(([code, amount]) =>
+                      locale === "en"
+                        ? `${billMoney(amount, code, locale)} ${code}`
+                        : billMoney(amount, code, locale),
+                    )
                     .join(" · ")}
                 </p>
               )}
@@ -356,7 +359,7 @@ export function CalendarPageView() {
                 ) : null
               ) : billsError ? (
                 <p className="pulse-page-sub" style={{ margin: "4px 0 0" }}>
-                  Bill details unavailable until reload succeeds.
+                  {t.detailsUnavailable}
                 </p>
               ) : selectedDayEntries.length > 0 ? (
                 <div className="pulse-stack">
@@ -380,17 +383,17 @@ export function CalendarPageView() {
                             <span className="pulse-bill-name">{entry.bill.name}</span>
                           </div>
                           <div className="pulse-bill-meta">
-                            {billCategory(entry.bill)} · {humanEntryTiming(entry, effectiveToday)}
+                            {billCategory(entry.bill, locale)} · {humanEntryTiming(entry, effectiveToday, locale)}
                             {entry.bill.vehicleId && <VehicleLabel vehicleId={entry.bill.vehicleId} />}
                           </div>
                         </div>
                         <div className="pulse-bill-right">
                           {entry.amountInMinorUnits !== null ? (
                             <span className="pulse-bill-price">
-                              {billMoney(entry.amountInMinorUnits, entry.bill.currency)}
+                              {billMoney(entry.amountInMinorUnits, entry.bill.currency, locale)}
                             </span>
                           ) : (
-                            <span className="pulse-badge pulse-badge-trial">Trial</span>
+                            <span className="pulse-badge pulse-badge-trial">{t.trialBadge}</span>
                           )}
                         </div>
                       </button>
@@ -399,13 +402,13 @@ export function CalendarPageView() {
                 </div>
               ) : (
                 <p className="pulse-page-sub" style={{ margin: "4px 0 0" }}>
-                  No bills scheduled on this day.
+                  {t.noBillsOnDay}
                 </p>
               )}
 
               {!billsLoading && !billsError && (
                 <>
-                  <p className="pulse-eyebrow-label">All bills this month</p>
+                  <p className="pulse-eyebrow-label">{t.allBillsThisMonth}</p>
                   {entries.length > 0 ? (
                     <ul className="pulse-month-summary-list">
                       {entries.map((entry) => (
@@ -421,13 +424,13 @@ export function CalendarPageView() {
                             <strong>
                               {entry.bill.name}{" "}
                               <small style={{ fontWeight: 500, color: "var(--ink-muted)" }}>
-                                · {billShortDate(entry.date)}
+                                · {billShortDate(entry.date, locale)}
                               </small>
                             </strong>
                             <span>
                               {entry.amountInMinorUnits !== null
-                                ? billMoney(entry.amountInMinorUnits, entry.bill.currency)
-                                : "Trial"}
+                                ? billMoney(entry.amountInMinorUnits, entry.bill.currency, locale)
+                                : t.trialBadge}
                             </span>
                           </button>
                         </li>
@@ -435,7 +438,7 @@ export function CalendarPageView() {
                     </ul>
                   ) : (
                     <p className="pulse-page-sub" style={{ margin: 0 }}>
-                      Nothing due in this month.
+                      {t.nothingDueMonth}
                     </p>
                   )}
                 </>
@@ -469,12 +472,12 @@ export function CalendarPageView() {
           onBlur={() => setPaidToastPaused(false)}
         >
           <p>
-            Marked <strong>{paidBanner.billName}</strong> paid ·{" "}
+            {t.paidToastPrefix} <strong>{paidBanner.billName}</strong> {t.paidToastSuffix} ·{" "}
             {paidBanner.closed
-              ? "Bill closed"
+              ? t.paidToastClosed
               : paidBanner.nextDueDate
-                ? `Next due ${billShortDate(paidBanner.nextDueDate)}`
-                : "Recorded"}
+                ? t.paidToastNextDue(billShortDate(paidBanner.nextDueDate, locale))
+                : t.paidToastRecorded}
           </p>
           <button
             type="button"
@@ -486,14 +489,14 @@ export function CalendarPageView() {
             }}
           >
             <ArrowCounterClockwiseIcon size={13} weight="bold" aria-hidden="true" />
-            Undo
+            {common.actions.undo}
           </button>
         </div>
       )}
 
       {!billsLoading && bills.length > 0 && (
         <footer className="pulse-footer">
-          <small>Product logos identify services and belong to their respective owners.</small>
+          <small>{t.logosFootnote}</small>
         </footer>
       )}
     </>

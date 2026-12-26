@@ -2,6 +2,8 @@
 import type { BillingCycle } from "./cycles";
 import type { PromptPayKind } from "./promptpay";
 import type { ShareStatus, SplitMode } from "./splits";
+import { pickCatalog, type Locale } from "./i18n";
+import { receiptsCatalog } from "./i18n/messages/receipts";
 import { api, ApiError } from "./tracker-api";
 
 export interface PromptPayProfile {
@@ -156,7 +158,15 @@ const STALE = new Set([
   "split_changed", "member_unavailable", "share_unavailable", "share_settled", "period_not_current", "split_stopped",
 ]);
 
-export function splitError(error: unknown, fallback: string): { message: string; stale: boolean } {
+export function splitError(
+  error: unknown,
+  fallback: string,
+  locale: Locale = "en",
+): { message: string; stale: boolean } {
   const code = error instanceof ApiError ? error.code : undefined;
-  return { message: (code && MESSAGES[code]) || fallback, stale: Boolean(code && STALE.has(code)) };
+  const localized = pickCatalog(receiptsCatalog, locale).split.errors as Record<string, string>;
+  return {
+    message: (code && (localized[code] ?? MESSAGES[code])) || fallback,
+    stale: Boolean(code && STALE.has(code)),
+  };
 }

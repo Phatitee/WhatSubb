@@ -1,5 +1,5 @@
 import { FEED_PROMPT_VERSION, type SourceKind } from "../../../../lib/feed-extract";
-import { isCi } from "../receipts/ocr-adapter";
+import { isCi, SAFE_OPENROUTER_MESSAGES } from "../receipts/ocr-adapter";
 import { LogoFetchError, SsrfBlockedError, ssrfSafeHttpsGet } from "../logos";
 import { FEED_DEFAULTS, isProduction } from "./config";
 import { FixtureExtractor, FixtureFetcher, FixtureSearch, FIXTURE_REGISTRY } from "./fixtures";
@@ -200,6 +200,39 @@ export const FEED_RESPONSE_SCHEMA = {
   properties: { items: { type: "array", items: { type: "object", additionalProperties: false, properties: itemProperties, required: Object.keys(itemProperties) } } },
 };
 
+/** Only these fields of a failed model call are logged: never a key, a prompt, page text or free provider text. */
+export type FeedModelFailure = {
+  reason: "http_error" | "completion_error" | "empty_response" | "invalid_response_json" | "invalid_content_json"
+    | "invalid_shape" | "invalid_items" | "timeout" | "request_failed";
+  status?: number;
+  code?: number;
+  errorType?: string;
+  detail?: string;
+};
+
+export class FeedModelError extends Error {
+  constructor(readonly safe: FeedModelFailure) {
+    super(`model_${safe.reason}`);
+  }
+
+  /** The provider refuses the request itself, so sending it again cannot help. */
+  get permanent(): boolean {
+    const refused = [this.safe.status, this.safe.code].some((n) => n !== undefined && n >= 400 && n <= 404);
+    return refused || this.safe.detail?.startsWith("No endpoints found") === true;
+  }
+}
+
+type ProviderError = { code?: unknown; message?: unknown; metadata?: { error_type?: unknown } };
+
+function modelFailure(reason: FeedModelFailure["reason"], status: number, error?: ProviderError): FeedModelError {
+  const code = typeof error?.code === "number" && Number.isInteger(error.code) && error.code >= 400 && error.code <= 599 ? error.code : undefined;
+  const type = error?.metadata?.error_type;
+  const errorType = typeof type === "string" && /^[a-z_]{1,40}$/.test(type) ? type : undefined;
+  const message = error?.message;
+  const detail = typeof message === "string" ? SAFE_OPENROUTER_MESSAGES.find((safe) => message.startsWith(safe)) : undefined;
+  return new FeedModelError({ reason, status, ...(code && { code }), ...(errorType && { errorType }), ...(detail && { detail }) });
+}
+
 /** Structured extraction through OpenRouter, with the same privacy routing as receipt OCR. */
 export class OpenRouterFeedExtractor implements FeedExtractor {
   constructor(
@@ -216,7 +249,8 @@ export class OpenRouterFeedExtractor implements FeedExtractor {
       body: JSON.stringify({
         model: this.modelId,
         stream: false,
-        temperature: 0,
+        // No temperature: no zero-data-retention endpoint of the default model accepts it, and
+        // require_parameters would then leave the router with nowhere to send the request.
         provider: { data_collection: "deny", zdr: true, require_parameters: true },
         messages: [
           { role: "system", content: FEED_SYSTEM_PROMPT },
@@ -226,21 +260,24 @@ export class OpenRouterFeedExtractor implements FeedExtractor {
       }),
       signal: AbortSignal.timeout(60_000),
     });
-    if (!response.ok) throw new Error(`model_http_${response.status}`);
-    const payload = (await response.json()) as {
-      choices?: { message?: { content?: string }; error?: unknown }[];
-      error?: unknown;
+    const payload = (await response.json().catch(() => null)) as {
+      choices?: { message?: { content?: string }; error?: ProviderError }[];
+      error?: ProviderError;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
-    };
-    const choice = payload.choices?.[0];
-    if (payload.error || choice?.error || typeof choice?.message?.content !== "string") throw new Error("model_error");
+    } | null;
+    const choice = payload?.choices?.[0];
+    const error = payload?.error ?? choice?.error;
+    if (!response.ok) throw modelFailure("http_error", response.status, error);
+    if (!payload) throw modelFailure("invalid_response_json", response.status);
+    if (error) throw modelFailure("completion_error", response.status, error);
+    if (typeof choice?.message?.content !== "string") throw modelFailure("empty_response", response.status);
     let parsed: { items?: unknown };
     try {
       parsed = JSON.parse(choice.message.content) as { items?: unknown };
     } catch {
-      throw new Error("model_invalid_json");
+      throw modelFailure("invalid_content_json", response.status);
     }
-    if (!Array.isArray(parsed?.items)) throw new Error("model_invalid_shape");
+    if (!Array.isArray(parsed?.items)) throw modelFailure("invalid_shape", response.status);
     return { items: parsed.items.slice(0, 12), inputTokens: payload.usage?.prompt_tokens ?? 0, outputTokens: payload.usage?.completion_tokens ?? 0 };
   }
 }

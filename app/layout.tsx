@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import "@fontsource-variable/geist/index.css";
 import "@fontsource-variable/noto-sans-thai/index.css";
 import "./globals.css";
+import { LOCALE_BOOTSTRAP_SCRIPT } from "../lib/i18n";
+import { LocaleProvider } from "../lib/i18n/react";
 
 export const metadata: Metadata = {
   title: "WhatSubb | ติดตามบิลสมาชิก",
@@ -27,8 +29,16 @@ export const metadata: Metadata = {
 };
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="th" data-type="software">
-      <body>{children}</body>
+    <html lang="en" data-type="software" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: LOCALE_BOOTSTRAP_SCRIPT }} />
+        <noscript>
+          <style>{`html[data-i18n-pending="1"] body { opacity: 1 !important; }`}</style>
+        </noscript>
+      </head>
+      <body>
+        <LocaleProvider>{children}</LocaleProvider>
+      </body>
     </html>
   );
 }

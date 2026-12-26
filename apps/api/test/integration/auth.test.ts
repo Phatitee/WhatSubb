@@ -22,6 +22,7 @@ vi.mock("node:crypto", async (importOriginal) => {
 
 let db: StartedPostgreSqlContainer;
 let pool: Pool;
+const livePoolClients = new Set<unknown>();
 let app: INestApplication;
 let base: string;
 const origin = "https://whatsubb.example.test";
@@ -117,6 +118,12 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
       log: () => {},
     });
     pool = new Pool({ connectionString: databaseUrl });
+    pool.on("connect", (client) => {
+      livePoolClients.add(client);
+    });
+    pool.on("remove", (client) => {
+      livePoolClients.delete(client);
+    });
     app = await createApi({
       pool,
       origin,
@@ -149,7 +156,22 @@ describe("C-16 Auth API (password, email verification, reset, logout)", () => {
 
   afterAll(async () => {
     await app?.close();
-    await pool?.end();
+    if (pool) {
+      const drained =
+        livePoolClients.size === 0
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => {
+              const onRemove = () => {
+                if (livePoolClients.size === 0) {
+                  pool.off("remove", onRemove);
+                  resolve();
+                }
+              };
+              pool.on("remove", onRemove);
+            });
+      await pool.end();
+      await drained;
+    }
     await db?.stop();
   }, 30_000);
 

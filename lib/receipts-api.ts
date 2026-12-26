@@ -1,4 +1,6 @@
 import type { BillCategory, BillingCycle } from "./bills";
+import { isLocale, pickCatalog, type Locale } from "./i18n";
+import { receiptsCatalog } from "./i18n/messages/receipts";
 import type {
   DocumentType,
   ExtractionFieldKey,
@@ -146,8 +148,19 @@ export async function setOcrConsent(accepted: boolean): Promise<OcrConsent> {
   return (await res.json()) as OcrConsent;
 }
 
-export function receiptActionError(error: unknown, fallback: string): string {
-  return error instanceof ApiError && !error.message.startsWith("HTTP ") ? error.message : fallback;
+export function receiptActionError(error: unknown, fallback: string, locale?: Locale): string {
+  const activeLocale: Locale =
+    locale ??
+    (typeof document !== "undefined" && isLocale(document.documentElement?.lang)
+      ? document.documentElement.lang
+      : "en");
+  if (error instanceof ApiError) {
+    const mapped = pickCatalog(receiptsCatalog, activeLocale).apiErrors as Record<string, string>;
+    if (error.code && error.code in mapped) return mapped[error.code];
+    if (activeLocale === "th") return fallback;
+    if (!error.message.startsWith("HTTP ")) return error.message;
+  }
+  return fallback;
 }
 
 export async function listDocuments(options: {

@@ -6,7 +6,7 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { FeedItemDetail, FeedPage, FeedPreferences, ScenarioResponse } from "../../../../lib/feed-view";
 import { createApi } from "../../src/api";
-import { feedProvidersFromEnv, pageText, PublicPageFetcher, robotsAllow, type FeedProviders } from "../../src/feed/adapters";
+import { feedProvidersFromEnv, OpenRouterFeedExtractor, pageText, PublicPageFetcher, robotsAllow, type FeedProviders } from "../../src/feed/adapters";
 import { FEED_DEFAULTS, feedConfigFromEnv } from "../../src/feed/config";
 import { runFeedDiscovery } from "../../src/feed/discovery";
 import { FixtureExtractor, FixtureFetcher, FIXTURE_REGISTRY } from "../../src/feed/fixtures";
@@ -130,9 +130,33 @@ describe("Feed", () => {
     });
 
     it("keeps to the daily limits", async () => {
-      const summary = await discover({}, { maxModelCalls: 2, maxFetches: 3 });
-      expect(summary.modelCalls).toBe(2);
+      const summary = await discover({}, { maxModelCalls: 1, maxFetches: 3 });
+      expect(summary.modelCalls).toBe(1);
       expect(summary.fetches).toBe(3);
+    });
+
+    it("stops calling a model that refuses the request, and logs why without page or provider text", async () => {
+      let calls = 0;
+      const logs: Record<string, unknown>[] = [];
+      const refusing = new OpenRouterFeedExtractor("synthetic-key", "synthetic-model", async () => {
+        calls += 1;
+        return Response.json({ error: { code: 404, message: "No endpoints found for synthetic-key" } }, { status: 404 });
+      });
+      const summary = await runFeedDiscovery(pool, providers({ extractor: refusing }), config, { now, wait: async () => {}, logger: (record) => logs.push(record) });
+      expect(calls).toBe(1);
+      expect(summary.modelCalls).toBe(1);
+      expect(summary.services.map((s) => s.status)).toEqual(["failed", "failed"]);
+      expect(logs.filter((l) => l.event === "feed_model_failed")).toEqual([
+        { event: "feed_model_failed", service: "streambox", reason: "http_error", status: 404, code: 404, detail: "No endpoints found" },
+      ]);
+      expect(JSON.stringify(logs)).not.toMatch(/synthetic-key|baht|https:/);
+    });
+
+    it("leaves every service its share of the model calls", async () => {
+      const summary = await discover({ extractor: { modelId: "down", extract: async () => { throw new Error("secret page text"); } } }, { maxModelCalls: 6 });
+      expect(summary.modelCalls).toBe(6);
+      const { rows } = await pool.query("SELECT service_key AS service, model_calls AS calls FROM feed_runs ORDER BY service_key");
+      expect(rows).toEqual([{ service: "streambox", calls: 3 }, { service: "tunely", calls: 3 }]);
     });
 
     it("row 32, 33: a price that is not on the page waits for a person, who can publish or reject it", async () => {
@@ -409,6 +433,65 @@ describe("Feed", () => {
         expect((await call("/feed/scenarios/preview", "POST", body, { cookie })).status, JSON.stringify(body)).toBe(400);
       const bundle = (await feed(cookie, "?tab=explore&limit=50")).items.find((i) => i.headline.startsWith("Nimbus"))!;
       expect((await call("/feed/scenarios/preview", "POST", { subscriptionId: bill.id, offerId: bundle.id }, { cookie })).status).toBe(400);
+    });
+
+    it("writes Feed API sentences in Thai when account locale is th while keeping source article text untouched and old English clients working", async () => {
+      await discover();
+      const cookie = await signup("thai-feed@example.test");
+      const bill = await addBill(cookie, { name: "Streambox", amountInMinorUnits: 34900, currency: "THB" });
+      await call(`/feed/plans/${bill.id}`, "PUT", { planName: "Standard" }, { cookie });
+      await call(
+        "/feed/preferences",
+        "PATCH",
+        { internetProvider: "nimbus", internetMonthlyMinor: 59900 },
+        { cookie },
+      );
+
+      // Old web client with no locale set still gets English
+      const enPage = await feed(cookie, "?tab=for_you&limit=50");
+      const enStory = enPage.items.find((i) => i.id.startsWith("story-"))!;
+      const enOffer = enPage.items.find((i) => i.id.startsWith("offer-"))!;
+      const enWhatIf = enPage.items.find((i) => i.type === "what_if")!;
+      expect(enStory.why).toContain("You track Streambox");
+      expect(enWhatIf.headline).toContain("What if you changed");
+
+      // Set account locale to Thai (works for both new web and old web with Thai account)
+      expect((await call("/me", "PATCH", { locale: "th" }, { cookie })).status).toBe(200);
+      const thPage = await feed(cookie, "?tab=for_you&limit=50");
+      const thStory = thPage.items.find((i) => i.id === enStory.id)!;
+      const thOffer = thPage.items.find((i) => i.id === enOffer.id)!;
+      const thWhatIf = thPage.items.find((i) => i.type === "what_if")!;
+
+      // Source article headline/summary stay untouched in their original English
+      expect(thStory.headline).toBe(enStory.headline);
+      expect(thStory.summary).toBe(enStory.summary);
+      // Every API-written sentence is in Thai
+      expect(thStory.why).toContain("คุณติดตาม Streambox");
+      expect(thOffer.why).toContain("คุณติดตาม Streambox");
+      expect(thOffer.conditions.some((c) => /[\u0E00-\u0E7F]/.test(c))).toBe(true);
+      expect(thWhatIf.headline).toContain("ถ้าเปลี่ยนแพ็กเกจ Streambox");
+      expect(thWhatIf.why).toContain("บิลสมาชิก");
+
+      const storyDetail = await json<FeedItemDetail>(
+        await call(`/feed/items/${thStory.id}`, "GET", undefined, { cookie }),
+      );
+      expect(storyDetail.impact).toBeTruthy();
+      expect(storyDetail.impact).toMatch(/[\u0E00-\u0E7F]/);
+      expect(storyDetail.impact).not.toMatch(/Your .* plan|You track/i);
+
+      const offerDetail = await json<FeedItemDetail>(
+        await call(`/feed/items/${thOffer.id}`, "GET", undefined, { cookie }),
+      );
+      expect(offerDetail.impact).toBeTruthy();
+      expect(offerDetail.impact).toMatch(/[\u0E00-\u0E7F]/);
+      expect(offerDetail.impact).not.toMatch(/Estimated .* less a month|This costs about/i);
+      expect(offerDetail.comparison?.items.some((it) => it.label.includes("อินเทอร์เน็ตบ้าน"))).toBe(true);
+
+      // X-WhatSubb-Locale header overrides immediately when switching back to English
+      const backToEn = await json<FeedItemDetail>(
+        await call(`/feed/items/${thOffer.id}`, "GET", undefined, { cookie, "x-whatsubb-locale": "en" }),
+      );
+      expect(backToEn.why).toContain("You track Streambox");
     });
   });
 

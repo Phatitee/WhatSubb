@@ -5,7 +5,7 @@ import "@fontsource/plus-jakarta-sans/600.css";
 import "@fontsource/plus-jakarta-sans/700.css";
 import "@fontsource/plus-jakarta-sans/800.css";
 import "../pulse-schedule.css";
-import { AuthFlow } from "../../components/auth-flow";
+import { AuthPageShell } from "../../components/auth-flow";
 
 export const metadata: Metadata = {
   title: "Create account | WhatSubb",
@@ -13,17 +13,5 @@ export const metadata: Metadata = {
 };
 
 export default function SignupPage() {
-  return (
-    <div className="pulse-app pulse-auth-page" lang="en">
-      <a className="skip-link" href="#main">
-        Skip to sign in
-      </a>
-      <main id="main" className="pulse-auth-shell" tabIndex={-1}>
-        <AuthFlow initialMode="signup" />
-        <a className="pulse-auth-back" href="/">
-          ← Back to home
-        </a>
-      </main>
-    </div>
-  );
+  return <AuthPageShell initialMode="signup" />;
 }

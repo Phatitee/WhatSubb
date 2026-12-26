@@ -18,7 +18,8 @@ import {
   readRouteScroll,
   saveRouteScroll,
 } from "../lib/session-cache";
-import type { AccountProfile } from "../lib/tracker-api";
+import { api, type AccountProfile } from "../lib/tracker-api";
+import { useLocale } from "../lib/i18n/react";
 import { parseAppAction, takePendingNext, withoutActionParam } from "../lib/app-actions";
 import { AddFlowProvider } from "./add-bill-flow";
 import { useAddFlow } from "./add-flow-context";
@@ -92,9 +93,23 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const activeNav = navFromPathname(pathname);
+  const { applyAccountLocale, registerPersister } = useLocale();
   const [slot, setSlotState] = useState<AppHeaderSlot>(() => ({
     account: getVerifiedAccount(),
   }));
+
+  // Persist language changes to `/me` while signed in, and apply stored account language on load.
+  useEffect(() => {
+    if (!slot.account) {
+      registerPersister(null);
+      return;
+    }
+    registerPersister((nextLocale) => {
+      void api("/me", "PATCH", { locale: nextLocale }).catch(() => {});
+    });
+    applyAccountLocale(slot.account.locale);
+    return () => registerPersister(null);
+  }, [slot.account, applyAccountLocale, registerPersister]);
 
   const handleFallbackAdd = useCallback(() => {
     router.push("/app/bills/?add=1");

@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import { TrayIcon } from "@phosphor-icons/react";
 import { canReviewReceipt, listDocuments } from "../lib/receipts-api";
+import { receiptsCatalog } from "../lib/i18n/messages/receipts";
+import { useCatalog } from "../lib/i18n/react";
 import { getCachedReceiptState } from "../lib/session-cache";
 import { useAddFlow } from "./add-flow-context";
 
@@ -10,6 +12,7 @@ import { useAddFlow } from "./add-flow-context";
  * retries live. The page stays where it is.
  */
 export function ReceiptInboxLink({ accountId }: { accountId?: string }) {
+  const t = useCatalog(receiptsCatalog).scan;
   const flow = useAddFlow();
   const [count, setCount] = useState<number | null>(() => {
     const cached = accountId ? getCachedReceiptState(accountId) : null;
@@ -32,8 +35,8 @@ export function ReceiptInboxLink({ accountId }: { accountId?: string }) {
       aria-haspopup="dialog"
       onClick={(event) => flow?.openStep("scan", event.currentTarget)}
     >
-      <TrayIcon size={18} aria-hidden="true" /> Receipt inbox
-      {count !== null && <span className="pulse-badge pulse-badge-soft">{count} to review</span>}
+      <TrayIcon size={18} aria-hidden="true" /> {t.inboxLink}
+      {count !== null && <span className="pulse-badge pulse-badge-soft">{t.toReviewCount(count)}</span>}
     </button>
   );
 }

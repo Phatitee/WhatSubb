@@ -34,36 +34,14 @@ export type DraftContext = {
   renewalType: VehicleRenewalType | "";
 };
 
+/** What a template brings to a new bill. Never an amount: that is the user's own (C-06). */
 export type BillTemplate = {
   name: string;
-  amount?: string;
   currency?: Bill["currency"];
   category: BillCategory;
   cycle: BillingCycle;
   logo?: string;
 };
-
-export const GENERAL_TEMPLATES: readonly BillTemplate[] = [
-  { name: "YouTube Premium", amount: "159", currency: "THB", category: "subscription", cycle: "monthly", logo: "si:youtube" },
-  { name: "Netflix", amount: "349", currency: "THB", category: "subscription", cycle: "monthly", logo: "si:netflix" },
-  { name: "Spotify Premium", amount: "149", currency: "THB", category: "subscription", cycle: "monthly", logo: "si:spotify" },
-];
-
-/** Household bills differ from home to home, so these never fill in an amount. */
-export const HOME_TEMPLATES: readonly BillTemplate[] = [
-  { name: "Rent", category: "home_utilities", cycle: "monthly" },
-  { name: "Electricity", category: "home_utilities", cycle: "variable" },
-  { name: "Water", category: "home_utilities", cycle: "variable" },
-  { name: "Internet", category: "home_utilities", cycle: "monthly" },
-];
-
-/** The first-bill shortcuts on an empty Schedule. */
-export const STARTER_TEMPLATES = {
-  Netflix: GENERAL_TEMPLATES[1],
-  "Electricity (MEA)": {
-    name: "Electricity (MEA)", amount: "1800", currency: "THB", category: "home_utilities", cycle: "variable",
-  },
-} satisfies Record<string, BillTemplate>;
 
 const DEFAULTS: DraftFields = {
   name: "",
@@ -111,7 +89,12 @@ export function dropBlankName(draft: BillDraft): BillDraft {
   return { ...draft, user };
 }
 
-/** Choosing a template replaces what it brings. A category the user set stays. */
+/** Back to a blank bill: what the template brought goes, what the user typed stays. */
+export function clearTemplate(draft: BillDraft): BillDraft {
+  return { user: draft.user, template: {} };
+}
+
+/** Choosing a template replaces what it brings. A category the user set and the amount stay. */
 export function applyTemplate(draft: BillDraft, template: BillTemplate): BillDraft {
   const brought: Partial<DraftFields> = { logo: "auto", ...template };
   const user = { ...draft.user };
@@ -137,7 +120,7 @@ export function resolveDraft(draft: BillDraft, context: DraftContext): DraftFiel
   return {
     ...DEFAULTS,
     ...(context.choice === HOME_SPACE ? { category: "home_utilities" as const } : {}),
-    // A streaming template's name and price mean nothing on a vehicle bill.
+    // A streaming template's name and logo mean nothing on a vehicle bill.
     ...(context.choice === VEHICLE_CHOICE ? {} : draft.template),
     ...suggestions(context),
     ...draft.user,

@@ -1,4 +1,6 @@
 "use client";
+import { billsCatalog } from "../lib/i18n/messages/bills";
+import { useCatalog } from "../lib/i18n/react";
 import { useVehicles } from "./use-vehicles";
 
 /**
@@ -6,13 +8,14 @@ import { useVehicles } from "./use-vehicles";
  * Rendered only for bills linked to a vehicle, so ordinary bills load nothing extra.
  */
 export function VehicleLabel({ vehicleId, prefix = " · " }: { vehicleId: string; prefix?: string }) {
+  const t = useCatalog(billsCatalog).page;
   const { vehicles } = useVehicles();
   const vehicle = vehicles?.find((v) => v.id === vehicleId);
   if (!vehicle) return null;
   return (
     <span className="pulse-bill-vehicle">
       {prefix}
-      {vehicle.archivedAt ? `${vehicle.name} (archived)` : vehicle.name}
+      {vehicle.archivedAt ? t.archivedSuffix(vehicle.name) : vehicle.name}
     </span>
   );
 }
