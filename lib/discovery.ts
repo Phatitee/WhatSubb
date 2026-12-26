@@ -156,6 +156,83 @@ export function inferCycleFromDates(
   return null;
 }
 
+export interface RecurringPatternPayment {
+  paidOn: string | null;
+  amountInMinorUnits: number | null;
+  currency: Currency | null;
+}
+
+const PATTERN_WINDOWS: readonly {
+  cycle: DiscoveryCycle;
+  cycleInterval: number | null;
+  minDays: number;
+  maxDays: number;
+  minPayments: number;
+}[] = [
+  { cycle: "weekly", cycleInterval: null, minDays: 6, maxDays: 8, minPayments: 3 },
+  { cycle: "monthly", cycleInterval: null, minDays: 27, maxDays: 33, minPayments: 2 },
+  { cycle: "every_n_months", cycleInterval: 3, minDays: 85, maxDays: 95, minPayments: 2 },
+  { cycle: "every_n_months", cycleInterval: 6, minDays: 175, maxDays: 190, minPayments: 2 },
+  { cycle: "annual", cycleInterval: null, minDays: 355, maxDays: 375, minPayments: 2 },
+];
+
+/**
+ * Checks whether a merchant's payments (each already deduplicated to one charge) form a true
+ * repeating billing pattern: regular intervals matching one cycle AND the same or nearly the
+ * same amount. Irregular one-off purchases (such as ride receipts or grocery runs) return null.
+ */
+export function detectRecurringPattern(
+  payments: readonly RecurringPatternPayment[],
+): { cycle: DiscoveryCycle; cycleInterval: number | null } | null {
+  const valid = payments
+    .filter(
+      (p): p is { paidOn: string; amountInMinorUnits: number; currency: Currency } =>
+        Boolean(p.paidOn && isValidIsoDate(p.paidOn)) &&
+        typeof p.amountInMinorUnits === "number" &&
+        Number.isSafeInteger(p.amountInMinorUnits) &&
+        p.amountInMinorUnits > 0 &&
+        (p.currency === "THB" || p.currency === "USD"),
+    )
+    .sort((a, b) => a.paidOn.localeCompare(b.paidOn));
+  if (valid.length < 2) return null;
+
+  const currency = valid[0].currency;
+  if (valid.some((p) => p.currency !== currency)) return null;
+
+  const gaps: number[] = [];
+  for (let i = 1; i < valid.length; i += 1) {
+    gaps.push(daysBetween(valid[i - 1].paidOn, valid[i].paidOn));
+  }
+  const sortedGaps = [...gaps].sort((a, b) => a - b);
+  // Every gap must be at least one billing period, so the shortest gap identifies the base cycle.
+  const baseGap = sortedGaps[0];
+  const window = PATTERN_WINDOWS.find((w) => baseGap >= w.minDays && baseGap <= w.maxDays);
+  if (!window || valid.length < window.minPayments) return null;
+
+  let oneX = 0;
+  let twoX = 0;
+  for (const gap of gaps) {
+    if (gap >= window.minDays && gap <= window.maxDays) {
+      oneX += 1;
+    } else if (gaps.length >= 2 && gap >= window.minDays * 2 && gap <= window.maxDays * 2) {
+      twoX += 1;
+    } else {
+      return null;
+    }
+  }
+  if (oneX === 0 || twoX > 1 || oneX < Math.ceil(gaps.length / 2)) return null;
+
+  const amounts = valid.map((p) => p.amountInMinorUnits).sort((a, b) => a - b);
+  const minAmt = amounts[0];
+  const maxAmt = amounts[amounts.length - 1];
+  const medianAmt = amounts[Math.floor(amounts.length / 2)];
+  const maxSpread = valid.length === 2 ? 0.05 : 0.1;
+  const baseline = valid.length === 2 ? minAmt : medianAmt;
+  if ((maxAmt - minAmt) / baseline > maxSpread) return null;
+
+  return { cycle: window.cycle, cycleInterval: window.cycleInterval };
+}
+
 /** Next renewal after the latest payment, keeping the payment's day of month. */
 export function estimateRenewalDate(
   latestPaidOn: string | null,

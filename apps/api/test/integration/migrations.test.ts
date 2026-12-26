@@ -102,6 +102,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       { name: "1795881619000_bill_splits" },
       { name: "1795881620000_payment_methods" },
       { name: "1795881621000_account_locale" },
+      { name: "1795881622000_gmail_recurring_evidence" },
     ]);
   });
 
@@ -139,8 +140,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
         dir: migrationsDirectory,
         migrationsTable: "pgmigrations",
         direction: "down",
-        // Bill spaces, Feed, bill splits, payment methods and account locale were added after vehicles, so all six go.
-        count: 6,
+        // Bill spaces, Feed, bill splits, payment methods, account locale and Gmail recurring evidence were added after vehicles, so all seven go.
+        count: 7,
         singleTransaction: true,
         log: () => {},
       });
@@ -236,8 +237,8 @@ describe("Phase 2 PostgreSQL migrations", () => {
         dir: migrationsDirectory,
         migrationsTable: "pgmigrations",
         direction: "down",
-        // Feed, bill splits, payment methods and account locale were added after bill spaces, so all five go.
-        count: 5,
+        // Feed, bill splits, payment methods, account locale and Gmail recurring evidence were added after bill spaces, so all six go.
+        count: 6,
         singleTransaction: true,
         log: () => {},
       });
@@ -384,7 +385,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
           version: 1,
         },
       ]);
-      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(22);
+      expect((await upgradeClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(23);
       const { rows: offsetRows } = await upgradeClient.query(
         "SELECT days_before FROM reminder_offsets WHERE account_id = $1 ORDER BY subscription_id",
         [id],
@@ -427,7 +428,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
       );
 
       await migrate("legacy_trial_test");
-      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(22);
+      expect((await legacyClient.query("SELECT name FROM pgmigrations")).rowCount).toBe(23);
       const { rows } = await legacyClient.query(
         `SELECT name, next_billing_date::text, trial_end_date::text, billing_anchor_day
          FROM subscriptions WHERE account_id = $1`,
@@ -758,7 +759,7 @@ describe("Phase 2 PostgreSQL migrations", () => {
 
       await runner({
         databaseUrl: postgres.getConnectionUri(), schema: "methods_upgrade", migrationsSchema: "methods_upgrade", dir: migrationsDirectory,
-        migrationsTable: "pgmigrations", direction: "down", count: 2, singleTransaction: true, log: () => {},
+        migrationsTable: "pgmigrations", direction: "down", count: 3, singleTransaction: true, log: () => {},
       });
       expect(await snapshot()).toEqual(before);
       expect((await own.query("SELECT to_regclass('methods_upgrade.payment_methods') AS t")).rows[0].t).toBeNull();
@@ -1049,5 +1050,68 @@ describe("Phase 2 PostgreSQL migrations", () => {
     await expect(
       client.query("UPDATE accounts SET locale = 'fr' WHERE id = $1", [account]),
     ).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("adds Gmail recurring-evidence version columns additively and rolls back cleanly", async () => {
+    const upgradeClient = new Client({ connectionString: postgres.getConnectionUri() });
+    await upgradeClient.connect();
+    try {
+      await migrate("gmail_rules_upgrade", 22);
+      await upgradeClient.query("SET search_path TO gmail_rules_upgrade");
+      const { rows: [{ id: account }] } = await upgradeClient.query<{ id: string }>(
+        "INSERT INTO accounts (email) VALUES ('gmail-rules-upgrade@example.test') RETURNING id",
+      );
+      const { rows: [{ id: mailbox }] } = await upgradeClient.query<{ id: string }>(
+        `INSERT INTO email_accounts (account_id, provider, address_hash, address_masked, token_ciphertext, status)
+         VALUES ($1, 'gmail', $2, 'g***@example.test', 'v1.cipher', 'connected') RETURNING id`,
+        [account, "c".repeat(64)],
+      );
+      const { rows: [{ id: cand }] } = await upgradeClient.query<{ id: string }>(
+        `INSERT INTO subscription_candidates (account_id, kind, group_key, merchant_key, account_key, service_name)
+         VALUES ($1, 'new', 'grab|m|-', 'grab', 'm', 'Grab') RETURNING id`,
+        [account],
+      );
+      await upgradeClient.query(
+        `INSERT INTO detection_sources (account_id, source_kind, email_account_id, external_message_id, event_kind, merchant_key, candidate_id)
+         VALUES ($1, 'gmail', $2, 'msg-old-1', 'payment', 'grab', $3)`,
+        [account, mailbox, cand],
+      );
+
+      await migrate("gmail_rules_upgrade");
+      expect((await upgradeClient.query("SELECT rules_version FROM email_accounts WHERE id = $1", [mailbox])).rows)
+        .toEqual([{ rules_version: 1 }]);
+      expect((await upgradeClient.query("SELECT rules_version FROM subscription_candidates WHERE id = $1", [cand])).rows)
+        .toEqual([{ rules_version: 1 }]);
+      expect((await upgradeClient.query("SELECT parser_version FROM detection_sources WHERE candidate_id = $1", [cand])).rows)
+        .toEqual([{ parser_version: 1 }]);
+
+      // Old API inserts without specifying the new columns still succeed with DEFAULT 1.
+      await upgradeClient.query(
+        `INSERT INTO detection_sources (account_id, source_kind, email_account_id, external_message_id, event_kind, merchant_key)
+         VALUES ($1, 'gmail', $2, 'msg-old-api', 'payment', 'grab')`,
+        [account, mailbox],
+      );
+
+      await runner({
+        databaseUrl: postgres.getConnectionUri(),
+        schema: "gmail_rules_upgrade",
+        migrationsSchema: "gmail_rules_upgrade",
+        dir: migrationsDirectory,
+        migrationsTable: "pgmigrations",
+        direction: "down",
+        count: 1,
+        singleTransaction: true,
+        log: () => {},
+      });
+      const cols = await upgradeClient.query(
+        `SELECT table_name, column_name FROM information_schema.columns
+         WHERE table_schema = 'gmail_rules_upgrade' AND column_name IN ('parser_version', 'rules_version')`,
+      );
+      expect(cols.rows).toEqual([]);
+      await migrate("gmail_rules_upgrade");
+    } finally {
+      await upgradeClient.query("DROP SCHEMA IF EXISTS gmail_rules_upgrade CASCADE");
+      await upgradeClient.end();
+    }
   });
 });

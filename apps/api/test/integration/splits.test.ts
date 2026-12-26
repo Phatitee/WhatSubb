@@ -617,8 +617,8 @@ describe("splitting a bill with friends", () => {
       bills: (await pool.query("SELECT * FROM subscriptions ORDER BY id")).rows,
       payments: (await pool.query("SELECT * FROM payments ORDER BY id")).rows,
     });
-    // Payment methods and account locale came after bill splits; roll both back before comparing bill columns.
-    await runner({ ...migrations, databaseUrl, direction: "down", count: 2 });
+    // Payment methods, account locale and Gmail recurring evidence came after bill splits; roll them back before comparing bill columns.
+    await runner({ ...migrations, databaseUrl, direction: "down", count: 3 });
     const before = await snapshot();
     await runner({ ...migrations, databaseUrl, direction: "down", count: 1 });
     expect(await snapshot()).toEqual(before);

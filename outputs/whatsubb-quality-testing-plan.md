@@ -298,3 +298,33 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 - แก้ race condition การย้ายโฟกัสใน `components/payment-methods.tsx` (`PaymentMethodPicker` หลังบันทึกการ์ดใหม่จาก `StackedDialog` และ `PaymentMethodsCard` หลังลบหรือยกเลิก/กด `Escape` บนแถบยืนยัน): แทนที่ `requestAnimationFrame` และ `addRef.current?.focus()` แบบเร่งด่วนด้วย state + `useEffect` ที่รอจน dialog/confirm panel ปิดและองค์ประกอบเป้าหมายอยู่ใน DOM แล้วจึงโฟกัสโดยไม่เพิ่ม sleep และไม่ลดความเข้มงวดของเทสต์ พิสูจน์ด้วย CPU slowdown 8× (`repro-focus-race.mjs`: ก่อนแก้ล้ม 6/6 → หลังแก้ผ่าน 6/6) และรัน `tests/e2e/payment-methods.spec.ts --repeat-each=20 --workers=4` ผ่าน **480/480** (รวม `test:types` 0 errors และ `test:unit` 404/404)
 
 **ยังไม่ได้ตรวจ** เครื่องจริง iOS และ Android, Safari/Firefox จริง, โปรแกรมอ่านหน้าจอจริง (VoiceOver/NVDA — ตรวจผ่าน ARIA role/name และคีย์บอร์ดใน Playwright), การส่งอีเมลภาษาไทยผ่าน SMTP/Gmail จริง และ CI บน GitHub
+
+---
+
+<a id="gmail-recurring-evidence-2026-12-27"></a>
+**27 ธันวาคม 2026 · แก้การค้นหาบิลสมาชิกใน Gmail ให้เปิดการ์ดเฉพาะบิลที่มีหลักฐานจ่ายซ้ำ และแปลเงื่อนไขการแชร์ของผู้ให้บริการเป็นภาษาไทย** ทำบน `feature/whatsubb-gmail-subs` จาก `develop` ที่ `0f53fda` ใช้ชุดอีเมลสังเคราะห์ทั้งหมด ไม่ได้เข้าถึงกล่องจดหมายหรือข้อมูลโปรดักชันจริง
+
+**สาเหตุที่จำลองได้ก่อนแก้ (`0f53fda`)**
+- `SEARCH_TERMS` ใน `apps/api/src/discovery/discovery-service.ts` ค้นหา `"order"` และใบเสร็จทั่วไปทุกฉบับ, `classifyEmailEvent` นับทุกเมลที่มีคำว่าใบเสร็จและตัวเลขเงินใด ๆ เป็น `payment`, และ `ingestEvidence` เปิดการ์ดรอตรวจสอบให้ทุก `payment` โดยไม่ตรวจหลักฐานการจ่ายซ้ำ
+- ตัวอ่านยอดเงินอ่านเฉพาะบรรทัดที่ขึ้นต้นด้วยป้ายยอดรวมและมีตัวเลขในบรรทัดเดียวกัน อีเมล HTML ที่แยกป้ายกับตัวเลขไว้คนละบรรทัดจึงได้ `ไม่ทราบราคา`
+- ผลบนชุดอีเมลสังเคราะห์ก่อนแก้: กลุ่มใบเสร็จซื้อครั้งเดียวเปิดการ์ดผิด **6/6** (รวม Grab 21 ฉบับ, My Lotus's, Upwork, OpenRouter, Inc), บิลสมาชิกจริงพลาดราคา **10/11** → หลังแก้: การ์ดผิด **0/6**, บิลจริงที่พลาด **0/11**, ราคาที่พลาด **0/11**
+
+**การเปลี่ยนแปลง**
+- `lib/email-evidence.ts`: ตัดฟุตเตอร์ เมนู ลิงก์ตั้งค่าการรับข่าวสาร/unsubscribe และโฆษณาแฝง (เช่น โฆษณา GrabUnlimited ในใบเสร็จเรียกรถ) ก่อนตรวจคำที่ชี้ถึงการจ่ายซ้ำ (`recurringSignal`) รองรับคำไทยและอังกฤษสำหรับสมาชิก ต่ออายุอัตโนมัติ รอบบิล และบิลประจำ (โทรศัพท์ เน็ตบ้าน น้ำ ไฟ ประกัน ค่าเช่า) โดยไม่สับสนกับคำว่าสมาชิกสะสมแต้ม; อ่านยอดรวมจากบรรทัดติดกันของอีเมล HTML และไม่เดาเมื่อมียอดขัดแย้งกัน
+- `lib/discovery.ts` (`detectRecurringPattern`): ตรวจรูปแบบการจ่ายซ้ำตามช่วงเวลาสม่ำเสมอและยอดเงินใกล้เคียงกัน (ปฏิเสธใบเสร็จเรียกรถ/ซื้อของที่วันและราคาไม่สม่ำเสมอ)
+- `apps/api/src/discovery/discovery-core.ts` & `discovery-service.ts`: ตัด `"order"` ออกจาก `GMAIL_SEARCH_TERMS` และเพิ่มคำบิล/สมาชิกไทย-อังกฤษ; ใบเสร็จ Gmail ที่ยังไม่มีหลักฐานจ่ายซ้ำเก็บไว้เงียบ ๆ ใน `detection_sources` (`candidate_id = NULL`, ไม่นับในป้ายแจ้งเตือน/รายการรอตรวจสอบ/ยอดพบใน Gmail) และเปิดการ์ดเมื่อมีรูปแบบจ่ายซ้ำในภายหลัง; การจับคู่ต่ออายุ/เปลี่ยนราคากับบิลที่ติดตามอยู่แล้วและใบเสร็จจากการสแกน/ส่งต่อ (OCR) ทำงานเหมือนเดิม
+- Migration `1795881622000_gmail_recurring_evidence.sql` (additive ปลอดภัยขณะ API รุ่นเก่ายังทำงาน): เพิ่ม `detection_sources.parser_version`, `email_accounts.rules_version` และ `subscription_candidates.rules_version` (ค่าเริ่มต้น `1`); ล้างการ์ด Gmail เดิมที่ยังไม่ได้ตัดสินใจและไม่มีหลักฐานจ่ายซ้ำอัตโนมัติทันทีเมื่อผู้ใช้เปิดดู (ไม่แตะการ์ดที่ตัดสินใจแล้ว, การ์ด OCR, การ์ดเปลี่ยนราคา หรือการ์ดที่มีหลักฐานจ่ายซ้ำ) และอ่านอีเมล Gmail เดิมซ้ำ 1 ครั้งในซิงก์ถัดไปเพื่ออัปเกรดเป็นกฎรุ่น 2
+- คอมมิตแยกส่วนภาษา (`lib/i18n/messages/sharing-rules.ts`, `lib/sharing-rules.ts`, `components/bill-split.tsx`): แปลข้อความเงื่อนไขการแชร์ของ Netflix, Spotify, YouTube และ Apple/iCloud+ เป็นภาษาไทยผ่านระบบ i18n เดิม โดยคงชื่อแหล่งอ้างอิงและลิงก์ทางการไว้ตามเดิม
+
+**ผลตรวจ 27 ธันวาคม 2026**
+
+| ชุด | ผล |
+|---|---|
+| TypeScript (`npm run test:types`) | ผ่าน (0 errors) |
+| Unit (`npm run test:unit`) | ผ่าน 32 ไฟล์ 414 กรณี (`email-evidence.test.ts`, `discovery.test.ts`, `splits.test.ts`, `i18n.test.ts`) |
+| BDD (`npm run test:bdd`) | ผ่าน 64 scenarios, 433 steps (รวมฉากภาษาไทยเพิ่ม 3 ฉากใน `subscription-discovery.feature`) |
+| Production build (`unset NODE_ENV && npm run build`) | ผ่าน |
+| Integration (`npm run test:integration`) | ผ่าน 12 ไฟล์ 176 กรณีบน PostgreSQL 16 (รวม `migrations.test.ts` 23/23 และ `subscription-discovery.test.ts` 24/24 ทดสอบการล้างการ์ดเดิมและซิงก์อ่านซ้ำ) |
+| Playwright E2E (`npm run test:e2e`) | ผ่าน 318 กรณี, ข้าม 82 ตามเงื่อนไข project, ล้ม 0 (รวมเทสต์เงื่อนไขการแชร์ภาษาไทยใน `split-bill.spec.ts`, `review-center.spec.ts`, `gmail-sync.spec.ts`, `thai-ui.spec.ts`) |
+
+**ยังไม่ได้ตรวจ** กล่องจดหมาย Gmail และข้อมูลโปรดักชันจริง (ใช้เฉพาะอีเมลสังเคราะห์ทั้งหมด), เครื่องจริง iOS/Android, Safari/Firefox จริง และ CI บน GitHub

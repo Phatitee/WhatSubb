@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { advanceDueDate } from "../../lib/cycles";
 import {
   candidateGroupKey,
+  detectRecurringPattern,
   estimateRenewalDate,
   inferCycleFromDates,
   maskAccount,
@@ -71,6 +72,53 @@ describe("billing cycle inference and renewal estimates", () => {
 
   it("rolls an old receipt forward so the estimate is not in the past", () => {
     expect(estimateRenewalDate("2026-09-05", "monthly", null, "2026-12-19")).toBe("2027-01-05");
+  });
+});
+
+describe("recurring payment pattern detection", () => {
+  const p = (paidOn: string, amountInMinorUnits: number, currency: "THB" | "USD" = "THB") => ({
+    paidOn,
+    amountInMinorUnits,
+    currency,
+  });
+
+  it("detects a regular monthly pattern with the same or nearly the same amount", () => {
+    expect(detectRecurringPattern([p("2026-10-05", 29900), p("2026-11-05", 29900), p("2026-12-05", 29900)]))
+      .toEqual({ cycle: "monthly", cycleInterval: null });
+    expect(detectRecurringPattern([p("2026-10-05", 34900), p("2026-11-05", 35500), p("2026-12-05", 34200)]))
+      .toEqual({ cycle: "monthly", cycleInterval: null });
+    // Allows one missing month in a 3-payment sequence
+    expect(detectRecurringPattern([p("2026-09-05", 29900), p("2026-11-05", 29900), p("2026-12-05", 29900)]))
+      .toEqual({ cycle: "monthly", cycleInterval: null });
+  });
+
+  it("detects two exact monthly or annual payments and requires three for weekly", () => {
+    expect(detectRecurringPattern([p("2026-11-01", 14900), p("2026-12-01", 14900)]))
+      .toEqual({ cycle: "monthly", cycleInterval: null });
+    expect(detectRecurringPattern([p("2025-11-20", 199000), p("2026-11-20", 199000)]))
+      .toEqual({ cycle: "annual", cycleInterval: null });
+    expect(detectRecurringPattern([p("2026-12-01", 9900), p("2026-12-08", 9900)])).toBeNull();
+    expect(detectRecurringPattern([p("2026-12-01", 9900), p("2026-12-08", 9900), p("2026-12-15", 9900)]))
+      .toEqual({ cycle: "weekly", cycleInterval: null });
+  });
+
+  it("rejects irregular rides, varying fares, same-day purchases and unknown amounts", () => {
+    const grabRides = [
+      p("2026-10-01", 16500), p("2026-10-02", 9200), p("2026-10-02", 21000),
+      p("2026-10-05", 14500), p("2026-10-09", 8800), p("2026-10-12", 32000),
+      p("2026-10-19", 17800), p("2026-10-25", 24000), p("2026-11-03", 18500),
+      p("2026-11-15", 15400), p("2026-11-22", 20500), p("2026-12-09", 26000),
+    ];
+    expect(detectRecurringPattern(grabRides)).toBeNull();
+    // Two supermarket trips 30 days apart with different totals
+    expect(detectRecurringPattern([p("2026-11-01", 42000), p("2026-12-01", 89000)])).toBeNull();
+    // Irregular API top-ups with the same amount
+    expect(detectRecurringPattern([p("2026-10-02", 1000, "USD"), p("2026-10-14", 1000, "USD"), p("2026-11-15", 1000, "USD")])).toBeNull();
+    // Unknown amounts cannot form a pattern
+    expect(detectRecurringPattern([
+      { paidOn: "2026-10-05", amountInMinorUnits: null, currency: null },
+      { paidOn: "2026-11-05", amountInMinorUnits: null, currency: null },
+    ])).toBeNull();
   });
 });
 

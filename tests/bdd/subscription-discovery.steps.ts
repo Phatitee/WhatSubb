@@ -148,6 +148,157 @@ Given("Gmail holds these receipts:", function (this: DiscoveryWorld, table: Data
   deliverReceipts(this, table);
 });
 
+Given("Gmail holds these subscription receipts without a cycle:", function (this: DiscoveryWorld, table: DataTable) {
+  for (const row of table.hashes()) {
+    deliver(
+      this,
+      `Your ${row.merchant} subscription receipt`,
+      `${row.merchant} <billing@${row.merchant.toLowerCase()}.example>`,
+      `${row.paidOn}T02:00:00Z`,
+      [
+        "Subscription payment received",
+        `Service: ${row.merchant}`,
+        `Account: ${row.account}`,
+        ...(row.invoice ? [`Invoice No: ${row.invoice}`] : []),
+        `Payment date: ${row.paidOn}`,
+        `Total: THB ${row.amount}`,
+      ].join("\n"),
+      row.folder?.toUpperCase(),
+    );
+  }
+});
+
+Given("Gmail holds ordinary one-off purchase receipts with ads and footers", function (this: DiscoveryWorld) {
+  const rideDates = [
+    "2026-10-01", "2026-10-02", "2026-10-02", "2026-10-05", "2026-10-09",
+    "2026-10-12", "2026-10-14", "2026-10-19", "2026-10-21", "2026-10-25",
+    "2026-10-29", "2026-11-03", "2026-11-04", "2026-11-08", "2026-11-15",
+    "2026-11-18", "2026-11-22", "2026-11-27", "2026-12-02", "2026-12-09",
+    "2026-12-15",
+  ];
+  const fares = [
+    "165.00", "92.00", "210.00", "145.00", "88.00", "320.00", "115.00",
+    "178.00", "95.00", "240.00", "132.00", "185.00", "76.00", "290.00",
+    "154.00", "110.00", "205.00", "168.00", "124.00", "260.00", "149.00",
+  ];
+  for (let i = 0; i < rideDates.length; i += 1) {
+    deliver(
+      this,
+      "Your Grab E-Receipt",
+      "Grab <no-reply@grab.example>",
+      `${rideDates[i]}T08:00:00Z`,
+      [
+        "Hope you enjoyed your ride!",
+        `Booking ID: ADR-${10000 + i}`,
+        "Total",
+        `THB ${fares[i]}`,
+        "Save more on every ride! Subscribe to GrabUnlimited for THB 19/month. Try free for 30 days.",
+        "Manage your subscription preferences | Unsubscribe",
+      ].join("\n"),
+    );
+  }
+  deliver(
+    this,
+    "ใบเสร็จรับเงินอิเล็กทรอนิกส์ My Lotus's",
+    "My Lotus's <ereceipt@lotuss.example>",
+    "2026-12-10T11:20:00Z",
+    [
+      "My Lotus's e-Receipt",
+      "หมายเลขสมาชิก My Lotus's Member: 882104",
+      "ยอดรวมสุทธิ",
+      "348.50 บาท",
+      "คะแนนสมาชิกสะสม: 120 แต้ม",
+      "หากไม่ต้องการรับอีเมลข่าวสาร ยกเลิกการรับข่าวสาร",
+    ].join("\n"),
+  );
+  deliver(
+    this,
+    "Payment Receipt from Upwork",
+    "Upwork <donotreply@upwork.example>",
+    "2026-12-08T09:00:00Z",
+    [
+      "Thank you for your payment",
+      "Milestone 1: Logo design",
+      "Total",
+      "$150.00",
+      "Manage your subscription preferences | Unsubscribe",
+    ].join("\n"),
+  );
+  deliver(
+    this,
+    "Your receipt from OpenRouter, Inc",
+    "OpenRouter, Inc <receipts@openrouter.example>",
+    "2026-12-12T04:00:00Z",
+    [
+      "Receipt from OpenRouter, Inc",
+      "Amount paid",
+      "$10.00",
+      "OpenRouter API Credits purchase",
+      "Total",
+      "$10.00",
+    ].join("\n"),
+  );
+});
+
+Given("Gmail holds real recurring subscription and Thai bill receipts with HTML next-line totals", function (this: DiscoveryWorld) {
+  deliver(
+    this,
+    "Your Netflix membership receipt",
+    "Netflix <info@account.netflix.example>",
+    "2026-12-15T02:00:00Z",
+    [
+      "Payment received",
+      "Your Netflix monthly membership has been renewed.",
+      "Total",
+      "THB 419.00",
+      "Next billing date",
+      "January 15, 2027",
+    ].join("\n"),
+  );
+  deliver(
+    this,
+    "Your GrabUnlimited subscription receipt",
+    "Grab <no-reply@grab.example>",
+    "2026-12-15T01:00:00Z",
+    [
+      "Payment received",
+      "Plan: GrabUnlimited Monthly",
+      "Your GrabUnlimited membership has been renewed automatically.",
+      "Total",
+      "THB 19.00",
+      "Next billing date: 2027-01-15",
+    ].join("\n"),
+  );
+  deliver(
+    this,
+    "Your Upwork Freelancer Plus membership receipt",
+    "Upwork <billing@upwork.example>",
+    "2026-12-12T02:00:00Z",
+    [
+      "Payment received",
+      "Plan: Freelancer Plus (Monthly)",
+      "Auto-renew enabled",
+      "Amount paid",
+      "$20.00",
+    ].join("\n"),
+  );
+  deliver(
+    this,
+    "ใบเสร็จรับเงินค่าบริการรายเดือน AIS",
+    "AIS <ebill@ais.example>",
+    "2026-12-05T05:00:00Z",
+    [
+      "ใบเสร็จรับเงิน/ใบกำกับภาษี",
+      "บริการ: AIS Postpaid",
+      "ค่าโทรศัพท์รายเดือน รอบบิล 11/2569",
+      "ชำระค่าบริการเรียบร้อย",
+      "วันที่ชำระ: 5 ธ.ค. 2569",
+      "ยอดชำระทั้งสิ้น",
+      "640.93 บาท",
+    ].join("\n"),
+  );
+});
+
 Given("Gmail holds these other emails:", function (this: DiscoveryWorld, table: DataTable) {
   for (const row of table.hashes()) {
     deliver(this, row.subject, "StreamBox <billing@streambox.example>", "2026-12-06T02:00:00Z", row.body);
@@ -220,6 +371,19 @@ Then("{int} item(s) is/are waiting for review", async function (this: DiscoveryW
 
 Then("the items waiting for review are {string}", async function (this: DiscoveryWorld, names: string) {
   assert.deepEqual((await waiting(this)).map((item) => item.serviceName).sort(), names.split(", "));
+});
+
+Then("{string} waiting for review has amount {int} satang {word}", async function (
+  this: DiscoveryWorld, name: string, amount: number, currency: string,
+) {
+  const item = await card(this, name);
+  assert.equal(item.amountInMinorUnits, amount);
+  assert.equal(item.currency, currency);
+});
+
+Then("no sync summary notification was created", async function (this: DiscoveryWorld) {
+  const notes = await get<{ kind: string }[]>(this, "/notifications");
+  assert.equal(notes.filter((n) => n.kind === "sync_summary").length, 0);
 });
 
 Then("the confirmed monthly total is {int} satang {word}", async function (

@@ -72,9 +72,9 @@ Feature: ค้นหา subscription อัตโนมัติจากอี
   @C-31
   Scenario: ข้อมูลไม่ครบยืนยันไม่ได้จนกว่าผู้ใช้จะกรอกรอบจ่าย
     Given a user with Gmail connected
-    And Gmail holds these receipts:
-      | merchant | account         | paidOn     | amount | cycle |
-      | FitApp   | me@example.test | 2026-12-01 | 199.00 |       |
+    And Gmail holds these subscription receipts without a cycle:
+      | merchant | account         | paidOn     | amount |
+      | FitApp   | me@example.test | 2026-12-01 | 199.00 |
     When the mailbox is synced
     Then confirming "FitApp" is refused for its missing billing cycle
     And 1 item is waiting for review
@@ -147,3 +147,45 @@ Feature: ค้นหา subscription อัตโนมัติจากอี
       | TrashBox  | me@example.test | 2026-12-19 | 89.00  | Monthly | trash  |
       | StreamBox | me@example.test | 2026-12-19 | 149.00 | Monthly | inbox  |
     Then the items waiting for review are "StreamBox"
+
+  @TRK-08 @C-31
+  Scenario: ใบเสร็จซื้อครั้งเดียวไม่เปิดการ์ดรอตรวจสอบ แต่บิลสมาชิกและค่าบริการรายเดือนยังพบครบพร้อมราคา
+    Given a user with Gmail connected
+    And Gmail holds ordinary one-off purchase receipts with ads and footers
+    And Gmail holds real recurring subscription and Thai bill receipts with HTML next-line totals
+    When the mailbox is synced
+    Then the items waiting for review are "AIS Postpaid, GrabUnlimited, Netflix, Upwork Freelancer Plus"
+    And "Netflix" waiting for review has amount 41900 satang THB
+    And "GrabUnlimited" waiting for review has amount 1900 satang THB
+    And "Upwork Freelancer Plus" waiting for review has amount 2000 satang USD
+    And "AIS Postpaid" waiting for review has amount 64093 satang THB
+
+  @TRK-08 @C-31
+  Scenario: ใบเสร็จที่ไม่มีคำว่าสมาชิกถูกเก็บเงียบไว้ก่อน และจะเปิดการ์ดเมื่อมีรูปแบบจ่ายซ้ำสม่ำเสมอ
+    Given a user with Gmail connected
+    And Gmail holds these receipts:
+      | merchant    | account         | paidOn     | amount | cycle |
+      | StudioCloud | me@example.test | 2026-11-05 | 299.00 |       |
+    When the mailbox is synced
+    Then 0 items are waiting for review
+    And no sync summary notification was created
+    When Gmail receives these receipts on "2026-12-06":
+      | merchant    | account         | paidOn     | amount | cycle |
+      | StudioCloud | me@example.test | 2026-12-05 | 299.00 |       |
+    Then the items waiting for review are "StudioCloud"
+    And "StudioCloud" waiting for review has amount 29900 satang THB
+
+  @TRK-08 @C-31
+  Scenario: ใบเสร็จที่ไม่มีคำว่าสมาชิกยังจับคู่ต่ออายุกับบิลที่ติดตามอยู่แล้วได้
+    Given a user with Gmail connected
+    And Gmail holds these receipts:
+      | merchant  | account         | paidOn     | amount | cycle   |
+      | StreamBox | me@example.test | 2026-12-01 | 149.00 | Monthly |
+    And the mailbox is synced
+    And the user confirms "StreamBox"
+    When Gmail receives these receipts on "2027-01-02":
+      | merchant  | account         | paidOn     | amount | cycle |
+      | StreamBox | me@example.test | 2027-01-01 | 149.00 |       |
+    Then 0 items are waiting for review
+    And "StreamBox" has 2 payments totalling 29800 satang
+    And "StreamBox" is next billed on "2027-02-01"
