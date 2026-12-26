@@ -60,6 +60,8 @@ import {
   type TemplateLanguage,
 } from "../lib/templates";
 import { TemplateHeader, TemplateMark, originOf, type TemplateOrigin, type TemplatePick } from "./template-picker";
+import { PaymentMethodPicker } from "./payment-methods";
+import { usePaymentMethods } from "./use-payment-methods";
 import { useSpaces } from "./use-spaces";
 import { useVehicles } from "./use-vehicles";
 import { VehicleFields } from "./vehicle-fields";
@@ -258,6 +260,12 @@ export function BillForm({
     initialCustomDrafts(editing),
   );
   const [nextRowId, setNextRowId] = useState(2);
+
+  // C-07: only an id is kept here. One deleted on another device is not sent again.
+  const [paymentMethodId, setPaymentMethodId] = useState(editing?.paymentMethodId ?? "");
+  const paymentState = usePaymentMethods();
+  const paidWith =
+    paymentState.available && !paymentState.methods?.some((m) => m.id === paymentMethodId) ? "" : paymentMethodId;
 
   // C-20 reminders
   const [remindersEnabled, setRemindersEnabled] = useState(
@@ -619,6 +627,7 @@ export function BillForm({
       nextBillingDate: effectiveNextBillingDate,
       ...(effectiveTrialEndDate ? { trialEndDate: effectiveTrialEndDate } : {}),
       ...billPlace(choice, vehicleId, renewalType),
+      ...(paidWith ? { paymentMethodId: paidWith } : {}),
       ...extra,
     };
 
@@ -1039,6 +1048,8 @@ export function BillForm({
 
       <div className="pulse-form-grid pulse-form-grid-2">
         {fieldOrder}
+
+        <PaymentMethodPicker value={paidWith} onChange={setPaymentMethodId} />
 
         <div className="pulse-form-reminders pulse-form-span-2">
           <label className="pulse-check-label">

@@ -86,8 +86,8 @@ export const TEMPLATE_CATALOG: readonly CatalogTemplate[] = [
     { id: "apple-arcade", name: "Apple Arcade", domain: "apple.com", keywords: ["เกม"] },
   ]),
   ...group("telecom", { category: "home_utilities", cycle: "monthly" }, [
-    { id: "mobile", name: "Mobile plan", nameTh: "ค่าโทรศัพท์มือถือ", keywords: ["postpaid", "มือถือ", "รายเดือน", "โทรศัพท์"] },
-    { id: "internet", name: "Home internet", nameTh: "ค่าอินเทอร์เน็ตบ้าน", keywords: ["wifi", "ไวไฟ", "เน็ตบ้าน", "fiber", "3bb"] },
+    { id: "mobile", name: "Mobile plan", nameTh: "ค่ามือถือ", keywords: ["postpaid", "มือถือ", "รายเดือน", "โทรศัพท์"] },
+    { id: "internet", name: "Home internet", nameTh: "ค่าเน็ตบ้าน", keywords: ["อินเทอร์เน็ต", "wifi", "ไวไฟ", "เน็ตบ้าน", "fiber", "3bb"] },
     { id: "ais", name: "AIS", domain: "ais.th", keywords: ["เอไอเอส", "มือถือ", "mobile"] },
     { id: "true", name: "True", domain: "true.th", keywords: ["ทรู", "มือถือ", "mobile"] },
     { id: "dtac", name: "dtac", domain: "dtac.co.th", keywords: ["ดีแทค", "มือถือ", "mobile"] },

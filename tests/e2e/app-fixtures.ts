@@ -64,6 +64,8 @@ export type MockAppOptions = {
   gmail?: { available: boolean; connected: boolean };
   vehicles?: Record<string, unknown>[];
   spaces?: Record<string, unknown>[];
+  /** Leave out to act as an API released before payment methods: it answers 404. */
+  paymentMethods?: Record<string, unknown>[];
   /** Hold the vehicle list back until this resolves, to check late answers. */
   vehiclesReady?: Promise<void>;
   /** Fail the next N bill saves with 503, to check that a retry keeps the form. */
@@ -72,6 +74,19 @@ export type MockAppOptions = {
 
 export function space(index: number, name: string) {
   return { id: `60000000-0000-4000-8000-${String(index).padStart(12, "0")}`, name, version: 1 };
+}
+
+export function paymentMethod(index: number, label: string, extra: Record<string, unknown> = {}) {
+  return {
+    id: `70000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    kind: "card",
+    label,
+    issuer: null,
+    last4: null,
+    color: "forest",
+    version: 1,
+    ...extra,
+  };
 }
 
 export function vehicle(index: number, name: string, extra: Record<string, unknown> = {}) {
@@ -104,6 +119,7 @@ export async function mockApp(page: Page, options: MockAppOptions = {}) {
     vehicles: (options.vehicles ?? []) as Record<string, unknown>[],
     spaces: (options.spaces ?? []) as Record<string, unknown>[],
     failBillSaves: options.failBillSaves ?? 0,
+    paymentMethods: options.paymentMethods,
   };
   page.on("request", (request) => {
     if (request.method() !== "GET" && request.url().includes("/api/v1/")) {
@@ -136,6 +152,24 @@ export async function mockApp(page: Page, options: MockAppOptions = {}) {
       if (!target) return json(route, {}, 404);
       Object.assign(target, request.postDataJSON(), { version: target.version + 1 });
       return json(route, target);
+    }
+    if (path === "/payment-methods" && state.paymentMethods) {
+      if (method === "GET") return json(route, state.paymentMethods);
+      const created = paymentMethod(state.paymentMethods.length + 101, "", { ...request.postDataJSON() });
+      state.paymentMethods.push(created);
+      return json(route, created, 201);
+    }
+    if (/^\/payment-methods\/[^/]+$/.test(path) && state.paymentMethods) {
+      const target = state.paymentMethods.find((m) => m.id === path.split("/")[2]);
+      if (!target) return json(route, {}, 404);
+      if (method === "PATCH") {
+        Object.assign(target, request.postDataJSON(), { version: Number(target.version) + 1 });
+        return json(route, target);
+      }
+      state.paymentMethods = state.paymentMethods.filter((m) => m !== target);
+      const released = state.bills.filter((b) => b.paymentMethodId === target.id);
+      for (const b of released) Object.assign(b, { paymentMethodId: null, version: b.version + 1 });
+      return json(route, { id: target.id, releasedBills: released.length });
     }
     if (path === "/spaces" && method === "GET") return json(route, state.spaces);
     if (path === "/spaces" && method === "POST") {

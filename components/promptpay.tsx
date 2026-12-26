@@ -22,10 +22,12 @@ import { ActionLabel, InlineRetryCard } from "./loading-ui";
  */
 export function StackedDialog({
   title,
+  closeLabel = "Close",
   onClose,
   children,
 }: {
   title: string;
+  closeLabel?: string;
   onClose: () => void;
   children: (close: () => void) => React.ReactNode;
 }) {
@@ -69,7 +71,7 @@ export function StackedDialog({
       <div className="pulse-dialog-sheet">
         <div className="pulse-dialog-bar">
           <h2 className="pulse-dialog-title">{title}</h2>
-          <button type="button" className="pulse-btn-icon" aria-label="Close" onClick={close}>
+          <button type="button" className="pulse-btn-icon" aria-label={closeLabel} onClick={close}>
             <XIcon size={17} aria-hidden="true" />
           </button>
         </div>

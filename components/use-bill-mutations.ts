@@ -29,6 +29,10 @@ import { useAppShell } from "./app-shell";
 import { announceReviewChange, BILLS_CHANGED_EVENT } from "../lib/review-api";
 import { currentLocation, loginUrl } from "../lib/app-actions";
 import { spacePayload } from "../lib/bill-draft";
+import { useCatalog } from "../lib/i18n/react";
+import { paymentMethodsCatalog } from "../lib/i18n/messages/payment-methods";
+import { paymentMethodPayload } from "../lib/payment-methods";
+import { reloadPaymentMethods } from "./use-payment-methods";
 import { useAddFlow, useRegisterManualForm, type BillPreset, type ManualFormAdapter } from "./add-flow-context";
 import type { Starter } from "./bill-form";
 import { reloadSpaces } from "./use-spaces";
@@ -80,6 +84,7 @@ export function useBillMutations({
   addContext?: BillPreset;
 }) {
   const flow = useAddFlow();
+  const paymentText = useCatalog(paymentMethodsCatalog);
   const showManual = shellOverlay ? flow?.showManual : undefined;
   const [starter, setStarter] = useState<Starter | undefined>();
   const [preset, setPreset] = useState<BillPreset | undefined>();
@@ -244,6 +249,9 @@ export function useBillMutations({
       } else if (e instanceof ApiError && e.code === "vehicle_unavailable") {
         setError("That vehicle is no longer available. Choose another vehicle or bill type and save again.");
         reloadVehicles();
+      } else if (e instanceof ApiError && e.code === "payment_method_unavailable") {
+        setError(paymentText.errors.unavailable);
+        reloadPaymentMethods();
       } else {
         setError("Couldn’t save. Check your connection and try again.");
       }
@@ -280,6 +288,7 @@ export function useBillMutations({
       vehicleId: item.vehicleId ?? null,
       vehicleRenewalType: item.vehicleId ? (item.vehicleRenewalType ?? null) : null,
       ...spacePayload(item.space, editing?.space),
+      ...paymentMethodPayload(item.paymentMethodId, editing?.paymentMethodId),
       ...(editing && item.status ? { status: item.status } : {}),
       ...(!editing && options.linkCandidateIds?.length ? { linkCandidateIds: options.linkCandidateIds } : {}),
     };

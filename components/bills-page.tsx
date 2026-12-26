@@ -51,6 +51,10 @@ import type { BillPreset } from "./add-flow-context";
 import { HOME_SPACE, billsInSpace, type Space } from "../lib/spaces";
 import { isUuid, type Vehicle } from "../lib/vehicles";
 import { vehiclesApi } from "../lib/vehicles-api";
+import { useCatalog } from "../lib/i18n/react";
+import { paymentMethodsCatalog } from "../lib/i18n/messages/payment-methods";
+import { MethodSwatch, methodTitle } from "./payment-methods";
+import { usePaymentMethods } from "./use-payment-methods";
 import { useSpaces } from "./use-spaces";
 import { forgetVehicle, storeVehicle, useVehicles } from "./use-vehicles";
 import {
@@ -220,6 +224,17 @@ export function BillsPageView() {
     return counts;
   }, [scopedBills]);
 
+  // C-07: "none" shows the bills without a method. A deleted method's filter falls back to all.
+  const paymentText = useCatalog(paymentMethodsCatalog);
+  const { methods } = usePaymentMethods();
+  const [methodFilter, setMethodFilter] = useState("all");
+  const methodOf = useCallback(
+    (bill: Bill) => methods?.find((m) => m.id === bill.paymentMethodId) ?? null,
+    [methods],
+  );
+  const activeMethodFilter =
+    methodFilter === "none" || methods?.some((m) => m.id === methodFilter) ? methodFilter : "all";
+
   const activeCategoryFilter =
     categoryFilter === "all" || categoryCounts.has(categoryFilter)
       ? categoryFilter
@@ -228,7 +243,8 @@ export function BillsPageView() {
   const hasActiveFilter =
     search.trim().length > 0 ||
     currencyFilter !== "ALL" ||
-    activeCategoryFilter !== "all";
+    activeCategoryFilter !== "all" ||
+    activeMethodFilter !== "all";
 
   const filteredBills = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -238,9 +254,11 @@ export function BillsPageView() {
         if (activeCategoryFilter !== "all" && billCategorySlug(bill) !== activeCategoryFilter) {
           return false;
         }
+        const method = methodOf(bill);
+        if (activeMethodFilter !== "all" && (method?.id ?? "none") !== activeMethodFilter) return false;
         if (query) {
           const vehicleName = bill.vehicleId ? (vehicleNames.get(bill.vehicleId) ?? "") : "";
-          const hay = `${bill.name} ${billCategory(bill)} ${cycleLabel(bill)} ${vehicleName}`.toLowerCase();
+          const hay = `${bill.name} ${billCategory(bill)} ${cycleLabel(bill)} ${vehicleName} ${method ? methodTitle(method) : ""}`.toLowerCase();
           if (!hay.includes(query)) return false;
         }
         return true;
@@ -253,7 +271,7 @@ export function BillsPageView() {
         const dueB = (today ? getNextDueDate(b, today) : b.nextBillingDate) || "9999-12-31";
         return dueA.localeCompare(dueB) || a.name.localeCompare(b.name);
       });
-  }, [scopedBills, currencyFilter, activeCategoryFilter, search, today, vehicleNames]);
+  }, [scopedBills, currencyFilter, activeCategoryFilter, activeMethodFilter, methodOf, search, today, vehicleNames]);
 
   // M08: Fade ONLY newly appearing rows when filtering/searching (never stagger whole list)
   const newlyVisibleIds = useMemo(() => {
@@ -319,6 +337,7 @@ export function BillsPageView() {
     setSearch("");
     setCurrencyFilter("ALL");
     setCategoryFilter("all");
+    setMethodFilter("all");
     searchInputRef.current?.focus();
   }
 
@@ -629,6 +648,36 @@ export function BillsPageView() {
                     <span className="pulse-filter-count">{count}</span>
                   </button>
                 ))}
+              </div>
+            )}
+
+            {methods && methods.length > 0 && !billsLoading && (
+              <div className="pulse-chip-scroll" role="group" aria-label={paymentText.filterLabel}>
+                <button
+                  type="button"
+                  className="pulse-filter-chip"
+                  aria-pressed={activeMethodFilter === "all"}
+                  onClick={() => setMethodFilter("all")}
+                >
+                  {paymentText.filterAll}
+                </button>
+                {[...methods, null].map((method) => {
+                  const key = method?.id ?? "none";
+                  const count = scopedBills.filter((bill) => (methodOf(bill)?.id ?? "none") === key).length;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className="pulse-filter-chip"
+                      aria-pressed={activeMethodFilter === key}
+                      onClick={() => setMethodFilter(key)}
+                    >
+                      <MethodSwatch method={method} />
+                      {method ? methodTitle(method) : paymentText.none}{" "}
+                      <span className="pulse-filter-count">{count}</span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </>
