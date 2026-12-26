@@ -112,6 +112,7 @@ export const scheduleCatalog = defineCatalog({
       cycleInstallments: (paid: number, total: number) => `${paid}/${total} installments`,
     },
     savedNotice: {
+      accountPaused: "Account reminders paused · Open settings",
       dueSummary: (name: string, updated: boolean, shortDate: string) =>
         `${name} ${updated ? "updated" : "added"} · Due ${shortDate}`,
       closedSummary: (name: string) => `${name} saved · Bill closed`,
@@ -280,6 +281,7 @@ export const scheduleCatalog = defineCatalog({
       cycleInstallments: (paid: number, total: number) => `ผ่อน ${paid}/${total} งวด`,
     },
     savedNotice: {
+      accountPaused: "ปิดการแจ้งเตือนทั้งบัญชีอยู่ · เปิดการตั้งค่า",
       dueSummary: (name: string, updated: boolean, shortDate: string) =>
         `${updated ? "อัปเดต" : "เพิ่ม"} ${name} แล้ว · ครบกำหนด ${shortDate}`,
       closedSummary: (name: string) => `บันทึก ${name} แล้ว · ปิดรายการแล้ว`,

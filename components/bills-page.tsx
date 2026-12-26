@@ -480,7 +480,7 @@ export function BillsPageView() {
         </div>
 
         {savedBill ? (
-          <SavedBillNotice bill={savedBill} today={today} updated={Boolean(editing)}
+          <SavedBillNotice accountReminders={account.remindersEnabled !== false} bill={savedBill} today={today} updated={Boolean(editing)}
             onView={(entry, trigger) => setSelectedDetail({ entry, trigger })} onEdit={openForm} />
         ) : (
           <p role="status" className={notice || vehicleNotice ? "pulse-banner pulse-banner-notice" : "sr"}>

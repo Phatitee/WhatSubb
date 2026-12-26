@@ -313,15 +313,7 @@ export function BillDetail({
     (!currentScheduledDue || currentScheduledDue === entry.date);
   const nextDueAfterPayment = recordedForOccurrence ? currentScheduledDue : null;
 
-  const reminderOffset = bill.reminderOffsets?.[0] ?? 3;
-  const reminderSummary =
-    !currentScheduledDue
-      ? t.noScheduledCharge
-      : bill.remindersEnabled === false
-        ? t.reminderPaused
-        : reminderOffset === 0
-          ? t.reminderOnDueDate
-          : t.reminderDaysBefore(reminderOffset);
+  const reminderSummary = currentScheduledDue ? billReminder(bill, t) : t.noScheduledCharge;
 
   async function handleMarkPaid() {
     if (!onMarkPaid || paying) return;
@@ -1449,7 +1441,14 @@ function ScheduleColumn({
   );
 }
 
-export function SavedBillNotice({ bill, today, updated, onView, onEdit }: {
+function billReminder(bill: Bill, t: (typeof scheduleCatalog)[Locale]["detail"]) {
+  if (bill.remindersEnabled === false) return t.reminderPaused;
+  const offset = bill.reminderOffsets?.[0] ?? 3;
+  return offset === 0 ? t.reminderOnDueDate : t.reminderDaysBefore(offset);
+}
+
+export function SavedBillNotice({ bill, today, updated, onView, onEdit, accountReminders }: {
+  accountReminders: boolean;
   bill: TrackerBill;
   today: string;
   updated: boolean;
@@ -1457,7 +1456,7 @@ export function SavedBillNotice({ bill, today, updated, onView, onEdit }: {
   onEdit?: (bill: TrackerBill, trigger: HTMLButtonElement) => void;
 }) {
   const { locale } = useLocale();
-  const t = useCatalog(scheduleCatalog).savedNotice;
+  const { savedNotice: t, detail } = useCatalog(scheduleCatalog);
   const summary = useRef<HTMLParagraphElement>(null);
   const due = getNextDueDate(bill, today);
   const closed = isBillClosed(bill);
@@ -1470,12 +1469,19 @@ export function SavedBillNotice({ bill, today, updated, onView, onEdit }: {
   return (
     <div className="pulse-save-result pulse-card-lime">
       <div>
-        <p ref={summary} tabIndex={-1}>
+        <p ref={summary} tabIndex={-1} aria-describedby={due ? "saved-reminder" : undefined}>
           {due ? t.dueSummary(bill.name, updated, billShortDate(due, locale))
             : closed ? t.closedSummary(bill.name)
             : bill.cycle === "one_time" ? t.oneTimeSummary(bill.name)
             : t.avgSummary(bill.name, billMoney(average, bill.currency, locale), isEstimatedBill(bill))}
         </p>
+        {due && (
+          <small id="saved-reminder">
+            {accountReminders
+              ? <>{detail.reminder} · {billReminder(bill, detail)}</>
+              : <Link href="/app/account/#notifications">{t.accountPaused}</Link>}
+          </small>
+        )}
         {!due && !closed && <small>{t.noDateHint}</small>}
       </div>
       {due ? (
@@ -1492,6 +1498,7 @@ export function SavedBillNotice({ bill, today, updated, onView, onEdit }: {
 }
 
 export function BillDashboard({
+  accountReminders,
   savedBill,
   updated,
   bills,
@@ -1503,6 +1510,7 @@ export function BillDashboard({
   onMarkPaid,
   onUndoPayment,
 }: {
+  accountReminders: boolean;
   savedBill: TrackerBill | null;
   updated: boolean;
   bills: readonly TrackerBill[];
@@ -1535,7 +1543,7 @@ export function BillDashboard({
 
   return (
     <>
-      {savedBill && <SavedBillNotice bill={savedBill} today={today} updated={updated}
+      {savedBill && <SavedBillNotice accountReminders={accountReminders} bill={savedBill} today={today} updated={updated}
         onView={onReceipt} onEdit={onEditBill} />}
       <div className="pulse-home-grid">
         <SpendingSummaryCard

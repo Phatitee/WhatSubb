@@ -4491,7 +4491,8 @@
 }
 .pulse-save-result p { margin: 0; font-size: 15px; font-weight: 700; }
 .pulse-save-result p:focus-visible { outline: 2px solid var(--ink-green); outline-offset: 3px; }
-.pulse-save-result small { display: block; margin-top: 6px; }
+.pulse-save-result small { display: block; margin-top: 6px; color: var(--ink-green); font-weight: 600; }
+.pulse-save-result small a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 
 .pulse-day-total { margin: 0 0 14px; font-weight: 800; font-size: 18px; overflow-wrap: anywhere; }
 .pulse-cal-key summary { cursor: pointer; margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--ink-secondary); }
