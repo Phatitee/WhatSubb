@@ -22,6 +22,8 @@ import {
   type Icon,
 } from "@phosphor-icons/react";
 import type { AccountProfile } from "../lib/tracker-api";
+import { scheduleCatalog } from "../lib/i18n/messages/schedule";
+import { useCatalog, useMessages } from "../lib/i18n/react";
 import { userInitials } from "../lib/user-initials";
 import { prefersReducedMotion } from "./loading-ui";
 import { useAddFlow } from "./add-flow-context";
@@ -31,11 +33,11 @@ import { NotificationBell } from "./review-center";
 
 export type AppNavTab = "schedule" | "bills" | "feed" | "account";
 
-const NAV_ITEMS: { key: AppNavTab; label: string; href: string; icon: Icon }[] = [
-  { key: "schedule", label: "Schedule", href: "/app/", icon: HouseSimpleIcon },
-  { key: "bills", label: "Bills", href: "/app/bills/", icon: ListBulletsIcon },
-  { key: "feed", label: "Feed", href: "/app/feed/", icon: NewspaperIcon },
-  { key: "account", label: "Account", href: "/app/account/", icon: UserCircleIcon },
+const NAV_ITEMS: { key: AppNavTab; href: string; icon: Icon }[] = [
+  { key: "schedule", href: "/app/", icon: HouseSimpleIcon },
+  { key: "bills", href: "/app/bills/", icon: ListBulletsIcon },
+  { key: "feed", href: "/app/feed/", icon: NewspaperIcon },
+  { key: "account", href: "/app/account/", icon: UserCircleIcon },
 ];
 
 /** Mobile dock: two tabs, the center add button, then two tabs. */
@@ -174,6 +176,9 @@ export function AppHeader({
   addDisabled?: boolean;
   authError?: boolean;
 }) {
+  const common = useMessages();
+  const t = useCatalog(scheduleCatalog).header;
+  const navLabel = (key: AppNavTab) => common.nav[key];
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -229,7 +234,7 @@ export function AppHeader({
         aria-current={current ? "page" : undefined}
       >
         <TabIcon size={24} weight={current ? "fill" : "regular"} aria-hidden="true" />
-        <span className="pulse-mobile-tab-label">{item.label}</span>
+        <span className="pulse-mobile-tab-label">{navLabel(item.key)}</span>
       </Link>
     );
   }
@@ -238,16 +243,16 @@ export function AppHeader({
     <>
       <header className="pulse-header">
         <a className="skip-link" href="#main">
-          {activeNav === "feed" ? "Skip to Feed" : "Skip to bills"}
+          {activeNav === "feed" ? t.skipToFeed : t.skipToBills}
         </a>
         <div className="pulse-header-inner">
-          <PulseBrand href="/app/" label="WhatSubb home" />
+          <PulseBrand href="/app/" label={t.homeLabel} />
 
           {showNav ? (
             <nav
               ref={desktopNav.containerRef}
               className="pulse-desktop-tabs"
-              aria-label="Primary"
+              aria-label={t.primaryNav}
               data-indicator-active={desktopNav.indicator.ready || undefined}
             >
               <span
@@ -271,7 +276,7 @@ export function AppHeader({
                   className="pulse-tab"
                   aria-current={activeNav === item.key ? "page" : undefined}
                 >
-                  {item.label}
+                  {navLabel(item.key)}
                 </Link>
               ))}
             </nav>
@@ -291,7 +296,7 @@ export function AppHeader({
                 onClick={(event) => openAdd(event.currentTarget)}
               >
                 <PlusIcon size={18} weight="bold" aria-hidden="true" />
-                <span className="pulse-add-label">Add bill</span>
+                <span className="pulse-add-label">{common.nav.addBill}</span>
               </button>
             )}
 
@@ -328,7 +333,7 @@ export function AppHeader({
                       onClick={() => setOpen(false)}
                     >
                       <ListBulletsIcon size={17} aria-hidden="true" />
-                      All bills
+                      {t.allBills}
                     </Link>
                     <Link
                       href="/app/calendar/"
@@ -337,7 +342,7 @@ export function AppHeader({
                       onClick={() => setOpen(false)}
                     >
                       <CalendarBlankIcon size={17} aria-hidden="true" />
-                      Full calendar
+                      {t.fullCalendar}
                     </Link>
                     <Link
                       href="/app/account/"
@@ -346,7 +351,7 @@ export function AppHeader({
                       onClick={() => setOpen(false)}
                     >
                       <GearSixIcon size={17} aria-hidden="true" />
-                      Account &amp; reminders
+                      {t.accountAndReminders}
                     </Link>
                     {install?.canPrompt && !install.standalone && (
                       <button
@@ -359,7 +364,7 @@ export function AppHeader({
                         }}
                       >
                         <DownloadSimpleIcon size={17} aria-hidden="true" />
-                        Install WhatSubb
+                        {t.installWhatSubb}
                       </button>
                     )}
                     <button
@@ -373,14 +378,14 @@ export function AppHeader({
                       }}
                     >
                       <SignOutIcon size={17} aria-hidden="true" />
-                      Sign out
+                      {common.nav.signOut}
                     </button>
                   </div>
                 )}
               </div>
             ) : authError ? (
               <a className="pulse-btn pulse-btn-sm pulse-btn-surface" href="/login/">
-                Sign in
+                {common.nav.signIn}
               </a>
             ) : null}
 
@@ -394,7 +399,7 @@ export function AppHeader({
           <nav
             ref={mobileNav.containerRef}
             className="pulse-mobile-nav"
-            aria-label="Mobile navigation"
+            aria-label={t.mobileNav}
             data-indicator-active={mobileNav.indicator.ready || undefined}
           >
             <span
@@ -413,7 +418,7 @@ export function AppHeader({
               <button
                 type="button"
                 className="pulse-dock-add"
-                aria-label="Add bill"
+                aria-label={common.nav.addBill}
                 aria-haspopup="dialog"
                 aria-disabled={!addEnabled || undefined}
                 data-open={(addFlow?.isOpen && addFlow.step === "choose") || undefined}
