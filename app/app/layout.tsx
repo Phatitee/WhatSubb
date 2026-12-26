@@ -18,7 +18,7 @@ export default function AppSectionLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="pulse-app" lang="en">
+    <div className="pulse-app">
       <script dangerouslySetInnerHTML={{ __html: EARLY_ME_BOOTSTRAP }} />
       <script dangerouslySetInnerHTML={{ __html: EARLY_INSTALL_CAPTURE }} />
       <AppShell>{children}</AppShell>

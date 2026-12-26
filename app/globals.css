@@ -19,6 +19,9 @@ html {
   scroll-behavior: smooth;
   scroll-padding-top: 32px;
 }
+html[data-i18n-pending="1"] body {
+  opacity: 0;
+}
 body {
   margin: 0;
   background: var(--bg);
