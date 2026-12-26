@@ -1876,6 +1876,23 @@
   overflow-wrap: anywhere;
 }
 
+@media (max-width: 389px) {
+  .pulse-bill-detail > .pulse-dialog-sheet { padding-inline: 12px; }
+  .pulse-bill-detail .pulse-dialog-bar .pulse-btn-sm { padding-inline: 9px; gap: 5px; }
+  .pulse-bill-detail .pulse-detail-actions + .pulse-info-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .pulse-bill-detail .pulse-detail-actions + .pulse-info-grid .pulse-info-cell {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 8px;
+    padding: 9px 12px;
+  }
+}
+
 .pulse-paid-confirm {
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
