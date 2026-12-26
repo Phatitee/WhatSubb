@@ -112,7 +112,9 @@ export const paymentMethodsCatalog = defineCatalog({
     remove: "ลบ",
     removeNamed: (name: string) => `ลบ ${name}`,
     removeConfirm: (name: string, bills: number) =>
-      bills === 0 ? `ลบ ${name} ไหม ไม่มีบิลที่ใช้อยู่` : `ลบ ${name} ไหม บิล ${bills} รายการยังอยู่ แต่จะไม่ระบุวิธีชำระ`,
+      bills === 0
+        ? `ลบ ${name} หรือไม่? ไม่มีบิลที่ใช้รายการนี้อยู่`
+        : `ลบ ${name} หรือไม่? บิล ${bills} รายการจะยังอยู่ แต่จะไม่ระบุวิธีชำระ`,
     keep: "เก็บไว้",
     removing: "กำลังลบ…",
     saved: (name: string) => `บันทึก ${name} แล้ว`,

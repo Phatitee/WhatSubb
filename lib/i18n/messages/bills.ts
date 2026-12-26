@@ -383,8 +383,8 @@ export const billsCatalog = defineCatalog({
       dueOn: (dateLabel: string) => ` · ครบกำหนด ${dateLabel}`,
       estimateSuffix: (currency: string) => `${currency === "THB" ? "บาท" : currency} · ประมาณ`,
       perMonthAvg: (amount: string) => `${amount} / เดือน`,
-      markPaidAria: (name: string) => `บันทึกว่าจ่าย ${name} แล้ว`,
-      markPaid: "จ่ายแล้ว",
+      markPaidAria: (name: string) => `บันทึกว่าจ่าย ${name}`,
+      markPaid: "บันทึกว่าจ่าย",
       recording: "กำลังบันทึก…",
       editAria: (name: string) => `แก้ไข ${name}`,
       deleteAria: (name: string) => `ลบ ${name}`,
@@ -420,9 +420,9 @@ export const billsCatalog = defineCatalog({
       deleteConfirm: (name: string) => `ลบบิล ${name} หรือไม่?`,
       billDeleted: "ลบบิลแล้ว",
       refreshErrorStamp: (stamp: string) =>
-        `รีเฟรชรายการบิลไม่ได้ — กำลังแสดงข้อมูลเมื่อ ${stamp}`,
+        `อัปเดตรายการบิลไม่ได้ — กำลังแสดงข้อมูลเมื่อ ${stamp}`,
       refreshErrorFallback:
-        "รีเฟรชรายการบิลไม่ได้ — กำลังแสดงข้อมูลที่โหลดไว้ก่อนหน้า",
+        "อัปเดตรายการบิลไม่ได้ — กำลังแสดงข้อมูลที่โหลดไว้ก่อนหน้า",
       loadError: "ไม่สามารถโหลดรายการบิลของคุณได้",
       signOutFailed: "ออกจากระบบไม่สำเร็จ กรุณาลองอีกครั้ง",
     },
@@ -644,7 +644,7 @@ export const billsCatalog = defineCatalog({
       logoDomainOption: "โดเมนเว็บไซต์ (ดึงผ่าน WhatSubb)",
       providerDomain: "โดเมนเว็บไซต์ผู้ให้บริการ",
       providerDomainHint:
-        "ดึงผ่าน WhatSubb แบบเป็นส่วนตัวและแคชไว้ หากไม่พบจะแสดงตัวอักษรย่อแทน",
+        "ดึงผ่าน WhatSubb แบบเป็นส่วนตัวและเก็บไว้ชั่วคราว หากไม่พบจะแสดงตัวอักษรย่อแทน",
       trackingStatus: "สถานะการติดตาม",
       statusHint:
         "เฉพาะบิลที่ใช้งานอยู่เท่านั้นที่นับรวมในยอดและแจ้งเตือน การเปลี่ยนสถานะนี้มีผลเฉพาะใน WhatSubb ไม่กระทบสัญญากับผู้ให้บริการ",

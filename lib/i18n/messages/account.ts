@@ -119,7 +119,7 @@ export const accountCatalog = defineCatalog({
     pageTitle: "บัญชีและการแจ้งเตือน",
     pageSub: "ภาษา การแจ้งเตือน เขตเวลา และข้อมูลของคุณ",
     profileAria: "โปรไฟล์บัญชี",
-    syncedAcrossDevices: "ซิงก์ข้อมูลทุกอุปกรณ์แล้ว",
+    syncedAcrossDevices: "ข้อมูลตรงกันทุกอุปกรณ์",
     languageSectionTitle: "ภาษาที่แสดง",
     languageSectionSub: "เปลี่ยนภาษาได้ทันทีทุกหน้าและบันทึกผูกกับบัญชีของคุณ",
     languageSavedToast: "บันทึกภาษาที่แสดงแล้ว",
@@ -158,7 +158,7 @@ export const accountCatalog = defineCatalog({
     confirmDeleteDataBtn: "ยืนยันการลบข้อมูลทั้งหมด",
     deleteAccountBtn: "ลบบัญชีถาวร",
     deleteAccountConfirmBody:
-      "ลบบัญชี WhatSubb รายการบิล ประวัติการจ่าย การแจ้งเตือน และเซสชันทั้งหมดอย่างถาวร",
+      "ลบบัญชี WhatSubb รายการบิล ประวัติการจ่าย การแจ้งเตือน และการเข้าสู่ระบบทั้งหมดอย่างถาวร",
     typeDeleteAccount: "พิมพ์ DELETE ACCOUNT เพื่อยืนยัน",
     confirmDeleteAccountBtn: "ยืนยันการลบบัญชี",
     install: {

@@ -672,12 +672,12 @@ export const receiptsCatalog = defineCatalog({
       markAllReadFailed: "ไม่สามารถทำเครื่องหมายอ่านทั้งหมดได้ กรุณาลองใหม่",
       unreadCount: (n: number) => `ยังไม่อ่าน ${n} รายการ`,
       allCaughtUp: "อ่านครบทุกรายการแล้ว",
-      markAllAsRead: "อ่านทั้งหมดแล้ว",
+      markAllAsRead: "ทำเครื่องหมายอ่านทั้งหมด",
       notificationsEmpty:
         "รายการใกล้ครบกำหนด ช่วงทดลองใช้ที่ใกล้หมด การปรับราคา และสรุปรายเดือนจะแสดงที่นี่",
       unreadSr: "ยังไม่อ่าน: ",
       markOneAria: (title: string) => `ทำเครื่องหมาย “${title}” ว่าอ่านแล้ว`,
-      markAsRead: "อ่านแล้ว",
+      markAsRead: "ทำเครื่องหมายว่าอ่าน",
       backToList: "กลับไปยังรายการ",
       theVehicle: "รถที่เลือก",
       theSubscription: "บิลที่เลือก",
@@ -787,7 +787,7 @@ export const receiptsCatalog = defineCatalog({
         },
         stop_service: {
           title: "หยุดแนะนำบริการนี้สำหรับบัญชีนี้",
-          detail: "สามารถเปิดคืนได้ภายหลังในหน้า บัญชี › ซิงก์อีเมล",
+          detail: "สามารถเปิดคืนได้ภายหลังในหน้า บัญชี › เชื่อมต่อ Gmail",
         },
       },
       bulkSkipReasons: {
@@ -845,7 +845,7 @@ export const receiptsCatalog = defineCatalog({
       uploadingStatus: (file: string) =>
         `กำลังอัปโหลด ${file}… คุณปิดหน้าต่างนี้ได้เลย ผลลัพธ์จะรออยู่ในรอตรวจสอบ`,
       takePhotoAria: "ถ่ายรูปใบเสร็จ",
-      uploadAria: "อัปโหลดใบเสร็จเพื่อสแกน OCR",
+      uploadAria: "อัปโหลดใบเสร็จเพื่อให้ AI อ่าน",
       earlierReceipts: "ใบเสร็จก่อนหน้า",
       earlierReceiptsCount: (n: number) => `ใบเสร็จก่อนหน้า (${n})`,
       noReceiptsYet: "ยังไม่มีใบเสร็จ ใบเสร็จที่คุณส่งต่อทางอีเมลจะแสดงที่นี่ด้วย",
@@ -876,7 +876,7 @@ export const receiptsCatalog = defineCatalog({
       consentOffNotice:
         "ปิดการอ่านใบเสร็จด้วย AI แล้ว คุณยังแนบไฟล์ด้วยตัวเองได้ตามปกติ",
       consentFailed: "อัปเดตความยินยอมการใช้ AI ไม่สำเร็จ",
-      heading: "ส่งต่อใบเสร็จทางอีเมลและ OCR",
+      heading: "ส่งต่อใบเสร็จทางอีเมลและอ่านด้วย AI",
       subtitle:
         "ส่งต่อใบเสร็จภาษาไทยหรืออังกฤษ กรมธรรม์ หรือใบเสร็จภาษีรถ แล้วตรวจสอบทุกช่องก่อนบันทึก",
       privateAddressLabel: "อีเมลส่วนตัวสำหรับส่งต่อใบเสร็จ",
@@ -889,14 +889,14 @@ export const receiptsCatalog = defineCatalog({
       rotateAddress: "เปลี่ยนที่อยู่อีเมล",
       disableForwarding: "ปิดการส่งต่อ",
       enableForwarding: "เปิดการส่งต่อ",
-      aiOcrTitle: "อ่านใบเสร็จด้วย AI (OCR)",
+      aiOcrTitle: "อ่านใบเสร็จด้วย AI",
       aiOcrDesc:
         "ส่งเฉพาะเอกสารที่คุณอัปโหลดหรือส่งต่อให้ AI ช่วยเติมข้อมูลเบื้องต้นก่อนคุณตรวจสอบ",
-      aiOcrAria: "อนุญาตการอ่านใบเสร็จด้วย AI (OCR)",
+      aiOcrAria: "อนุญาตให้ AI อ่านใบเสร็จ",
       inboxHint:
         "ใบเสร็จที่ส่งต่อจะรออยู่ในหน้า รอตรวจสอบ จนกว่าคุณจะยืนยัน หากต้องการสแกนให้กด เพิ่มบิล",
       accuracyStats: (count: number, pct: string | null) =>
-        `สถิติความแม่นยำ OCR: ยืนยันแล้ว ${count} ฉบับ · ${pct !== null ? `แก้ไขข้อมูลเอง ${pct}%` : "แก้ไข 0%"}`,
+        `ความแม่นยำการอ่านใบเสร็จ: ยืนยันแล้ว ${count} ฉบับ · ${pct !== null ? `แก้ไขข้อมูลเอง ${pct}%` : "แก้ไข 0%"}`,
     },
     attachments: {
       loadError: "ไม่สามารถโหลดไฟล์แนบของบิลนี้ได้",
@@ -934,12 +934,12 @@ export const receiptsCatalog = defineCatalog({
         expired:
           "ลิงก์เชื่อมต่อ Google หมดอายุหรือถูกใช้งานไปแล้ว กรุณาเริ่มเชื่อมต่อ Gmail ใหม่อีกครั้ง",
         setup:
-          "เซิร์ฟเวอร์นี้ยังตั้งค่า Gmail sync ไม่สมบูรณ์ ฟีเจอร์อื่นใน WhatSubb ยังใช้งานได้ตามปกติ",
+          "เซิร์ฟเวอร์นี้ยังตั้งค่าการเชื่อมต่อ Gmail ไม่สมบูรณ์ ฟีเจอร์อื่นใน WhatSubb ยังใช้งานได้ตามปกติ",
         unavailable:
-          "เซิร์ฟเวอร์นี้ยังไม่เปิดใช้ Gmail sync คุณยังสแกนใบเสร็จหรือเพิ่มบิลเองได้",
+          "เซิร์ฟเวอร์นี้ยังไม่เปิดใช้การเชื่อมต่อ Gmail คุณยังสแกนใบเสร็จหรือเพิ่มบิลเองได้",
         failed: "เชื่อมต่อ Gmail ไม่สำเร็จ กรุณาลองใหม่อีกครั้งในอีกสักครู่",
       },
-      notSynced: "ยังไม่เคยซิงก์",
+      notSynced: "ยังไม่เคยค้นหา",
       range12Months: "12 เดือนที่ผ่านมา",
       rangeDays: (days: number) => `${days} วันที่ผ่านมา`,
       newMail: "อีเมลใหม่",
@@ -951,15 +951,15 @@ export const receiptsCatalog = defineCatalog({
         `ค้นหา ${scope} แล้ว: ตรวจ ${scanned} อีเมล พบรายการใหม่ ${created} รายการ จับคู่การจ่าย ${matched} รายการ`,
       searchedModal: (scope: string, scanned: number, created: number) =>
         `ค้นหา ${scope} แล้ว: ตรวจ ${scanned} อีเมล พบรายการใหม่ ${created} รายการ`,
-      lastSyncFailed: "การซิงก์ครั้งล่าสุดไม่สำเร็จ",
+      lastSyncFailed: "การค้นหาครั้งล่าสุดไม่สำเร็จ",
       lastSearchFailed: "การค้นหาครั้งล่าสุดไม่สำเร็จ กรุณาลองใหม่",
-      loadSettingsError: "ไม่สามารถโหลดการตั้งค่าการซิงก์อีเมลได้",
+      loadSettingsError: "ไม่สามารถโหลดการตั้งค่าการเชื่อมต่อ Gmail ได้",
       connectFailed: "เริ่มเชื่อมต่อ Gmail ไม่สำเร็จ",
       syncStarted12: "กำลังค้นหาบิลรายปีในช่วง 12 เดือนที่ผ่านมา",
       syncStartedNew: "กำลังตรวจสอบใบเสร็จใหม่",
-      syncFailed: "เริ่มการซิงก์ไม่สำเร็จ",
+      syncFailed: "เริ่มการค้นหาไม่สำเร็จ",
       disconnectedNotice: (address: string) =>
-        `ยกเลิกการเชื่อมต่อ ${address} แล้ว หยุดซิงก์และถอนสิทธิ์แล้ว รายการที่พบก่อนหน้านี้ยังคงอยู่ใน WhatSubb`,
+        `ยกเลิกการเชื่อมต่อ ${address} แล้ว หยุดค้นหาและถอนสิทธิ์แล้ว รายการที่พบก่อนหน้านี้ยังคงอยู่ใน WhatSubb`,
       disconnectFailed: "ยกเลิกการเชื่อมต่อ Gmail ไม่สำเร็จ กรุณาลองใหม่",
       revokedNotice: (service: string) => `WhatSubb จะกลับมาแนะนำ ${service} อีกครั้ง`,
       revokeFailed: "อัปเดตกฎนี้ไม่สำเร็จ กรุณาลองใหม่",
@@ -968,12 +968,12 @@ export const receiptsCatalog = defineCatalog({
         "WhatSubb ขอสิทธิ์อ่านอย่างเดียวเพื่อค้นหาใบเสร็จและใบแจ้งหนี้ ระบบจะไม่ติดตามรายการใดจนกว่าคุณจะยืนยันใน รอตรวจสอบ และไม่เก็บเนื้อหาอีเมลไว้",
       openingGoogle: "กำลังเปิด Google…",
       unavailableNote:
-        "เซิร์ฟเวอร์นี้ยังไม่เปิดใช้ Gmail sync คุณยังสแกนใบเสร็จหรือเพิ่มบิลเองได้",
+        "เซิร์ฟเวอร์นี้ยังไม่เปิดใช้การเชื่อมต่อ Gmail คุณยังสแกนใบเสร็จหรือเพิ่มบิลเองได้",
       connectedMeta: (range: string) => `เชื่อมต่อแล้ว · ค้นหาแล้ว ${range}`,
       months12Short: "12 เดือน",
       daysShort: (days: number) => `${days} วัน`,
-      disconnectedMeta: "ตัดการเชื่อมต่อแล้ว หยุดการซิงก์ชั่วคราว เชื่อมต่อใหม่เพื่อค้นหาอีกครั้ง",
-      syncNow: "ซิงก์ตอนนี้",
+      disconnectedMeta: "ตัดการเชื่อมต่อแล้ว เชื่อมต่อใหม่เพื่อค้นหาอีกครั้ง",
+      syncNow: "ค้นหาตอนนี้",
       starting: "กำลังเริ่ม…",
       search12Months: "ค้นหา 12 เดือน",
       disconnect: "ยกเลิกการเชื่อมต่อ",
@@ -1010,8 +1010,8 @@ export const receiptsCatalog = defineCatalog({
       stillLoading: "กำลังโหลดข้อมูลการหารบิล…",
       fromDate: (d: string) => ` · จากรอบ ${d}`,
       showQrAria: (about: string) => `แสดง QR สำหรับ ${about}`,
-      markPaidAria: (about: string) => `บันทึกว่า ${about} จ่ายแล้ว`,
-      markPaidBtn: "จ่ายแล้ว",
+      markPaidAria: (about: string) => `บันทึกว่า ${about} จ่าย`,
+      markPaidBtn: "บันทึกว่าจ่าย",
       skipAria: (about: string) => `ข้ามรอบสำหรับ ${about}`,
       undoStatusAria: (status: string, about: string) => `ยกเลิกสถานะ ${status} ของ ${about}`,
       enterBahtError: "กรุณากรอกยอดเงินบาทที่ต้องการเก็บ",
@@ -1107,7 +1107,7 @@ export const receiptsCatalog = defineCatalog({
       },
       qr: {
         makeFailed: "สร้าง QR ไม่สำเร็จ กรุณาปิดแล้วลองอีกครั้ง",
-        sharedNotice: "แชร์แล้ว อย่าลืมกดบันทึกว่าจ่ายแล้วเมื่อได้รับเงินเข้าบัญชี",
+        sharedNotice: "แชร์แล้ว อย่าลืมกดบันทึกว่าจ่ายเมื่อได้รับเงินเข้าบัญชี",
         shareFailed: "เปิดเมนูแชร์ไม่สำเร็จ ให้บันทึกรูปและคัดลอกข้อความแทน",
         messageCopied: "คัดลอกข้อความแล้ว",
         copyFailed: "คัดลอกไม่สำเร็จ กรุณาเลือกข้อความแล้วคัดลอกเอง",

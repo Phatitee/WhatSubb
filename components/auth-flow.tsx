@@ -1,10 +1,10 @@
 "use client";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   EyeIcon,
   EyeSlashIcon,
 } from "@phosphor-icons/react";
-import { api, ApiError } from "../lib/tracker-api";
+import { api, ApiError, postAuthWithLocaleFallback } from "../lib/tracker-api";
 import { rememberPendingNext, safeAppPath } from "../lib/app-actions";
 import { authCatalog } from "../lib/i18n/messages/auth";
 import { useCatalog, useLocale } from "../lib/i18n/react";
@@ -12,6 +12,21 @@ import { GuestRedirect } from "./guest-redirect";
 import { LanguageSwitch } from "./language-switch";
 import { ActionLabel } from "./loading-ui";
 import { PulseBrand } from "./pulse-brand";
+
+function PhraseHeading({ text }: { text: string }) {
+  const parts = text.split("|");
+  if (parts.length === 1) return <>{text}</>;
+  return (
+    <>
+      {parts.map((part, idx) => (
+        <Fragment key={idx}>
+          {idx > 0 && <wbr />}
+          <span className="pulse-nowrap">{part}</span>
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 /** Where to go after signing in: a safe page inside the app from `next`, or the Schedule. */
 function destinationAfterSignIn(): string {
@@ -222,13 +237,16 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     setErrorKey(null);
     setStatusKey(null);
     try {
-      await api("/auth/signup", "POST", {
-        name,
-        email: enteredEmail,
-        password,
-        consent: true,
+      await postAuthWithLocaleFallback(
+        "/auth/signup",
+        {
+          name,
+          email: enteredEmail,
+          password,
+          consent: true,
+        },
         locale,
-      });
+      );
       setEmail(enteredEmail);
       setEmailLocked(true);
       setStatusKey({ kind: "verificationSent", email: enteredEmail });
@@ -302,7 +320,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     setErrorKey(null);
     setStatusKey(null);
     try {
-      await api("/auth/resend-verification", "POST", { email: targetEmail, locale });
+      await postAuthWithLocaleFallback(
+        "/auth/resend-verification",
+        { email: targetEmail },
+        locale,
+      );
       setStatusKey({ kind: "freshCodeSent" });
     } catch (e) {
       if (isPendingExpired(e)) {
@@ -328,7 +350,11 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
     setErrorKey(null);
     setStatusKey(null);
     try {
-      await api("/auth/forgot-password", "POST", { email: enteredEmail, locale });
+      await postAuthWithLocaleFallback(
+        "/auth/forgot-password",
+        { email: enteredEmail },
+        locale,
+      );
       userTransitionedRef.current = true;
       setEmail(enteredEmail);
       setResetCode("");
@@ -424,7 +450,9 @@ export function AuthFlow({ initialMode = "signin" }: { initialMode?: AuthMode })
         {mode === "signin" && (
           <>
             <header key="signin" className="pulse-auth-heading pulse-auth-step-enter">
-              <h1>{t.signinTitle}</h1>
+              <h1>
+                <PhraseHeading text={t.signinTitle} />
+              </h1>
               <p>{t.signinSubtitle}</p>
             </header>
             {status && (

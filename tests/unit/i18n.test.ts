@@ -15,6 +15,7 @@ import {
   type Catalog,
 } from "../../lib/i18n";
 import { commonCatalog } from "../../lib/i18n/messages/common";
+import { ApiError, postAuthWithLocaleFallback } from "../../lib/tracker-api";
 
 const MESSAGES = join(__dirname, "../../lib/i18n/messages");
 
@@ -118,5 +119,68 @@ describe("dates and money", () => {
   it("picks the matching language branch from a catalog", () => {
     expect(pickCatalog(commonCatalog, "en").nav.schedule).toBe("Schedule");
     expect(pickCatalog(commonCatalog, "th").nav.schedule).toBe("กำหนดจ่าย");
+  });
+
+  it("does not claim CSV export in Account language hints", () => {
+    expect(commonCatalog.en.language.hint).not.toMatch(/\bcsv\b/i);
+    expect(commonCatalog.th.language.hint).not.toMatch(/csv/i);
+  });
+});
+
+describe("deploy-order backwards compatibility for auth locale", () => {
+  it("retries once without locale when an older API rejects unknown fields with a bare 400", async () => {
+    for (const path of [
+      "/auth/signup",
+      "/auth/resend-verification",
+      "/auth/forgot-password",
+    ] as const) {
+      const seen: Array<Record<string, unknown>> = [];
+      const mockApi = async (
+        _p: string,
+        _m = "GET",
+        body?: object,
+      ): Promise<Response> => {
+        const record = { ...(body as Record<string, unknown>) };
+        seen.push(record);
+        if ("locale" in record) {
+          throw new ApiError(400, undefined, "Bad Request");
+        }
+        return new Response(JSON.stringify({ accepted: true }), { status: 202 });
+      };
+
+      const res = await postAuthWithLocaleFallback(
+        path,
+        { email: "ploy@example.test" },
+        "th",
+        mockApi as typeof import("../../lib/tracker-api").api,
+      );
+      expect(res.status).toBe(202);
+      expect(seen).toEqual([
+        { email: "ploy@example.test", locale: "th" },
+        { email: "ploy@example.test" },
+      ]);
+    }
+  });
+
+  it("does not retry explicit validation errors or rate limits", async () => {
+    for (const err of [
+      new ApiError(400, "Bad Request", "Invalid email"),
+      new ApiError(429, "Too Many Requests", "Too many requests"),
+    ]) {
+      let calls = 0;
+      const mockApi = async () => {
+        calls += 1;
+        throw err;
+      };
+      await expect(
+        postAuthWithLocaleFallback(
+          "/auth/forgot-password",
+          { email: "bad" },
+          "th",
+          mockApi as typeof import("../../lib/tracker-api").api,
+        ),
+      ).rejects.toBe(err);
+      expect(calls).toBe(1);
+    }
   });
 });

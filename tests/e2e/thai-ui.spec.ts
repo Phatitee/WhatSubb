@@ -156,6 +156,9 @@ test.describe("Thai UI (bilingual switching, Buddhist era, persistence, layout)"
     await expect(page.getByRole("heading", { name: "บิลทั้งหมดของคุณ" })).toBeVisible();
     await expect(page.getByText("Netflix")).toBeVisible();
     await expect(page.getByText("ภาษีรถประจำปี Civic")).toBeVisible();
+    const payBtn = page.getByRole("button", { name: "บันทึกว่าจ่าย Netflix" });
+    await expect(payBtn).toBeVisible();
+    expect((await payBtn.innerText()).trim()).toBe("บันทึกว่าจ่าย");
     await expect(page.locator("body")).toContainText("บาท");
     await expect(page.locator("body")).not.toContainText("รถยนต์");
     await expect(page.locator("body")).not.toContainText(/[๐-๙]/);
@@ -280,5 +283,117 @@ test.describe("Thai UI (bilingual switching, Buddhist era, persistence, layout)"
     expect(th.flashedEn).toBe(false);
     // Thai first visible paint must stay within 500ms of English (no long blank hide)
     expect(th.firstVisibleMs - en.firstVisibleMs).toBeLessThan(500);
+  });
+
+  test("landing header fits on one row at 375 px with 44 px touch targets and no overflow in TH and EN", async ({
+    page,
+  }) => {
+    await mockAppWithLocale(page, { signedIn: false });
+    await page.setViewportSize({ width: 375, height: 812 });
+
+    for (const loc of ["th", "en"] as const) {
+      await page.addInitScript((l) => {
+        window.localStorage.setItem("whatsubb.locale", l);
+      }, loc);
+      await page.goto("/");
+      await expect(page.locator("html")).toHaveAttribute("lang", loc);
+
+      const metrics = await page.evaluate(() => {
+        const inner = document.querySelector(".pulse-landing .pulse-header-inner")!;
+        const brand = document.querySelector(".pulse-landing .pulse-brand")!;
+        const actions = document.querySelector(".pulse-landing .pulse-landing-nav-actions")!;
+        const controls = Array.from(inner.querySelectorAll("a, button"))
+          .filter((el) => {
+            const r = el.getBoundingClientRect();
+            return r.width > 0 || r.height > 0;
+          })
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            return {
+              text: (el.textContent ?? "").trim(),
+              top: Math.round(r.top),
+              bottom: Math.round(r.bottom),
+              height: Math.round(r.height),
+              right: Math.round(r.right),
+            };
+          });
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          headerHeight: Math.round(inner.getBoundingClientRect().height),
+          brandTop: Math.round(brand.getBoundingClientRect().top),
+          actionsTop: Math.round(actions.getBoundingClientRect().top),
+          controls,
+        };
+      });
+
+      expect(metrics.scrollWidth, `overflow in ${loc}`).toBeLessThanOrEqual(375);
+      // Brand and actions sit on the same single row
+      expect(Math.abs(metrics.brandTop - metrics.actionsTop), `single row in ${loc}`).toBeLessThanOrEqual(8);
+      expect(metrics.headerHeight, `single row height in ${loc}`).toBeLessThanOrEqual(68);
+      for (const ctrl of metrics.controls) {
+        expect(ctrl.height, `44px target for ${ctrl.text} (${loc})`).toBeGreaterThanOrEqual(44);
+        expect(ctrl.right, `no right clip for ${ctrl.text} (${loc})`).toBeLessThanOrEqual(375);
+      }
+    }
+  });
+
+  test("auth endpoints retry cleanly without locale when an older API rejects unknown fields with 400", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem("whatsubb.locale", "th");
+    });
+    await mockAppWithLocale(page, { signedIn: false });
+
+    const seen: Record<string, Array<Record<string, unknown>>> = {
+      signup: [],
+      resend: [],
+      forgot: [],
+    };
+    const simulateOldApi = (bucket: keyof typeof seen) => async (route: Parameters<Parameters<Page["route"]>[1]>[0]) => {
+      const body = (route.request().postDataJSON() ?? {}) as Record<string, unknown>;
+      seen[bucket].push(body);
+      if ("locale" in body) {
+        await route.fulfill({
+          status: 400,
+          contentType: "application/json",
+          body: JSON.stringify({ statusCode: 400, message: "Bad Request" }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify({ accepted: true }),
+      });
+    };
+
+    await page.route("**/api/v1/auth/signup", simulateOldApi("signup"));
+    await page.route("**/api/v1/auth/resend-verification", simulateOldApi("resend"));
+    await page.route("**/api/v1/auth/forgot-password", simulateOldApi("forgot"));
+
+    // 1. Signup retries without locale and advances to email verification
+    await page.goto("/login/?mode=signup");
+    await expect(page.locator("html")).toHaveAttribute("lang", "th");
+    await page.getByLabel("ชื่อที่แสดง").fill("Ploy");
+    await page.getByLabel("อีเมล").fill("ploy.compat@example.test");
+    await page.getByLabel("รหัสผ่าน", { exact: true }).fill("StrongPass123");
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "สร้างบัญชีใหม่" }).click();
+
+    await expect(page.getByRole("heading", { name: "ยืนยันอีเมลของคุณ" })).toBeVisible();
+    expect(seen.signup.map((b) => "locale" in b)).toEqual([true, false]);
+
+    // 2. Resend verification retries without locale
+    await page.getByRole("button", { name: "ส่งรหัสอีกครั้ง" }).click();
+    await expect(page.getByRole("status")).toContainText("ส่งรหัส 6 หลักใหม่");
+    expect(seen.resend.map((b) => "locale" in b)).toEqual([true, false]);
+
+    // 3. Forgot password retries without locale
+    await page.goto("/login/?mode=forgot");
+    await page.getByLabel("อีเมล").fill("ploy.compat@example.test");
+    await page.getByRole("button", { name: "ส่งรหัส 6 หลัก" }).click();
+    await expect(page.getByRole("status")).toContainText("ส่งรหัส 6 หลักไปแล้ว");
+    expect(seen.forgot.map((b) => "locale" in b)).toEqual([true, false]);
   });
 });

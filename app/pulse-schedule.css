@@ -1007,6 +1007,7 @@
   display: grid;
   place-items: center;
   flex-shrink: 0;
+  font-family: "Plus Jakarta Sans", "Noto Sans Thai Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   font-size: 14px;
   font-weight: 800;
   letter-spacing: -0.02em;
@@ -1331,13 +1332,6 @@
 
 .pulse-day-chip[data-today="true"][data-selected="true"] {
   box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--ink);
-}
-
-@media (max-width: 520px) {
-  .pulse-landing .pulse-header-inner {
-    flex-wrap: wrap;
-    row-gap: 8px;
-  }
 }
 
 @media (max-width: 360px) {
@@ -4488,8 +4482,44 @@
 .pulse-demo-action strong { color: var(--accent); font-size: 14px; }
 @media (max-width: 600px) {
   .pulse-landing-main { padding-top: 14px; }
-  .pulse-landing .pulse-header-inner { flex-wrap: wrap; }
-  .pulse-landing-nav-actions { flex-wrap: wrap; }
+  .pulse-landing .pulse-header-inner {
+    flex-wrap: nowrap;
+    padding: 6px 12px;
+    gap: 6px;
+  }
+  .pulse-landing .pulse-brand {
+    gap: 6px;
+    font-size: 14.5px;
+    min-height: 44px;
+  }
+  .pulse-landing .pulse-brand-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+  }
+  .pulse-landing .pulse-landing-nav-actions {
+    flex-wrap: nowrap;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .pulse-landing .pulse-lang-switch-compact {
+    padding: 2px;
+    gap: 0;
+  }
+  .pulse-landing .pulse-lang-switch-compact .pulse-lang-globe {
+    display: none;
+  }
+  .pulse-landing .pulse-lang-switch-compact .pulse-lang-btn {
+    min-height: 44px;
+    padding: 0 7px;
+    font-size: 12px;
+  }
+  .pulse-landing .pulse-landing-nav-actions .pulse-btn-sm {
+    min-height: 44px;
+    padding: 0 9px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
   .pulse-landing-actions .pulse-btn, .pulse-demo-action .pulse-btn {
     max-width: 100%;
     white-space: normal;
@@ -6595,11 +6625,18 @@ button.pulse-section-link {
   animation: pulseRowFadeIn 220ms var(--ease);
 }
 
+/* Keep Thai word-groups atomic so headings wrap only at natural phrase boundaries. */
+.pulse-nowrap {
+  white-space: nowrap;
+}
+
 /* Thai typography adjustments:
-   Thai vowels and tone marks sit above and below consonants, so tight negative
-   letter-spacing and sub-1.25 line-heights clip or crowd Thai glyphs. */
+   Put Plus Jakarta Sans first so Latin brand names, monograms (e.g. "I"), and
+   digits render in crisp geometric sans-serif, while Thai glyphs fall through
+   to Noto Sans Thai Variable. Thai vowels and tone marks sit above and below
+   consonants, so tight negative letter-spacing and sub-1.25 line-heights clip. */
 html[lang="th"] .pulse-app {
-  font-family: "Noto Sans Thai Variable", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-family: "Plus Jakarta Sans", "Noto Sans Thai Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   line-height: 1.6;
 }
 
@@ -6635,13 +6672,24 @@ html[lang="th"] .pulse-app .pulse-mobile-tab-label {
 }
 
 html[lang="th"] .pulse-app .pulse-landing-hero-copy h1 {
-  font-size: clamp(34px, 5vw, 56px);
+  font-size: clamp(32px, 5vw, 56px);
 }
 
-@media (max-width: 520px) {
+@media (max-width: 355px) {
   .pulse-landing .pulse-header-inner {
     flex-wrap: wrap;
-    row-gap: 8px;
+    row-gap: 6px;
+  }
+  .pulse-landing .pulse-landing-nav-actions {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+    max-width: 100%;
+  }
+  .pulse-landing .pulse-landing-nav-actions .pulse-btn-sm {
+    white-space: normal;
+    max-width: 100%;
+    text-align: center;
+    overflow-wrap: anywhere;
   }
 }
 

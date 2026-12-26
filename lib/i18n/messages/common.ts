@@ -15,7 +15,7 @@ export const commonCatalog = defineCatalog({
       shortEn: "EN",
       shortTh: "ไทย",
       saved: "Language updated",
-      hint: "Dates use Buddhist-era years in Thai. Exported CSV files keep ISO dates.",
+      hint: "Dates use Buddhist-era years in Thai.",
     },
     nav: {
       schedule: "Schedule",
@@ -141,7 +141,7 @@ export const commonCatalog = defineCatalog({
       shortEn: "EN",
       shortTh: "ไทย",
       saved: "เปลี่ยนภาษาแล้ว",
-      hint: "วันที่ในหน้าจอภาษาไทยแสดงปี พ.ศ. ส่วนไฟล์ CSV ยังใช้วันที่แบบ ISO (ค.ศ.)",
+      hint: "วันที่ในหน้าจอภาษาไทยแสดงเป็นปี พ.ศ.",
     },
     nav: {
       schedule: "กำหนดจ่าย",
@@ -248,7 +248,7 @@ export const commonCatalog = defineCatalog({
     errors: {
       generic: "เกิดข้อผิดพลาด กรุณาลองอีกครั้ง",
       network: "เชื่อมต่อ WhatSubb ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่",
-      sessionExpired: "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง",
+      sessionExpired: "หมดเวลาการเข้าสู่ระบบ กรุณาเข้าสู่ระบบอีกครั้ง",
       conflict: "รายการนี้ถูกแก้ไขจากที่อื่นแล้ว กรุณาโหลดข้อมูลล่าสุดก่อน",
       rateLimited: "ส่งคำขอถี่เกินไป กรุณารอสักครู่แล้วลองใหม่",
       notFound: "ไม่พบรายการที่ต้องการ",

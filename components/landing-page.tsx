@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import {
   ArrowRightIcon,
   CheckIcon,
@@ -14,6 +15,21 @@ import { LanguageSwitch } from "./language-switch";
 import { PageMotion } from "./motion";
 import { PulseBrand } from "./pulse-brand";
 import { Receipt } from "./receipt";
+
+function PhraseHeading({ text }: { text: string }) {
+  const parts = text.split("|");
+  if (parts.length === 1) return <>{text}</>;
+  return (
+    <>
+      {parts.map((part, idx) => (
+        <Fragment key={idx}>
+          {idx > 0 && <wbr />}
+          <span className="pulse-nowrap">{part}</span>
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 export function LandingPage() {
   const t = useCatalog(landingCatalog);
@@ -65,8 +81,11 @@ export function LandingPage() {
               {t.eyebrow}
             </div>
             <h1>
-              {t.heroTitleBefore}
-              <em>{t.heroTitleEm}</em>
+              <span className="pulse-nowrap">{t.heroTitleBefore}</span>
+              <wbr />
+              <em>
+                <PhraseHeading text={t.heroTitleEm} />
+              </em>
             </h1>
             <p className="pulse-landing-lead">{t.heroLead}</p>
             <div className="pulse-landing-actions">
@@ -96,9 +115,9 @@ export function LandingPage() {
                 {t.howEyebrow}
               </p>
               <h2 className="pulse-landing-title pulse-landing-how-title">
-                {t.howTitleLine1}
+                <PhraseHeading text={t.howTitleLine1} />
                 <br />
-                {t.howTitleLine2}
+                <PhraseHeading text={t.howTitleLine2} />
               </h2>
               <p className="pulse-landing-section-lead">{t.howLead}</p>
               <AnnualExample />
@@ -124,7 +143,9 @@ export function LandingPage() {
             <p className="pulse-eyebrow-label pulse-landing-eyebrow-top">
               {t.featuresEyebrow}
             </p>
-            <h2 className="pulse-landing-title">{t.featuresTitle}</h2>
+            <h2 className="pulse-landing-title">
+              <PhraseHeading text={t.featuresTitle} />
+            </h2>
             <p className="pulse-landing-section-lead">{t.featuresLead}</p>
           </div>
           <ul className="pulse-feature-grid">
@@ -159,7 +180,9 @@ export function LandingPage() {
               <div className="pulse-privacy-mark" aria-hidden="true">
                 <ShieldCheckIcon size={26} weight="bold" />
               </div>
-              <h2>{t.privacyTitle}</h2>
+              <h2>
+                <PhraseHeading text={t.privacyTitle} />
+              </h2>
               <p>{t.privacyLead}</p>
               <div className="pulse-privacy-links">
                 <a href="/privacy/">{t.readPrivacy}</a>
@@ -188,7 +211,9 @@ export function LandingPage() {
               <span className="pulse-badge pulse-badge-ready">
                 {t.closingBadge}
               </span>
-              <h2>{t.closingTitle}</h2>
+              <h2>
+                <PhraseHeading text={t.closingTitle} />
+              </h2>
               <p>{t.closingLead}</p>
             </div>
             <div className="pulse-landing-actions">

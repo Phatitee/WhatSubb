@@ -11,6 +11,7 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code?: string,
+    readonly detail?: string,
   ) {
     super("HTTP " + status);
   }
@@ -105,9 +106,10 @@ export async function api(
       const settled = await prefetched;
       if ("error" in settled) throw settled.error;
       if (!settled.ok) {
-        const payload = settled.data as { error?: unknown } | null;
+        const payload = settled.data as { error?: unknown; message?: unknown } | null;
         const code = typeof payload?.error === "string" ? payload.error : undefined;
-        throw new ApiError(settled.status, code);
+        const detail = typeof payload?.message === "string" ? payload.message : undefined;
+        throw new ApiError(settled.status, code, detail);
       }
       return new Response(JSON.stringify(settled.data), {
         status: settled.status,
@@ -134,15 +136,43 @@ export async function api(
   }
   if (!response.ok) {
     let code: string | undefined;
+    let detail: string | undefined;
     try {
-      const payload = (await response.json()) as { error?: unknown };
+      const payload = (await response.json()) as { error?: unknown; message?: unknown };
       if (typeof payload.error === "string") code = payload.error;
+      if (typeof payload.message === "string") detail = payload.message;
     } catch {
       // ignore non-JSON error responses
     }
-    throw new ApiError(response.status, code);
+    throw new ApiError(response.status, code, detail);
   }
   return response;
+}
+
+/**
+ * Posts to an auth endpoint that accepts an optional `locale` field.
+ * During deploy windows where the web frontend ships before the API, an older
+ * API rejects the unknown `locale` key with a bare HTTP 400 (`message: "Bad Request"`).
+ * Retries once without `locale` while never retrying explicit field validation errors.
+ */
+export async function postAuthWithLocaleFallback<T extends Record<string, unknown>>(
+  path: "/auth/signup" | "/auth/resend-verification" | "/auth/forgot-password",
+  body: T,
+  locale: Locale,
+  requestFn: typeof api = api,
+): Promise<Response> {
+  try {
+    return await requestFn(path, "POST", { ...body, locale });
+  } catch (err) {
+    if (
+      err instanceof ApiError &&
+      err.status === 400 &&
+      (!err.detail || err.detail === "Bad Request")
+    ) {
+      return requestFn(path, "POST", body);
+    }
+    throw err;
+  }
 }
 
 export type ApiSubscriptionRow = {

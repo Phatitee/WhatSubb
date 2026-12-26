@@ -413,7 +413,7 @@ export const feedCatalog = defineCatalog({
       unhideCardFailed: "กู้คืนการ์ดนี้ไม่สำเร็จ กรุณาลองใหม่",
       sourcesChecked: (when: string) => `ตรวจสอบแหล่งข้อมูลล่าสุด ${when}`,
       sourcesNotChecked: "ยังไม่ได้ตรวจสอบแหล่งข้อมูล",
-      refreshError: "รีเฟรชฟีดไม่ได้ กำลังแสดงการ์ดที่โหลดไว้ก่อนหน้า",
+      refreshError: "อัปเดตฟีดไม่ได้ กำลังแสดงการ์ดที่โหลดไว้ก่อนหน้า",
       loadError: "ไม่สามารถโหลดฟีดได้ รายการบิลของคุณไม่ได้รับผลกระทบ",
       loadingSr: "กำลังโหลดข่าวปรับราคาและข้อเสนอสำหรับคุณ…",
       slowLoading: "กำลังโหลดฟีด อาจใช้เวลานานกว่าปกติเล็กน้อย",
@@ -447,7 +447,7 @@ export const feedCatalog = defineCatalog({
       unavailableTitle: "การ์ดนี้ไม่พร้อมใช้งานแล้ว",
       unavailableSub: "แหล่งข้อมูลอาจถูกถอดออก หรือบิลที่เกี่ยวข้องมีการเปลี่ยนแปลง",
       loadError: "ไม่สามารถโหลดการ์ดนี้ได้",
-      refreshError: "รีเฟรชการ์ดนี้ไม่ได้",
+      refreshError: "อัปเดตการ์ดนี้ไม่ได้",
       offerEnded: (untilDate: string | null) =>
         `ข้อเสนอนี้สิ้นสุดแล้ว${untilDate ? ` (${untilDate})` : ""} จึงปิดลิงก์ไว้`,
       unconfirmedLink:
