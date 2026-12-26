@@ -239,3 +239,18 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 | 15 | ตัวเลือกแม่แบบ ฟอร์ม กระเป๋า ตัวกรอง และยอด | Browser | 320, 375, 768, 1440 px, แป้นพิมพ์, reduced motion | ทำงานครบ ไม่เลื่อนข้าง |
 
 **การออกแบบ** แม่แบบเป็นข้อมูลคงที่ใน `lib/templates.ts` มีเลขรุ่น วิธีชำระเป็นแถวของบัญชีใน `payment_methods` บิลชี้ด้วย `payment_method_id` ที่ว่างได้ ยอดตามวิธีชำระเรียก `forecastMonths` และ `agendaTotalsByCurrency` เดิมกับบิลแต่ละกลุ่ม จึงเป็นจำนวนเต็มและรวมเท่ายอดเดิมเสมอ เว็บส่ง `paymentMethodId` เฉพาะเมื่อค่าเปลี่ยน
+
+**ผลตรวจ 26 ธันวาคม 2026**
+
+| ชุด | ผล |
+|---|---|
+| Unit (`npm run test:unit`) | ผ่าน 388 |
+| Types และ `npm run build` | ไม่มี error |
+| BDD (`tests/bdd/templates-payment.feature` รวมในชุดเต็ม) | ผ่าน 61 scenarios |
+| Integration บน PostgreSQL 16 | ผ่าน 169 |
+| Account (`tests/account`) | ผ่าน 5 ข้อ ต่อเนื่อง 5 รอบ หลังแก้เทสต์ให้รอฟอร์มปิดก่อนเปลี่ยนหน้า เดิมเทสต์เปลี่ยนหน้าทันทีและยกเลิก POST เป็นครั้งคราว |
+| Playwright ทั้งชุด desktop และ mobile | ผ่าน 299, ข้ามตามเงื่อนไข project 81, ไม่ผ่าน 2 คือ UX-05 ทั้งสอง project เพราะเทสต์เดิมคาดว่าแม่แบบมีราคา แก้เทสต์ให้ตรงกับ C-06 แล้วรัน `tracker.spec.ts` ซ้ำผ่าน 38 |
+
+ใช้ PostgreSQL 16 ในเครื่องแทน container เพราะ Docker ไม่ได้เปิด ข้อความบนการ์ดทุกสีมี contrast อย่างน้อย 5.8:1
+
+**ยังไม่ได้ตรวจ** เครื่องจริง iOS และ Android, โปรแกรมอ่านหน้าจอจริง (ตรวจชื่อและ role ผ่าน Playwright เท่านั้น), Safari และ Firefox, migration บนฐานที่ใช้งานจริง และ CI บน GitHub
