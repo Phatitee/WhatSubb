@@ -18,6 +18,7 @@ import {
 import { pickCatalog, type Locale } from "../lib/i18n";
 import { receiptsCatalog } from "../lib/i18n/messages/receipts";
 import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
+import { useReview } from "./review-center";
 import { ActionLabel, InlineRetryCard } from "./loading-ui";
 
 function jobLabel(job: EmailSyncJob | null, locale: Locale): string {
@@ -59,6 +60,7 @@ function gmailActionError(err: unknown, fallback: string, locale: Locale): strin
 export function EmailSyncSection() {
   const { locale } = useLocale();
   const common = useMessages();
+  const review = useReview();
   const t = useCatalog(receiptsCatalog).gmail;
   const [choices, setChoices] = useState<Record<string, 0 | 90 | 365>>({});
   const [available, setAvailable] = useState<boolean | null>(null);
@@ -234,6 +236,13 @@ export function EmailSyncSection() {
                     : t.disconnectedMeta}
               </small>
               <small aria-live="polite">{jobLabel(account.latestJob, locale)}</small>
+              {account.latestJob?.state === "succeeded" && account.latestJob.candidatesCreated > 0 &&
+                review && (review.summary?.pendingCount ?? 0) > 0 && (
+                  <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-accent"
+                    onClick={() => review.open({ tab: "pending" })}>
+                    {t.openPendingReview}
+                  </button>
+                )}
             </div>
             {account.status === "connected" ? (
               <div className="pulse-gmail-controls">

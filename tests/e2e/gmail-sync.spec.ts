@@ -84,3 +84,25 @@ test.describe("Find subscriptions in Gmail for invited testers", () => {
     await expect(section(page)).not.toContainText("invited");
   });
 });
+
+test("Gmail search results lead straight to the pending queue", async ({ page }) => {
+  const state = await mockApp(page, { gmail: { available: true, connected: true } });
+  await page.goto("/app/account/#email-sync");
+  const gmail = page.locator("#email-sync");
+  const results = gmail.getByRole("button", { name: "Open Pending Review" });
+  await expect(gmail.getByRole("button", { name: "Search Gmail" })).toBeVisible();
+  await expect(results).toHaveCount(0);
+  state.candidate = {
+    id: "example", state: "pending", serviceName: "NoteCloud", initials: "N", bulkBlockers: [], missingFields: [],
+    sources: { ocr: 0, gmail: 1 }, amountInMinorUnits: 9900, currency: "THB",
+    cycle: "monthly", periodCount: 1, latestPaidOn: "2026-12-05",
+  };
+  await gmail.getByLabel("Search range").selectOption("365");
+  await gmail.getByRole("button", { name: "Search Gmail" }).click();
+  await expect(gmail).toContainText("2 new to review");
+  await results.click();
+  const center = page.getByRole("dialog", { name: "Notification Center" });
+  await expect(center.getByRole("tab", { name: /Pending Review/ })).toHaveAttribute("aria-selected", "true");
+  await expect(center).toContainText("NoteCloud");
+  expect(state.syncs).toEqual([{ rangeDays: 365 }]);
+});
