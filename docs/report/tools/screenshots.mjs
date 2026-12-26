@@ -1,4 +1,5 @@
 // Retakes docs/report/screenshots from a local app, with synthetic data only.
+// The report is in Thai, so the app is opened in Thai; only 25-english shows the English UI.
 // Run it through screenshots.sh, which prepares the database, the Feed fixtures and the app.
 import { chromium } from "playwright-core";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
@@ -15,7 +16,7 @@ const browser = await chromium.launch();
 const context = await browser.newContext({
   viewport: { width: 1280, height: 800 },
   deviceScaleFactor: 1,
-  locale: "en-US",
+  locale: "th-TH",
   timezoneId: "Asia/Bangkok",
   reducedMotion: "reduce",
 });
@@ -33,13 +34,13 @@ await go("/");
 await shot("01-landing");
 await go("/signup/");
 await shot("02-signup");
-await page.getByLabel("Display name").fill("Demo User");
-await page.getByLabel("Email address").fill(email);
-await page.getByLabel(/^Password/).fill(password);
+await page.getByLabel("ชื่อที่แสดง").fill("ผู้ใช้ตัวอย่าง");
+await page.getByLabel("อีเมล").fill(email);
+await page.getByLabel(/^รหัสผ่าน/).fill(password);
 await page.getByRole("checkbox").check();
 rmSync(outbox, { recursive: true, force: true });
-await page.getByRole("button", { name: "Create account" }).click();
-await page.getByLabel("6-digit verification code").waitFor();
+await page.getByRole("button", { name: "สร้างบัญชีใหม่" }).click();
+await page.getByLabel("รหัสยืนยัน 6 หลัก").waitFor();
 let code;
 for (let i = 0; i < 40 && !code; i++) {
   await page.waitForTimeout(250);
@@ -47,8 +48,8 @@ for (let i = 0; i < 40 && !code; i++) {
     for (const f of readdirSync(outbox).filter((n) => n.endsWith(".json"))) code = JSON.parse(readFileSync(`${outbox}/${f}`, "utf8")).text.match(/\b\d{6}\b/)?.[0] ?? code;
   } catch {}
 }
-await page.getByLabel("6-digit verification code").fill(code);
-await page.getByRole("button", { name: "Verify and sign in" }).click();
+await page.getByLabel("รหัสยืนยัน 6 หลัก").fill(code);
+await page.getByRole("button", { name: "ยืนยันและเข้าสู่ระบบ" }).click();
 await page.waitForURL("**/app/**");
 await page.waitForLoadState("networkidle");
 
@@ -71,18 +72,22 @@ const day = (offset) => {
   const d = new Date(Date.now() + offset * 86400000);
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(d);
 };
-const car = await api("POST", "/vehicles", { name: "Demo Car", registration: "TEST-1234", makeModel: "Example Sedan" });
+const car = await api("POST", "/vehicles", { name: "รถตัวอย่าง", registration: "TEST-1234", makeModel: "Example Sedan" });
 const carId = car.id ?? car.vehicle.id;
-const space = await api("POST", "/spaces", { name: "Work" });
+const space = await api("POST", "/spaces", { name: "ที่ทำงาน" });
 const spaceId = space.id ?? space.space.id;
+const method = async (m) => (await api("POST", "/payment-methods", { kind: "card", issuer: null, last4: null, ...m })).id;
+const card = await method({ label: "บัตรใช้ประจำ", issuer: "ธนาคารตัวอย่าง", last4: "1234", color: "forest" });
+const wallet = await method({ kind: "wallet", label: "วอลเล็ตตัวอย่าง", color: "ocean" });
+const bank = await method({ kind: "bank", label: "บัญชีเงินเดือน", issuer: "ธนาคารตัวอย่าง", last4: "5678", color: "violet" });
 const bill = (b) => api("POST", "/subscriptions", { currency: "THB", nextBillingDateSource: "user-confirmed", ...b });
-await bill({ name: "Netflix", amountInMinorUnits: 41900, cycle: "monthly", nextBillingDate: day(2), category: "subscription", logo: "si:netflix" });
-await bill({ name: "Spotify Premium", amountInMinorUnits: 13900, cycle: "monthly", nextBillingDate: day(9), category: "subscription", logo: "si:spotify" });
-await bill({ name: "Notion", amountInMinorUnits: 1000, currency: "USD", cycle: "monthly", nextBillingDate: day(12), category: "subscription", logo: "si:notion", space: spaceId });
-await bill({ name: "Electricity", amountInMinorUnits: 125000, cycle: "variable", variableRecentAmounts: [118000, 131000, 126000], nextBillingDate: day(5), category: "home_utilities", space: "home" });
-await bill({ name: "Phone installment", amountInMinorUnits: 150000, cycle: "installments", installmentsTotal: 10, installmentsPaid: 3, nextBillingDate: day(18), category: "installment" });
-await bill({ name: "Annual vehicle tax", amountInMinorUnits: 165000, cycle: "annual", nextBillingDate: day(40), category: "vehicle", vehicleId: carId, vehicleRenewalType: "annual_tax" });
-await bill({ name: "Compulsory insurance", amountInMinorUnits: 64500, cycle: "annual", nextBillingDate: day(-3), category: "vehicle", vehicleId: carId, vehicleRenewalType: "compulsory_insurance" });
+await bill({ name: "Netflix", amountInMinorUnits: 41900, cycle: "monthly", nextBillingDate: day(2), category: "subscription", logo: "si:netflix", paymentMethodId: card });
+await bill({ name: "Spotify Premium", amountInMinorUnits: 13900, cycle: "monthly", nextBillingDate: day(9), category: "subscription", logo: "si:spotify", paymentMethodId: wallet });
+await bill({ name: "Notion", amountInMinorUnits: 1000, currency: "USD", cycle: "monthly", nextBillingDate: day(12), category: "subscription", logo: "si:notion", space: spaceId, paymentMethodId: card });
+await bill({ name: "ค่าไฟ", amountInMinorUnits: 125000, cycle: "variable", variableRecentAmounts: [118000, 131000, 126000], nextBillingDate: day(5), category: "home_utilities", space: "home", paymentMethodId: bank });
+await bill({ name: "ผ่อนมือถือ", amountInMinorUnits: 150000, cycle: "installments", installmentsTotal: 10, installmentsPaid: 3, nextBillingDate: day(18), category: "installment", paymentMethodId: card });
+await bill({ name: "ภาษีรถประจำปี", amountInMinorUnits: 165000, cycle: "annual", nextBillingDate: day(40), category: "vehicle", vehicleId: carId, vehicleRenewalType: "annual_tax" });
+await bill({ name: "พ.ร.บ. รถ", amountInMinorUnits: 64500, cycle: "annual", nextBillingDate: day(-3), category: "vehicle", vehicleId: carId, vehicleRenewalType: "compulsory_insurance" });
 // A fictional service from the Feed fixtures whose price went up between two payments.
 const stream = await bill({ name: "Streambox", amountInMinorUnits: 41900, cycle: "monthly", nextBillingDate: day(-49), category: "subscription" });
 const streamId = stream.id;
@@ -93,19 +98,32 @@ await api("PATCH", `/subscriptions/${streamId}`, { amountInMinorUnits: 45900 }, 
 
 await go("/app/");
 await shot("05-schedule");
+await page.getByRole("region", { name: "แยกตามวิธีชำระเงิน" }).evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 110));
+await shot("22-by-method");
 await go("/app/bills/");
 await shot("07-bills");
 await go("/app/calendar/");
 await shot("08-calendar");
 await go("/app/account/");
 await shot("09-account");
+const methods = page.locator("#payment-methods");
+await methods.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 110));
+await methods.getByRole("button", { name: "เพิ่มวิธีชำระเงิน" }).click();
+await page.getByRole("dialog", { name: "เพิ่มวิธีชำระเงิน" }).waitFor();
+await shot("24-payment-method");
+await page.keyboard.press("Escape");
 
 await go("/app/bills/");
-await page.getByRole("button", { name: "Add bill" }).first().click();
-await page.getByRole("dialog", { name: "Add a bill" }).waitFor();
+await page.getByRole("button", { name: "เพิ่มบิล" }).first().click();
+await page.getByRole("dialog", { name: "เพิ่มบิล" }).waitFor();
 await shot("10-add-chooser");
-await page.getByRole("button", { name: /^Add manually/ }).click();
-await page.getByRole("dialog", { name: "Add manually" }).waitFor();
+await page.getByRole("button", { name: /^เลือกจากแม่แบบ/ }).click();
+await page.getByRole("dialog", { name: "เลือกแม่แบบเพิ่มบิล" }).waitFor();
+await shot("23-templates");
+await go("/app/bills/");
+await page.getByRole("button", { name: "เพิ่มบิล" }).first().click();
+await page.getByRole("button", { name: /^เพิ่มด้วยตนเอง/ }).click();
+await page.getByRole("dialog", { name: "เพิ่มด้วยตนเอง" }).waitFor();
 await shot("11-add-manually");
 
 await go("/app/bills/");
@@ -119,8 +137,10 @@ await shot("13-vehicles");
 await go("/app/feed/");
 await shot("16-feed");
 await go(`/app/feed/?scenario=${streamId}`);
-await page.getByLabel(/^New price/).fill("399");
-await page.getByRole("button", { name: "Update preview" }).click();
+await page.getByLabel(/^ราคาใหม่/).fill("399");
+await page.getByRole("button", { name: "อัปเดตผลจำลอง" }).click();
+await page.waitForTimeout(600);
+await page.evaluate(() => window.scrollTo(0, 0));
 await shot("18-what-if", { fullPage: true });
 
 // receipt review from a synthetic document read by the local fake OCR
@@ -152,29 +172,37 @@ await shot("15-mobile-schedule");
 await page.setViewportSize({ width: 1280, height: 1000 });
 await go("/app/bills/");
 await page.getByText("Netflix").first().click();
-const split = page.getByRole("region", { name: "Split with friends" });
-await split.getByRole("button", { name: "Split this bill" }).click();
-for (const [i, name] of ["Nok", "Ploy", "Ton"].entries()) {
-  if (i) await page.getByRole("button", { name: "Add friend" }).click();
-  await page.getByLabel(`Friend ${i + 1} name`).fill(name);
+const split = page.getByRole("region", { name: "หารบิลกับเพื่อน" });
+await split.getByRole("button", { name: "หารบิลนี้" }).click();
+for (const [i, name] of ["นก", "พลอย", "ต้น"].entries()) {
+  if (i) await page.getByRole("button", { name: "เพิ่มเพื่อน" }).click();
+  await page.getByLabel(`ชื่อเพื่อนคนที่ ${i + 1}`).fill(name);
 }
 await shot("19-split-setup");
-await page.getByRole("button", { name: "Save split" }).click();
-await split.getByRole("button", { name: "Show QR for Nok" }).click();
-await page.getByLabel("E-wallet ID").check();
-await page.getByLabel("15-digit e-wallet ID").fill("000000000000000");
-await page.getByLabel("Name shown beside the QR").fill("Demo User");
-await page.getByRole("button", { name: "Save", exact: true }).click();
-const qr = page.getByRole("dialog", { name: "QR for Nok" });
+await page.getByRole("button", { name: "บันทึกการหาร" }).click();
+await split.getByRole("button", { name: /^แสดง QR สำหรับ นก/ }).click();
+await page.getByLabel("รหัส E-Wallet", { exact: true }).check();
+await page.getByLabel("รหัส E-Wallet 15 หลัก").fill("000000000000000");
+await page.getByLabel("ชื่อที่แสดงคู่กับ QR").fill("ผู้ใช้ตัวอย่าง");
+await page.getByRole("button", { name: "บันทึก", exact: true }).click();
+const qr = page.getByRole("dialog", { name: "QR สำหรับ นก" });
 await qr.getByRole("img").waitFor();
 await shot("21-split-qr");
-await qr.getByRole("button", { name: "Close" }).click();
-await split.getByRole("button", { name: "Mark Nok as paid" }).click();
+await qr.getByRole("button", { name: "ปิด" }).click();
+await split.getByRole("button", { name: /^บันทึกว่า นก/ }).click();
 await split.scrollIntoViewIfNeeded();
 await shot("20-split-card");
 
-await context.clearCookies();
+// the one English example: the same Account page after switching the language
 await page.setViewportSize({ width: 1280, height: 800 });
+await go("/app/account/");
+await page.getByRole("button", { name: "English" }).click();
+await page.getByRole("heading", { name: "Account" }).first().waitFor();
+await shot("25-english");
+await page.getByRole("button", { name: "ไทย" }).click();
+await page.waitForTimeout(500);
+
+await context.clearCookies();
 await go("/login/");
 await shot("17-login");
 await browser.close();

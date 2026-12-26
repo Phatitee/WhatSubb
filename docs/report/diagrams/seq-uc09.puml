@@ -7,10 +7,10 @@ control "API\n(NestJS)" as A
 database "PostgreSQL" as D
 participant "ที่เก็บไฟล์" as S
 participant "บริการ OCR" as O
-U -> W : เลือก Scan receipt
+U -> W : เลือก สแกนใบเสร็จ
 W -> A : GET /receipt-ocr/consent
 opt ยังไม่ยินยอม
-  U -> W : กด Allow AI reading
+  U -> W : กด อนุญาตให้ AI อ่านใบเสร็จ
   W -> A : POST /receipt-ocr/consent
 end
 U -> W : เลือกไฟล์
@@ -28,7 +28,7 @@ alt ไฟล์ผ่านการตรวจ
   loop จนกว่างานจะเสร็จ
     W -> A : GET /documents/:id
   end
-  W --> U : การ์ดตรวจสอบ หรือปุ่ม Retry
+  W --> U : การ์ดตรวจสอบ หรือปุ่ม ลองอีกครั้ง
 else ชนิดหรือขนาดไฟล์ไม่ผ่าน
   A --> W : 400
 else ยังไม่ตั้งค่าที่เก็บไฟล์หรือ OCR

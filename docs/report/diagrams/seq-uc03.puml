@@ -6,7 +6,7 @@ boundary "เว็บแอป\n(Next.js)" as W
 control "API\n(NestJS)" as A
 database "PostgreSQL" as D
 participant "บริการส่งอีเมล" as M
-U -> W : กด Forgot password? และกรอกอีเมล
+U -> W : กด ลืมรหัสผ่าน? และกรอกอีเมล
 W -> A : POST /auth/forgot-password
 A -> M : ส่งรหัส 6 หลัก (เมื่อมีบัญชี)
 A --> W : 202 (ข้อความเดียวกันทุกกรณี)

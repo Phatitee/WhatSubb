@@ -35,7 +35,7 @@ else คีย์เข้ารหัสเปลี่ยนแล้ว
   A --> W : 409 promptpay_unreadable
   W --> U : ให้กรอกหมายเลขใหม่
 end
-U -> W : ยืนยันว่าได้รับเงินแล้ว (Mark paid)
+U -> W : ยืนยันว่าได้รับเงินแล้ว (บันทึกว่าจ่าย)
 W -> A : POST /subscriptions/:id/split/shares/:id/status
 A -> D : บันทึกสถานะ paid
 A --> W : 200 ยอดที่เก็บแล้วและยอดค้าง

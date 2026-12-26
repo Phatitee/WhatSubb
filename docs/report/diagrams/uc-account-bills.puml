@@ -16,6 +16,8 @@ rectangle "WhatSubb" {
   usecase "UC-13 จัดการรถและกลุ่มบิล" as uc13
   usecase "UC-14 ลบข้อมูลและบัญชี" as uc14
   usecase "UC-18 หารบิลและติดตามเงินที่เพื่อนคืน" as uc18
+  usecase "UC-19 จัดการวิธีชำระเงิน" as uc19
+  usecase "UC-20 เปลี่ยนภาษาของหน้าจอ" as uc20
 }
 actor "บริการส่งอีเมล" as mail
 actor "Google" as google
@@ -23,6 +25,7 @@ actor "Google" as google
 guest -- uc01
 guest -- uc02
 guest -- uc03
+guest -- uc20
 user -- uc04
 user -- uc05
 user -- uc06
@@ -30,6 +33,8 @@ user -- uc07
 user -- uc13
 user -- uc14
 user -- uc18
+user -- uc19
+user -- uc20
 timer -- uc18
 uc01 -- mail
 uc03 -- mail

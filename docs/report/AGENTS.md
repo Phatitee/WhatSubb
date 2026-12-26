@@ -83,7 +83,7 @@ bash docs/report/render.sh seq-uc04  # only names starting with this
 - `er-*.puml` and `schema.txt` are generated from the real migrations. Do not edit them by hand. A new table must be given a group in `tools/schema-to-puml.sql`; the command fails until it has one.
 - Look at every PNG you changed: Thai text must be readable, with no boxes, cut-off words or overlaps.
 
-Screenshots come from the running app with synthetic data:
+Screenshots come from the running app with synthetic data and the Thai interface. Only `25-english.png` shows the English one:
 
 ```bash
 npm ci
@@ -107,7 +107,7 @@ This repository is public. Never commit real bills, personal data, credentials, 
 - State what the system does, with names, limits and numbers. Avoid praise and filler such as "ทันสมัย", "มีประสิทธิภาพสูง", "อย่างไร้รอยต่อ".
 - Describe only what exists. Say plainly when a feature depends on configuration or is off by default.
 - For other products write "ไม่พบข้อมูลในหน้าที่ศึกษา", not "ไม่รองรับ", unless the source says so.
-- Quote buttons and messages exactly as the screen shows them. The interface is in English.
+- Quote buttons and messages exactly as the Thai interface shows them, for example เพิ่มบิล. The texts are in `lib/i18n/messages/`. Keep Feed as the name of that feature in use case names; its menu label is ฟีด.
 - Cite as `[n]`, numbered as in the bibliography. Add new sources at the end with the date you opened them.
 - Body text is Sarabun 16 pt, aligned left. Use the Doc's own heading styles: chapters Heading 1, sections Heading 2, subsections Heading 3. Table captions go above the table, figure captions below the figure. Both use the Subtitle style.
 - The lists of contents, tables and figures in tab 1 are typed by hand. Change them together with a heading or caption.

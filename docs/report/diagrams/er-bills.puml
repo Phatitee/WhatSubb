@@ -19,6 +19,7 @@ entity accounts {
   * reminder_send_hour : smallint
   ocr_consent_accepted_at : timestamptz
   ocr_consent_version : text
+  locale : text
 }
 entity subscriptions {
   * id : uuid <<PK>>
@@ -49,6 +50,7 @@ entity subscriptions {
   vehicle_renewal_type : text
   space_id : uuid <<FK>>
   built_in_space : text
+  payment_method_id : uuid <<FK>>
 }
 entity subscription_custom_dates {
   * id : uuid <<PK>>
@@ -120,13 +122,27 @@ entity reminder_jobs {
   * created_at : timestamptz
   * updated_at : timestamptz
 }
+entity payment_methods {
+  * id : uuid <<PK>>
+  * account_id : uuid <<FK>>
+  * kind : text
+  * label : text
+  issuer : text
+  last4 : text
+  * color : text
+  * version : integer
+  * created_at : timestamptz
+  * updated_at : timestamptz
+}
 accounts ||--o{ bill_spaces
+accounts ||--o{ payment_methods
 subscriptions ||--o{ payments
 accounts ||--o{ reminder_jobs
 subscriptions ||--o{ reminder_jobs
 subscriptions ||--o{ reminder_offsets
 subscriptions ||--o{ subscription_custom_dates
 accounts ||--o{ subscriptions
+payment_methods |o--o{ subscriptions
 bill_spaces |o--o{ subscriptions
 vehicles |o--o{ subscriptions
 accounts ||--o{ vehicles

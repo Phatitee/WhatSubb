@@ -5,15 +5,15 @@ actor "ผู้ใช้" as U
 boundary "เว็บแอป\n(Next.js)" as W
 control "API\n(NestJS)" as A
 database "PostgreSQL" as D
-U -> W : เลือกเปรียบเทียบทางเลือกของบิล (What if)
+U -> W : เลือกเปรียบเทียบทางเลือกของบิล
 W -> A : POST /feed/scenarios/preview
 A -> D : อ่านบิลและข้อเสนอ
 alt บิลมีวันครบกำหนด
-  A -> A : คำนวณ 12 เดือน\nKeep, Switch และ Do not renew
+  A -> A : คำนวณ 12 เดือน\nใช้แพ็กเกจเดิม เปลี่ยนแพ็กเกจ และไม่ต่ออายุ
   A --> W : 200 ผลเปรียบเทียบ (ไม่บันทึกข้อมูล)
   W --> U : แสดงค่าใช้จ่ายของแต่ละทางเลือก
   opt กรอกราคาใหม่ หรือเงื่อนไขการยกเลิก
-    U -> W : กด Update preview
+    U -> W : กด อัปเดตผลจำลอง
     W -> A : POST /feed/scenarios/preview
     A --> W : 200 ผลใหม่
   end
@@ -24,6 +24,6 @@ else ไม่พบบิลหรือข้อเสนอ
   A --> W : 404
 end
 opt ผู้ใช้เปลี่ยนแพ็กเกจกับผู้ให้บริการแล้ว
-  U -> W : ยืนยัน และกด Edit bill (UC-05)
+  U -> W : ยืนยัน และกด แก้ไขบิล (UC-05)
 end
 @enduml

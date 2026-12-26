@@ -13,21 +13,21 @@ alt เข้าสู่ระบบด้วยอีเมลและรห�
   alt ถูกต้อง
     A --> W : 204
   else รหัสผ่านไม่ถูกต้อง
-    A --> W : 401 Incorrect email or password
+    A --> W : 401
   else อีเมลยังไม่ยืนยัน
     A --> W : 403 และส่งรหัสยืนยันใหม่
   else พยายามเกินจำนวนที่กำหนด
     A --> W : 429
   end
 else เข้าสู่ระบบด้วย Google
-  U -> W : กด Continue with Google
+  U -> W : กด ดำเนินการต่อด้วย Google
   W -> A : GET /auth/google
   A --> G : เปลี่ยนเส้นทางไปขออนุญาต
   G --> A : GET /auth/google/callback
   A -> D : ผูกหรือสร้างบัญชี และสร้างเซสชัน
   A --> W : เปลี่ยนเส้นทางไป /app/
 end
-U -> W : กด Sign out
+U -> W : กด ออกจากระบบ
 W -> A : POST /auth/logout
 A -> D : ลบเซสชันปัจจุบัน
 A --> W : 204
