@@ -349,3 +349,17 @@ test("plan 16: the PromptPay number can be removed in Account settings", async (
   await expect(settings).toContainText("No number saved");
   expect(split.view.promptPay.profile).toBeNull();
 });
+
+test("split summary separates unpaid names by period and follows payment and undo", async ({ page }) => {
+  await openBill(page, 320, { settings: THREE, collections: [
+    collection("2027-01-15", [["Nok", "paid"], ["Ploy", "unpaid"], ["Ton", "skipped"]]),
+    collection("2026-12-15", [["Nok", "unpaid"]]),
+  ] });
+  const waiting = card(page).locator(".pulse-split-waiting");
+  await expect(waiting).toHaveText(["This period · Ploy", "Earlier · Nok"]);
+  await card(page).getByRole("button", { name: "Mark Ploy as paid" }).click();
+  await expect(waiting).toHaveText(["Earlier · Nok"]);
+  await card(page).getByRole("button", { name: "Undo paid for Ploy" }).click();
+  await expect(waiting).toHaveText(["This period · Ploy", "Earlier · Nok"]);
+  await expectNoSideways(page);
+});

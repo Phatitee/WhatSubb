@@ -6364,6 +6364,13 @@ button.pulse-section-link {
     font-size: 15px;
   }
 }
+.pulse-split-owing {
+  padding: 10px 14px;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--ink-green);
+}
+.pulse-split-waiting { margin: 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
 .pulse-split-period {
   display: flex;
   flex-wrap: wrap;
