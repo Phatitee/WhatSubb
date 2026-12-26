@@ -70,6 +70,8 @@ function localToday() {
 export function AccountSettings() {
   const { locale, applyAccountLocale } = useLocale();
   const t = useCatalog(accountCatalog);
+  const tRef = useRef(t);
+  tRef.current = t;
   const common = useMessages();
   const shell = useAppShell();
   const initialAccount = getVerifiedAccount();
@@ -146,14 +148,14 @@ export function AccountSettings() {
           return;
         }
         if (!cached) {
-          setBillsError(t.loadBillsError);
+          setBillsError(tRef.current.loadBillsError);
         }
       } finally {
         setBillsLoading(false);
         billsInFlightRef.current = false;
       }
     },
-    [redirectToLogin, t.loadBillsError],
+    [redirectToLogin],
   );
 
   const loadAll = useCallback(async () => {

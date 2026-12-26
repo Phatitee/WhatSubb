@@ -254,3 +254,36 @@ Tracker บน `/app/` ใช้บัญชีและ API แล้ว กา
 ใช้ PostgreSQL 16 ในเครื่องแทน container เพราะ Docker ไม่ได้เปิด ข้อความบนการ์ดทุกสีมี contrast อย่างน้อย 5.8:1
 
 **ยังไม่ได้ตรวจ** เครื่องจริง iOS และ Android, โปรแกรมอ่านหน้าจอจริง (ตรวจชื่อและ role ผ่าน Playwright เท่านั้น), Safari และ Firefox, migration บนฐานที่ใช้งานจริง และ CI บน GitHub
+
+<a id="thai-ui"></a>
+**26 ธันวาคม 2026 · UI ภาษาไทยและระบบสลับภาษาไทย/อังกฤษ** ทำบน `feature/whatsubb-thai-ui` จาก `develop` และรวม `origin/develop` (`b7b44c8`) แล้ว ใช้ข้อมูลสังเคราะห์ทั้งหมด
+
+| # | พฤติกรรม | ชั้น | ตัวอย่าง | ผลที่ต้องได้ |
+|---|---|---|---|---|
+| 1 | ครบทุกคีย์ทั้งไทยและอังกฤษ | Rules | สแกนทุกไฟล์ใน `lib/i18n/messages/*.ts` | คีย์ตรงกันทั้ง `en`/`th`, ไม่มีข้อความว่าง, arity ฟังก์ชันตรงกัน |
+| 2 | ลำดับการเลือกภาษา | Rules | saved > browser (`th-TH`) > default (`en`) | ค่าที่บันทึกชนะเสมอ ภาษาเบราว์เซอร์ไทยเปิดไทยอัตโนมัติ |
+| 3 | ปี พ.ศ. และตัวเลข 0–9 เท่านั้น | Rules + Browser | `2026-12-27`, `2027-01-03` | ไทยแสดง `27 ธ.ค. 2569`, `3 มกราคม 2570` ไม่มีเลขไทย `๐–๙` เก็บ/CSV ยังเป็น ISO ค.ศ. |
+| 4 | ยอดเงินแยกสกุล | Rules + Browser | `41900 THB`, `999 USD` | ไทยแสดง `419.00 บาท` / `9.99 USD` อังกฤษแสดง `฿419.00` / `$9.99` |
+| 5 | สลับภาษาทันทีไม่ล้างค่าที่กำลังพิมพ์ | Browser | หน้า `/login/` พิมพ์อีเมลและรหัสผ่านแล้วกดสลับภาษา | `<html lang>` เปลี่ยนทันที ค่าในช่องกรอกยังอยู่ครบ |
+| 6 | ไม่กระพริบผิดภาษาและ First Paint ใกล้เคียงอังกฤษ | Browser | รีโหลดหน้า `/` ในภาษาไทย | ไม่เห็นหัวข้ออังกฤษก่อนเปลี่ยน (0 flash), median First Visible Paint ไทย 126.6 ms เทียบอังกฤษ 22.8 ms (+103.8 ms) |
+| 7 | บันทึกภาษาผูกกับบัญชีข้ามอุปกรณ์ | Database + Browser | `PATCH /api/v1/me { locale: "th" }` แล้วเปิดจากอุปกรณ์ใหม่ | ค่า `accounts.locale` บันทึกลง PostgreSQL, ปฏิเสธค่าอื่น (400/CHECK), เครื่องใหม่เปิดเป็นไทยอัตโนมัติ |
+| 8 | อีเมลยืนยัน รีเซ็ต และแจ้งเตือนตามภาษาบัญชี | Rules + Database | `locale: "th"` | หัวข้อและเนื้อหาอีเมลเป็นภาษาไทย แสดงปี พ.ศ. และตัวเลข 0–9 |
+| 9 | migration อัปเกรดและถอยกลับ | Database | `1795881621000_account_locale.sql` ต่อจาก `1795881620000_payment_methods.sql` | อัปเกรด 22 migrations และ rollback ผ่านโดยข้อมูลเดิมไม่เปลี่ยน |
+| 10 | การแสดงผลหลายขนาดจอและคีย์บอร์ด | Browser | 320, 375, 768, 1440 px ทั้งไทยและอังกฤษ | `scrollWidth <= innerWidth` ทุกหน้า, `LanguageSwitch` กดด้วยแป้นพิมพ์ได้, รองรับ `prefers-reduced-motion`, ฟอนต์ Noto Sans Thai ไม่ตัดสระ/วรรณยุกต์ |
+
+**การออกแบบ** ฐาน i18n อยู่ใน `lib/i18n/` (`index.ts`, `format.ts`, `react.tsx`, `messages/*.ts`) ใช้ `LocaleProvider` ร่วมกับสคริปต์ก่อน paint (`LOCALE_BOOTSTRAP_SCRIPT`) เพื่อกันหน้ากระพริบผิดภาษาบน static export เพิ่มปุ่มสลับภาษาพร้อม thumb เลื่อนแบบ GPU (`components/language-switch.tsx`) บนหน้าแรก หน้าเข้าสู่ระบบ และหน้าบัญชี เพิ่มคอลัมน์ `accounts.locale` (`en` / `th` / `NULL`) ใน migration `1795881621000_account_locale.sql` คง `/terms/` และ `/privacy/` ไว้ตามร่างภาษาไทยเดิม
+
+**ผลตรวจ 26 ธันวาคม 2026**
+
+| ชุด | ผล |
+|---|---|
+| TypeScript (`npm run test:types`) | ผ่าน (0 errors) |
+| Unit (`npm run test:unit`) | ผ่าน 32 ไฟล์ 398 กรณี (รวม `i18n.test.ts` 20 กรณี และ `mail.test.ts` ไทย) |
+| BDD (`npm run test:bdd`) | ผ่าน 61 scenarios, 402 steps |
+| Production build (`unset NODE_ENV && npm run build`) | ผ่าน 14/14 static routes |
+| Integration (`npm run test:integration -- --testTimeout=60000`) | ผ่าน 12 ไฟล์ 171 กรณีบน PostgreSQL 16 (Testcontainers) |
+| Account (`npm run test:account`) | ผ่าน 2 ไฟล์ 5 กรณี (PostgreSQL 16 + NestJS + Chromium) |
+| Playwright E2E (`npm run test:e2e`) | ผ่าน 311 กรณี (รวม `thai-ui.spec.ts` 10 กรณี, `templates.spec.ts`, `payment-methods.spec.ts`), ข้าม 81 ตามเงื่อนไข project, ล้ม 0 |
+| Screenshot audit (320 / 375 / 768 / 1440 px) | ตรวจภาพจริง 27 ภาพ (ไทย/อังกฤษ + dark preference) ไม่พบ overflow, ไม่พบเลขไทย `๐–๙`, ไม่ตัดวรรณยุกต์ |
+
+**ยังไม่ได้ตรวจ** เครื่องจริง iOS และ Android, Safari/Firefox จริง, โปรแกรมอ่านหน้าจอจริง (VoiceOver/NVDA — ตรวจผ่าน ARIA role/name และคีย์บอร์ดใน Playwright), การส่งอีเมลภาษาไทยผ่าน SMTP/Gmail จริง และ CI บน GitHub

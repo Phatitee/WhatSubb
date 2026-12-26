@@ -86,6 +86,8 @@ export function useBillMutations({
   addContext?: BillPreset;
 }) {
   const t = useCatalog(billsCatalog).mutations;
+  const tRef = useRef(t);
+  tRef.current = t;
   const flow = useAddFlow();
   const paymentText = useCatalog(paymentMethodsCatalog);
   const showManual = shellOverlay ? flow?.showManual : undefined;
@@ -449,6 +451,8 @@ export function useSignedInPage(
   addContext?: BillPreset,
 ) {
   const t = useCatalog(billsCatalog).mutations;
+  const tRef = useRef(t);
+  tRef.current = t;
   const shell = useAppShell();
   const initialAccount = getVerifiedAccount();
   const initialCache = initialAccount
@@ -576,15 +580,17 @@ export function useSignedInPage(
       if (cached) {
         const stamp = formatUpdatedTime(cached.updatedAt);
         setRefreshError(
-          stamp ? t.refreshErrorStamp(stamp) : t.refreshErrorFallback,
+          stamp ? tRef.current.refreshErrorStamp(stamp) : tRef.current.refreshErrorFallback,
         );
       } else {
-        setBillsError(t.loadError);
+        setBillsError(tRef.current.loadError);
       }
     } finally {
-      loadInFlightRef.current = false;
+      if (rev === revisionRef.current) {
+        loadInFlightRef.current = false;
+      }
     }
-  }, [redirectToLogin, setBills, setError, t]);
+  }, [redirectToLogin, setBills, setError]);
 
   // If the early HTML bootstrap already verified /api/v1/me before hydration,
   // hydrate account + same-account cached bills synchronously before first paint.
@@ -630,6 +636,7 @@ export function useSignedInPage(
     }
     return () => {
       revisionRef.current++;
+      loadInFlightRef.current = false;
       bus?.close();
     };
   }, [loadAll, setBills, shell]);
