@@ -49,6 +49,7 @@ import {
   syncSubscriptionReminders,
   validateReminderOffsets,
 } from "./reminders";
+import { assertLinkablePaymentMethod } from "./payment-methods";
 import { API_OPTIONS, type ApiOptions, fields, transaction } from "./shared";
 import { assertLinkableSpace } from "./spaces";
 import { assertLinkableVehicle } from "./vehicles";
@@ -65,6 +66,7 @@ export const subscriptionColumns = `id, name, amount_in_minor_units::float8 AS "
   status, billing_account AS "billingAccount",
   vehicle_id AS "vehicleId", vehicle_renewal_type AS "vehicleRenewalType",
   COALESCE(built_in_space, space_id::text) AS space,
+  payment_method_id AS "paymentMethodId",
   version`;
 
 const keys = [
@@ -89,6 +91,7 @@ const keys = [
   "vehicleId",
   "vehicleRenewalType",
   "space",
+  "paymentMethodId",
 ] as const;
 
 const createKeys = [...keys, "linkCandidateIds"] as const;
@@ -131,6 +134,7 @@ export type SubscriptionRow = {
   vehicleRenewalType: VehicleRenewalType | null;
   /** "home", the id of one of the user's spaces, or null. */
   space: string | null;
+  paymentMethodId: string | null;
   version: number;
 };
 
@@ -159,6 +163,7 @@ type ValidatedSubscription = {
   vehicleRenewalType: VehicleRenewalType | null;
   /** "home", the id of one of the user's spaces, or null. */
   space: string | null;
+  paymentMethodId: string | null;
 };
 
 function date(value: unknown) {
@@ -405,6 +410,9 @@ function validate(
   if (space !== null && space !== HOME_SPACE && !isUuid(space)) throw new BadRequestException("Invalid space");
   if (space !== null && vehicleId !== null)
     throw new BadRequestException("A bill can belong to a vehicle or a space, not both");
+  const paymentMethodId = item.paymentMethodId ?? null;
+  if (paymentMethodId !== null && !isUuid(paymentMethodId))
+    throw new BadRequestException("Invalid payment method");
 
   return {
     status: rawStatus,
@@ -413,6 +421,7 @@ function validate(
     vehicleId,
     vehicleRenewalType,
     space,
+    paymentMethodId,
     name: name.trim(),
     amountInMinorUnits,
     currency,
@@ -601,6 +610,7 @@ export class TrackerController {
       if (data.vehicleId) await assertLinkableVehicle(db, account.id, data.vehicleId);
       const place = spaceColumnsFor(data.space);
       if (place.spaceId) await assertLinkableSpace(db, account.id, place.spaceId);
+      if (data.paymentMethodId) await assertLinkablePaymentMethod(db, account.id, data.paymentMethodId);
       const result = await db.query<SubscriptionRow>(
         `INSERT INTO subscriptions(
           account_id,name,amount_in_minor_units,currency,cycle,
@@ -608,8 +618,8 @@ export class TrackerController {
           next_billing_date,next_billing_date_source,trial_end_date,
           cycle_interval,installments_total,installments_paid,variable_recent_amounts,
           billing_anchor_day,status,billing_account,account_key,
-          vehicle_id,vehicle_renewal_type,space_id,built_in_space
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) RETURNING ${subscriptionColumns}`,
+          vehicle_id,vehicle_renewal_type,space_id,built_in_space,payment_method_id
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24) RETURNING ${subscriptionColumns}`,
         [
           account.id,
           data.name,
@@ -634,6 +644,7 @@ export class TrackerController {
           data.vehicleRenewalType,
           place.spaceId,
           place.builtIn,
+          data.paymentMethodId,
         ],
       );
       const row = result.rows[0];
@@ -715,6 +726,7 @@ export class TrackerController {
       if (data.vehicleId) await assertLinkableVehicle(db, account.id, data.vehicleId, current.vehicleId);
       const place = spaceColumnsFor(data.space);
       if (place.spaceId) await assertLinkableSpace(db, account.id, place.spaceId);
+      if (data.paymentMethodId) await assertLinkablePaymentMethod(db, account.id, data.paymentMethodId);
       const updated = (
         await db.query<SubscriptionRow>(
           `UPDATE subscriptions
@@ -725,7 +737,7 @@ export class TrackerController {
                variable_recent_amounts=$16,billing_anchor_day=$17,
                status=$18,billing_account=$19,account_key=COALESCE($20, account_key),
                vehicle_id=$21,vehicle_renewal_type=$22,
-               space_id=$23,built_in_space=$24,
+               space_id=$23,built_in_space=$24,payment_method_id=$25,
                version=version+1,updated_at=now()
            WHERE account_id=$1 AND id=$2 RETURNING ${subscriptionColumns}`,
           [
@@ -753,6 +765,7 @@ export class TrackerController {
             data.vehicleRenewalType,
             place.spaceId,
             place.builtIn,
+            data.paymentMethodId,
           ],
         )
       ).rows[0];

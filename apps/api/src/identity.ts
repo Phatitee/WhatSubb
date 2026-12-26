@@ -788,7 +788,8 @@ export class Identity {
         "DELETE FROM subscriptions WHERE account_id = $1",
         [accountId],
       );
-      // Vehicles and spaces go after their bills, which point at them.
+      // Payment methods, vehicles and spaces go after their bills, which point at them.
+      await db.query("DELETE FROM payment_methods WHERE account_id = $1", [accountId]);
       await db.query("DELETE FROM vehicles WHERE account_id = $1", [accountId]);
       await db.query("DELETE FROM bill_spaces WHERE account_id = $1", [accountId]);
       // Splits, friends' names and shares went with their bills; the PromptPay number is the account's.

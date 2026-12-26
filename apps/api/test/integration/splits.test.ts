@@ -617,12 +617,15 @@ describe("splitting a bill with friends", () => {
       bills: (await pool.query("SELECT * FROM subscriptions ORDER BY id")).rows,
       payments: (await pool.query("SELECT * FROM payments ORDER BY id")).rows,
     });
+    // Payment methods came after bill splits and add a column to the bills compared here.
+    await runner({ ...migrations, databaseUrl, direction: "down", count: 1 });
     const before = await snapshot();
     await runner({ ...migrations, databaseUrl, direction: "down", count: 1 });
     expect(await snapshot()).toEqual(before);
     expect((await pool.query("SELECT to_regclass('bill_splits') AS t")).rows[0].t).toBeNull();
-    await runner({ ...migrations, databaseUrl, direction: "up" });
+    await runner({ ...migrations, databaseUrl, direction: "up", count: 1 });
     expect(await snapshot()).toEqual(before);
+    await runner({ ...migrations, databaseUrl, direction: "up" });
     expect(await split(cookie, bill.id)).toMatchObject({ version: null, collections: [] });
   });
 });
