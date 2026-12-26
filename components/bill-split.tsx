@@ -129,7 +129,9 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
   const { settings, promptPay } = view;
   const { current, carried, carriedTotal, yours, collected, outstanding } = splitSummary(view.collections);
   const waiting = current?.shares.filter(share => share.status === "unpaid") ?? [];
-  const names = (shares: SplitShare[]) => shares.map(share => share.name ?? t.removedFriend).join(", ");
+  const earlierNames = carried.map(({ collection, share }) =>
+    `${share.name ?? t.removedFriend} (${shortDate(collection.dueDate)})`,
+  );
   const canStart = view.amountToSplit !== null;
   const rule = sharingRule(bill, locale);
   const showQr = (share: SplitShare) => {
@@ -255,9 +257,9 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
           </dl>
           {(waiting.length > 0 || carried.length > 0) && (
             <div className="pulse-split-owing">
-              {waiting.length > 0 && <p className="pulse-split-waiting">{t.waitingNow(names(waiting))}</p>}
+              {waiting.length > 0 && <p className="pulse-split-waiting">{t.waitingNow(waiting.map(share => share.name ?? t.removedFriend).join(", "))}</p>}
               {carried.length > 0 && (
-                <p className="pulse-split-waiting">{t.waitingEarlier(names(carried.map(item => item.share)))}</p>
+                <p className="pulse-split-waiting">{t.waitingEarlier(earlierNames.join(", "))}</p>
               )}
             </div>
           )}

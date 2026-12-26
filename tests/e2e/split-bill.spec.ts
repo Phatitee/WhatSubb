@@ -368,10 +368,10 @@ test("split summary separates unpaid names by period and follows payment and und
     collection("2026-12-15", [["Nok", "unpaid"]]),
   ] });
   const waiting = card(page).locator(".pulse-split-waiting");
-  await expect(waiting).toHaveText(["This period · Ploy", "Earlier · Nok"]);
+  await expect(waiting).toHaveText(["Unpaid this period · Ploy", "Still unpaid · Nok (15 Dec)"]);
   await card(page).getByRole("button", { name: "Mark Ploy as paid" }).click();
-  await expect(waiting).toHaveText(["Earlier · Nok"]);
+  await expect(waiting).toHaveText(["Still unpaid · Nok (15 Dec)"]);
   await card(page).getByRole("button", { name: "Undo paid for Ploy" }).click();
-  await expect(waiting).toHaveText(["This period · Ploy", "Earlier · Nok"]);
+  await expect(waiting).toHaveText(["Unpaid this period · Ploy", "Still unpaid · Nok (15 Dec)"]);
   await expectNoSideways(page);
 });

@@ -459,8 +459,8 @@ export const receiptsCatalog = defineCatalog({
       yourShare: "Your share",
       collected: "Collected",
       outstanding: "Outstanding",
-      waitingNow: (names: string) => `This period · ${names}`,
-      waitingEarlier: (names: string) => `Earlier · ${names}`,
+      waitingNow: (names: string) => `Unpaid this period · ${names}`,
+      waitingEarlier: (names: string) => `Still unpaid · ${names}`,
       chargeOnPrefix: "Charge on ",
       bahtLabel: "Baht amount to collect for the whole bill",
       bahtHint:
@@ -1073,8 +1073,8 @@ export const receiptsCatalog = defineCatalog({
       yourShare: "ส่วนของคุณ",
       collected: "เก็บแล้ว",
       outstanding: "รอเก็บ",
-      waitingNow: (names: string) => `รอบนี้ · ${names}`,
-      waitingEarlier: (names: string) => `รอบก่อน · ${names}`,
+      waitingNow: (names: string) => `ยังไม่จ่ายรอบนี้ · ${names}`,
+      waitingEarlier: (names: string) => `ยังค้างจากรอบก่อน · ${names}`,
       chargeOnPrefix: "รอบบิลวันที่ ",
       bahtLabel: "ยอดรวมเป็นบาทสำหรับเก็บบิลนี้",
       bahtHint:
