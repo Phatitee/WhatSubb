@@ -981,7 +981,7 @@ function ForecastCard({
 }) {
   const { locale } = useLocale();
   const common = useMessages();
-  const t = useCatalog(scheduleCatalog).forecast;
+  const { forecast: t, summary } = useCatalog(scheduleCatalog);
   const amounts = months.map(({ totals }) => totals.get(currency) ?? 0);
   const remaining = useMemo(() => rangeEntries(bills, today, months[1].month)
     .filter(e => e.bill.currency === currency && e.amountInMinorUnits !== null), [bills, today, months, currency]);
@@ -1026,7 +1026,7 @@ function ForecastCard({
       </div>
 
       <details className="pulse-breakdown">
-        <summary>{t.remainingThisMonth(billMoney(amounts[0], currency, locale))}
+        <summary>{summary.remaining} · {billMoney(amounts[0], currency, locale)}
           <small>{billShortDate(today, locale)} – {billShortDate(shiftCalendarDays(months[1].month, -1), locale)}</small>
         </summary>
         <p>{t.earlierNote}</p>
@@ -1362,6 +1362,10 @@ function ScheduleColumn({
           {visibleEntries.map((entry, index) => {
             const tone = entryTone(entry, today);
             const isNextUp = !selectedDay && index === firstUpcomingIdx;
+            // Normal timing includes the estimate. A trial badge replaces that timing.
+            const showNextTiming = isNextUp && tone !== "trial";
+            const estimated = isEstimatedBill(entry.bill);
+            const trialEstimate = isNextUp && tone === "trial" && estimated;
             const group = groupFor(entry.date);
             const showGroup = !selectedDay && (!index || groupFor(visibleEntries[index - 1].date) !== group);
             const statusText = humanEntryTiming(entry, today, locale);
@@ -1381,6 +1385,7 @@ function ScheduleColumn({
                   data-next={isNextUp || undefined}
                   aria-haspopup="dialog"
                   aria-label={t.viewBillAria(entry.bill.name, billDate(entry.date, locale))}
+                  aria-description={estimated ? common.cycles.estimate : undefined}
                   onFocus={event => {
                     const row = event.currentTarget;
                     if (row.matches(":focus-visible")) row.scrollIntoView({ block: "nearest", behavior: "instant" });
@@ -1399,15 +1404,16 @@ function ScheduleColumn({
                           {t.trialEndsShort(billShortDate(entry.date, locale))}
                         </span>
                       )}
-                      {isNextUp && tone !== "trial" && (
+                      {showNextTiming && (
                         <span className="pulse-badge pulse-badge-lime">{t.nextUp}</span>
                       )}
                     </div>
                     <div className="pulse-bill-meta">
-                      {isNextUp && tone !== "trial" && <><strong className="pulse-next-timing">{statusText}</strong> · </>}
-                      {billShortDate(entry.date, locale)}<span className="pulse-agenda-category"> · {billCategory(entry.bill, locale)}</span>
+                      {showNextTiming && <><strong className="pulse-next-timing">{statusText}</strong> · </>}
+                      {trialEstimate ? common.cycles.estimate : <time dateTime={entry.date}>{billShortDate(entry.date, locale)}</time>}
+                      <span className="pulse-agenda-category"> · {billCategory(entry.bill, locale)}</span>
                       {entry.bill.vehicleId && <VehicleLabel vehicleId={entry.bill.vehicleId} />}
-                      {!isNextUp && isEstimatedBill(entry.bill) ? ` · ${common.cycles.estimate}` : ""}
+                      {!isNextUp && estimated ? ` · ${common.cycles.estimate}` : ""}
                     </div>
                   </div>
                   <div className="pulse-bill-right">

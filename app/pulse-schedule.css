@@ -4469,6 +4469,13 @@
   .pulse-home-schedule .pulse-week-controls button { font-size: 13px; }
   .pulse-home-schedule .pulse-bill-card[data-tone="late"] .pulse-agenda-category { display: none; }
   .pulse-home-schedule .pulse-bill-name-row { gap: 3px; }
+  .pulse-home-schedule .pulse-badge-trial {
+    padding-inline: 5px;
+    max-width: 100%;
+    white-space: normal;
+    text-wrap: balance;
+  }
+  .pulse-home-schedule .pulse-bill-meta time { white-space: nowrap; }
 }
 
 .pulse-first-bill { max-width: 540px; margin-inline: auto; }
