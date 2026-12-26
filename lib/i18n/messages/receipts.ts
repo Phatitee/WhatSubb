@@ -59,7 +59,10 @@ export const receiptsCatalog = defineCatalog({
       nothingToReviewTitle: "Nothing to review.",
       nothingToReviewBody:
         "Subscriptions found in scanned receipts or Gmail appear here until you decide what to track.",
-      bulkTickHint: "Tick the complete cards you want to confirm together.",
+      bulkTickHint: "Review your selection before confirming. Open incomplete cards one at a time.",
+      selectReady: (n: number) => `Select ready (${n})`,
+      selectFirst: (n: number) => `Select first ${n} ready`,
+      clearSelection: "Clear selection",
       confirmSelected: (n: number) => `Confirm selected (${n})`,
       pendingListAria: "Subscriptions to review",
       selectForBulkAria: (name: string) => `Select ${name} to confirm together`,
@@ -671,7 +674,10 @@ export const receiptsCatalog = defineCatalog({
       nothingToReviewTitle: "ไม่มีรายการรอตรวจสอบ",
       nothingToReviewBody:
         "บิลที่พบจากการสแกนใบเสร็จหรือ Gmail จะมาแสดงที่นี่เพื่อให้คุณตัดสินใจก่อนติดตาม",
-      bulkTickHint: "ติ๊กเลือกรายการที่ข้อมูลครบแล้วเพื่อยืนยันพร้อมกัน",
+      bulkTickHint: "ตรวจรายการที่เลือกก่อนยืนยัน ส่วนรายการที่ข้อมูลไม่ครบให้เปิดดูทีละรายการ",
+      selectReady: (n: number) => `เลือกที่พร้อม (${n})`,
+      selectFirst: (n: number) => `เลือก ${n} รายการแรกที่พร้อม`,
+      clearSelection: "ล้างที่เลือก",
       confirmSelected: (n: number) => `ยืนยันที่เลือก (${n})`,
       pendingListAria: "รายการรอตรวจสอบ",
       selectForBulkAria: (name: string) => `เลือก ${name} เพื่อยืนยันพร้อมกัน`,

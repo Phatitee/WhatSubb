@@ -4776,9 +4776,23 @@
   font-size: 13px;
   color: var(--ink-secondary);
 }
+.pulse-bulk-bar > span { flex-basis: 100%; }
+.pulse-bulk-bar .pulse-btn {
+  flex: 1 1 auto;
+  padding-inline: 10px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.pulse-review-row:has(input:checked) .pulse-review-card {
+  background: var(--accent-soft);
+  border-color: var(--ink-green);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pulse-review-row .pulse-review-card { transition: background-color 140ms ease, border-color 140ms ease; }
+}
 .pulse-review-row { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 6px; }
-.pulse-review-select { display: flex; justify-content: center; }
-.pulse-review-select input { width: 20px; height: 20px; accent-color: var(--accent); }
+.pulse-review-select { display: flex; justify-content: center; align-items: center; }
+.pulse-review-select input { width: 24px; height: 24px; margin: 0; accent-color: var(--ink-green); cursor: pointer; }
 .pulse-bulk-summary h3 { margin: 0 0 6px; font-size: 17px; }
 .pulse-bulk-summary h3:focus { outline: none; }
 .pulse-bulk-list { list-style: none; margin: 12px 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
