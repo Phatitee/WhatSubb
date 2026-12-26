@@ -129,7 +129,7 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
   const { settings, promptPay } = view;
   const { current, carried, carriedTotal, yours, collected, outstanding } = splitSummary(view.collections);
   const canStart = view.amountToSplit !== null;
-  const rule = sharingRule(bill);
+  const rule = sharingRule(bill, locale);
   const showQr = (share: SplitShare) => {
     const qr: Qr = { kind: "qr", shareId: share.id, friend: share.name ?? t.removedFriend };
     setNotice("");

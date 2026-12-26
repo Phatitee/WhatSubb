@@ -327,6 +327,18 @@ test("shows a verified provider rule with its official link and never says a spl
   await expect(card(page)).toContainText("can’t be shared outside your household");
 });
 
+test("shows the provider sharing rule in Thai while keeping the source name and official link unchanged", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem("whatsubb.locale", "th");
+  });
+  await openBill(page, 375, {}, bill(3, "Netflix", 41900, "2027-01-15"));
+  const thaiCard = page.getByRole("region", { name: "หารบิลกับเพื่อน" });
+  const link = thaiCard.getByRole("link", { name: /Netflix Help Center/ });
+  await expect(link).toHaveAttribute("href", "https://help.netflix.com/en/node/123277");
+  await expect(thaiCard).toContainText("บัญชี Netflix ไม่สามารถแชร์นอกครัวเรือนเดียวกันได้");
+  await expect(thaiCard).not.toContainText("can’t be shared outside your household");
+});
+
 test("the section stays out of the way when the API does not have it yet", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await mockApp(page, { bills: [{ ...STREAMBOX }] });
