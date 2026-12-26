@@ -7,6 +7,8 @@ import type { FeedItemDetail, FeedOfferDetail, FeedQuestion } from "../lib/feed-
 import { formatMinorUnits } from "../lib/bills";
 import type { MissingFact } from "../lib/scenario";
 import { api, ApiError, type PaymentRecord } from "../lib/tracker-api";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
+import { feedCatalog } from "../lib/i18n/messages/feed";
 import { BillLogo, billDate, billMoney, parseAmountInput } from "./bill-dashboard";
 import type { FeedScreen } from "./feed-page";
 import { FeedBadges, lastChecked } from "./feed-parts";
@@ -20,12 +22,9 @@ export const MISSING_FACT: Record<MissingFact, string> = {
   same_currency: "Prices are in different currencies, so they are not compared.",
 };
 
-const BENEFIT: Record<BenefitDifference["key"], string> = {
-  screens: "Screens at once", quality: "Video quality", ads: "Ads", downloads: "Download devices", storageGb: "Storage (GB)", household: "Household",
-};
-
 /** The bar and heading of a screen inside Feed. The heading takes focus when the screen opens. */
 export function FeedScreenFrame({ title, eyebrow, onBack, children }: { title: string; eyebrow?: ReactNode; onBack: () => void; children: ReactNode }) {
+  const common = useMessages();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
@@ -47,7 +46,7 @@ export function FeedScreenFrame({ title, eyebrow, onBack, children }: { title: s
     <div className="pulse-feed-screen">
       <button type="button" className="pulse-btn pulse-btn-sm pulse-btn-surface pulse-feed-back" onClick={onBack}>
         <ArrowLeftIcon size={15} aria-hidden="true" />
-        Back
+        {common.actions.back}
       </button>
       {eyebrow}
       <h1 ref={heading} tabIndex={-1}>{title}</h1>
@@ -65,6 +64,10 @@ export function FeedDetailView({
   onOpen: (screen: FeedScreen) => void;
   onChanged: () => void;
 }) {
+  const { locale } = useLocale();
+  const ft = useCatalog(feedCatalog);
+  const t = ft.detail;
+  const common = useMessages();
   const [item, setItem] = useState<FeedItemDetail | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error" | "missing">("loading");
   const [saveError, setSaveError] = useState("");
@@ -83,9 +86,9 @@ export function FeedDetailView({
 
   if (!item) {
     return (
-      <FeedScreenFrame title={state === "missing" ? "This card is no longer available" : "Feed"} onBack={onBack}>
-        {state === "missing" && <p className="pulse-page-sub">Its source was withdrawn, or the bill it was about has changed.</p>}
-        {state === "error" && <InlineRetryCard message="Couldn’t load this card." onRetry={() => void load()} />}
+      <FeedScreenFrame title={state === "missing" ? t.unavailableTitle : ft.page.title} onBack={onBack}>
+        {state === "missing" && <p className="pulse-page-sub">{t.unavailableSub}</p>}
+        {state === "error" && <InlineRetryCard message={t.loadError} onRetry={() => void load()} />}
         {showSkeleton && <SectionRowsSkeleton rows={2} />}
       </FeedScreenFrame>
     );
@@ -105,7 +108,7 @@ export function FeedDetailView({
       onChanged();
     } catch {
       setItem((now) => now && { ...now, saved: !on });
-      setSaveError(on ? "Couldn’t save this card. Try again." : "Couldn’t remove this card. Try again.");
+      setSaveError(on ? ft.page.saveCardFailed : ft.page.removeCardFailed);
     }
   }
 
@@ -126,19 +129,19 @@ export function FeedDetailView({
       }
     >
       <p className="pulse-feed-lead">{item.summary}</p>
-      {state === "error" && <InlineRetryCard message="Couldn’t refresh this card." onRetry={() => void load()} />}
-      {expired && <p className="pulse-feed-note" data-tone="warn">This offer has ended{offer?.validUntil ? ` (${billDate(offer.validUntil)})` : ""}. Its link is turned off.</p>}
-      {!expired && offer && !offer.url && <p className="pulse-feed-note" data-tone="warn">Feed could not confirm this offer for a week, so its link is turned off.</p>}
+      {state === "error" && <InlineRetryCard message={t.refreshError} onRetry={() => void load()} />}
+      {expired && <p className="pulse-feed-note" data-tone="warn">{t.offerEnded(offer?.validUntil ? billDate(offer.validUntil, locale) : null)}</p>}
+      {!expired && offer && !offer.url && <p className="pulse-feed-note" data-tone="warn">{t.unconfirmedLink}</p>}
 
       {item.impact && !expired && (
-        <section className="pulse-feed-impact" aria-label="What it means for you">
-          <h2>What it means for you</h2>
+        <section className="pulse-feed-impact" aria-label={t.whatItMeans}>
+          <h2>{t.whatItMeans}</h2>
           <p>{item.impact}</p>
         </section>
       )}
       {item.reasons.length > 0 && !expired && (
-        <section className="pulse-feed-impact" data-tone="muted" aria-label="Eligibility">
-          <h2>Why it does not fit</h2>
+        <section className="pulse-feed-impact" data-tone="muted" aria-label={t.eligibilityAria}>
+          <h2>{t.whyNotFit}</h2>
           {item.reasons.map((reason) => <p key={reason}>{reason}</p>)}
         </section>
       )}
@@ -149,24 +152,24 @@ export function FeedDetailView({
 
       {(item.whatChanged || item.affectedPlans.length > 0) && (
         <section className="pulse-feed-section">
-          <h2>What changed</h2>
+          <h2>{t.whatChanged}</h2>
           {item.whatChanged && <p>{item.whatChanged}</p>}
-          {item.affectedPlans.length > 0 && <p><strong>Plans affected:</strong> {item.affectedPlans.join(", ")}</p>}
+          {item.affectedPlans.length > 0 && <p><strong>{t.plansAffected}</strong> {item.affectedPlans.join(", ")}</p>}
         </section>
       )}
 
       {item.benefits && item.benefits.differences.length > 0 && (
         <section className="pulse-feed-section">
-          <h2>What is different</h2>
-          {item.benefits.downgrade && <p className="pulse-feed-note" data-tone="warn">{offer ? "You would give something up. This is not the same plan for less." : "This plan gives you less than before."}</p>}
+          <h2>{t.whatIsDifferent}</h2>
+          {item.benefits.downgrade && <p className="pulse-feed-note" data-tone="warn">{offer ? t.downgradeOffer : t.downgradePlan}</p>}
           <table className="pulse-feed-table">
-            <thead><tr><th scope="col">Benefit</th><th scope="col">{offer ? "Your plan" : "Before"}</th><th scope="col">{offer ? "This plan" : "After"}</th></tr></thead>
+            <thead><tr><th scope="col">{t.benefitCol}</th><th scope="col">{offer ? t.yourPlanCol : t.beforeCol}</th><th scope="col">{offer ? t.thisPlanCol : t.afterCol}</th></tr></thead>
             <tbody>
               {item.benefits.differences.map((d) => (
                 <tr key={d.key} data-worse={d.worse || undefined}>
-                  <th scope="row">{BENEFIT[d.key]}</th>
+                  <th scope="row">{ft.benefits[d.key as BenefitDifference["key"]]}</th>
                   <td>{d.from}</td>
-                  <td>{d.to}{d.worse && <span className="pulse-feed-worse"> Less</span>}</td>
+                  <td>{d.to}{d.worse && <span className="pulse-feed-worse">{t.lessTag}</span>}</td>
                 </tr>
               ))}
             </tbody>
@@ -180,33 +183,33 @@ export function FeedDetailView({
       {(offer?.url && !expired && item.match !== "ineligible") && (
         <div className="pulse-feed-out">
           <a className="pulse-btn pulse-btn-accent" href={offer.url} target="_blank" rel="noopener noreferrer">
-            View offer
+            {t.viewOffer}
             <ArrowSquareOutIcon size={17} weight="bold" aria-hidden="true" />
-            <span className="pulse-sr-only">on {offer.seller}, opens in a new tab</span>
+            <span className="pulse-sr-only">{t.viewOfferSr(offer.seller)}</span>
           </a>
-          <p>Opens {offer.seller}. WhatSubb never signs up, switches or cancels for you.</p>
+          <p>{t.opensSellerHint(offer.seller)}</p>
         </div>
       )}
-      {offer && !offer.url && <button type="button" className="pulse-btn pulse-btn-surface" disabled>View offer</button>}
+      {offer && !offer.url && <button type="button" className="pulse-btn pulse-btn-surface" disabled>{t.viewOffer}</button>}
       {offer && item.bill && !expired && !offer.provider && (
         <button type="button" className="pulse-btn pulse-btn-surface" onClick={() => onOpen({ kind: "scenario", billId: item.bill!.id, offerId: item.id })}>
-          Simulate savings
+          {t.simulateSavings}
         </button>
       )}
 
       {(item.effectiveOn || item.publishedOn || item.source || item.lastCheckedAt) && (
         <section className="pulse-feed-section">
-          <h2>Source</h2>
+          <h2>{t.sourceHeading}</h2>
           <dl className="pulse-info-grid">
-            {item.effectiveOn && <Fact label="Takes effect" value={billDate(item.effectiveOn)} />}
-            {item.publishedOn && <Fact label="Published" value={billDate(item.publishedOn)} />}
-            {item.lastCheckedAt && <Fact label="Last checked" value={lastChecked(item.lastCheckedAt)} />}
+            {item.effectiveOn && <Fact label={t.takesEffect} value={billDate(item.effectiveOn, locale)} />}
+            {item.publishedOn && <Fact label={t.published} value={billDate(item.publishedOn, locale)} />}
+            {item.lastCheckedAt && <Fact label={t.lastChecked} value={lastChecked(item.lastCheckedAt, locale)} />}
           </dl>
           {item.source && (
             <a className="pulse-section-link" href={item.source.url} target="_blank" rel="noopener noreferrer">
-              {item.source.name}{item.source.kind === "news" ? " (news report)" : item.source.kind === "partner" ? " (partner)" : ""}
+              {item.source.name}{item.source.kind === "news" ? t.sourceNews : item.source.kind === "partner" ? t.sourcePartner : ""}
               <ArrowSquareOutIcon size={15} aria-hidden="true" />
-              <span className="pulse-sr-only">, opens in a new tab</span>
+              <span className="pulse-sr-only">{t.opensNewTabSr}</span>
             </a>
           )}
         </section>
@@ -215,11 +218,11 @@ export function FeedDetailView({
       <div className="pulse-feed-actions">
         <button type="button" className="pulse-feed-tool" aria-pressed={item.saved} onClick={() => void toggleSaved()}>
           <BookmarkSimpleIcon size={19} weight={item.saved ? "fill" : "regular"} aria-hidden="true" />
-          {item.saved ? "Saved" : "Save"}
+          {item.saved ? ft.page.savedLabel : common.actions.save}
         </button>
       </div>
       <p role="status" className={saveError ? "pulse-feed-message" : "sr"}>{saveError}</p>
-      <p className="pulse-feed-foot">Why am I seeing this? {item.why}</p>
+      <p className="pulse-feed-foot">{t.whyFoot(item.why)}</p>
     </FeedScreenFrame>
   );
 }
@@ -229,6 +232,9 @@ function Fact({ label, value }: { label: string; value: string }) {
 }
 
 function IncreaseSection({ item, onOpen }: { item: FeedItemDetail; onOpen: (screen: FeedScreen) => void }) {
+  const { locale } = useLocale();
+  const t = useCatalog(feedCatalog).detail;
+  const common = useMessages();
   const increase = item.increase!;
   const billId = item.bill?.id;
   const [payments, setPayments] = useState<PaymentRecord[] | null>(null);
@@ -248,28 +254,28 @@ function IncreaseSection({ item, onOpen }: { item: FeedItemDetail; onOpen: (scre
   return (
     <>
       <section className="pulse-feed-section">
-        <h2>The change</h2>
+        <h2>{t.theChange}</h2>
         <dl className="pulse-info-grid">
-          <Fact label={billDate(increase.oldDate)} value={billMoney(increase.oldMinor, increase.currency)} />
-          <Fact label={billDate(increase.newDate)} value={billMoney(increase.newMinor, increase.currency)} />
+          <Fact label={billDate(increase.oldDate, locale)} value={billMoney(increase.oldMinor, increase.currency, locale)} />
+          <Fact label={billDate(increase.newDate, locale)} value={billMoney(increase.newMinor, increase.currency, locale)} />
         </dl>
-        <p><strong className="pulse-tabular">+{billMoney(increase.deltaMinor, increase.currency)}</strong> compared with the payment before it.</p>
+        <p><strong className="pulse-tabular">+{billMoney(increase.deltaMinor, increase.currency, locale)}</strong>{t.comparedWithBefore}</p>
         {increase.announcement && (
           <button type="button" className="pulse-section-link" onClick={() => onOpen({ kind: "item", id: increase.announcement!.id })}>
-            Related announcement: {increase.announcement.headline}
+            {t.relatedAnnouncement(increase.announcement.headline)}
           </button>
         )}
       </section>
       <section className="pulse-feed-section">
-        <h2>Payment history</h2>
-        {failed && <InlineRetryCard message="Couldn’t load the payment history." onRetry={() => void load()} />}
-        {!payments && !failed && <p className="pulse-page-sub">Loading…</p>}
+        <h2>{t.paymentHistory}</h2>
+        {failed && <InlineRetryCard message={t.paymentHistoryError} onRetry={() => void load()} />}
+        {!payments && !failed && <p className="pulse-page-sub">{common.actions.loading}</p>}
         {payments && (
           <ul className="pulse-feed-history">
             {payments.slice(0, 12).map((p) => (
               <li key={p.id}>
-                <span>{billDate(p.paidOn)}</span>
-                <strong className="pulse-tabular">{billMoney(p.amountInMinorUnits, p.currency)}</strong>
+                <span>{billDate(p.paidOn, locale)}</span>
+                <strong className="pulse-tabular">{billMoney(p.amountInMinorUnits, p.currency, locale)}</strong>
               </li>
             ))}
           </ul>
@@ -279,55 +285,78 @@ function IncreaseSection({ item, onOpen }: { item: FeedItemDetail; onOpen: (scre
   );
 }
 
-const per = (period: "monthly" | "annual" | null) => (period === "annual" ? "a year" : period === "monthly" ? "a month" : "");
-
 function ComparisonSection({ item, offer, comparison }: { item: FeedItemDetail; offer: FeedOfferDetail; comparison: NonNullable<FeedItemDetail["comparison"]> }) {
+  const { locale } = useLocale();
+  const ft = useCatalog(feedCatalog);
+  const t = ft.detail;
+  const per = (period: "monthly" | "annual" | null) => (period === "annual" ? t.perYear : period === "monthly" ? t.perMonth : "");
   const { items, currency, monthlyDifference: difference } = comparison;
   if (item.match === "ineligible") return null;
   const included = item.type === "included_benefit";
   // No difference is shown until every cost that the offer replaces is known.
   const gap = items.length > 0 && difference === null && !included && !comparison.missing.includes("same_currency") && comparison.monthlyEquivalent !== null;
+  const p12 = t.over12MonthsParts;
   return (
     <section className="pulse-feed-section">
-      <h2>{items.length ? "Compared with what you pay" : "What it costs"}</h2>
+      <h2>{items.length ? t.comparedHeading : t.costHeading}</h2>
       <table className="pulse-feed-table">
-        <thead><tr><th scope="col">Cost</th><th scope="col">A month</th></tr></thead>
+        <thead><tr><th scope="col">{t.costCol}</th><th scope="col">{t.monthCol}</th></tr></thead>
         <tbody>
           {items.map((line) => (
-            <tr key={line.label}><th scope="row">{line.label} (now)</th><td>{billMoney(line.amountInMinorUnits, line.currency)}</td></tr>
+            <tr key={line.label}><th scope="row">{t.nowRow(line.label)}</th><td>{billMoney(line.amountInMinorUnits, line.currency, locale)}</td></tr>
           ))}
           {items.length > 1 && comparison.currentMonthly > 0 && !comparison.missing.includes("same_currency") && (
-            <tr><th scope="row">You pay now</th><td>{billMoney(comparison.currentMonthly, currency)}</td></tr>
+            <tr><th scope="row">{t.youPayNow}</th><td>{billMoney(comparison.currentMonthly, currency, locale)}</td></tr>
           )}
           <tr>
-            <th scope="row">{included ? `Included with ${offer.provider?.name ?? "your plan"}` : `${item.service.name} ${offer.plan ?? "offer"}${offer.provider ? ` with ${offer.provider.name}` : ""}`}{offer.promo ? " after the promotion" : ""}</th>
-            <td>{comparison.monthlyEquivalent === null ? "Not stated" : billMoney(comparison.monthlyEquivalent, currency)}{offer.period === "annual" && comparison.monthlyEquivalent !== null ? "*" : ""}</td>
+            <th scope="row">
+              {included
+                ? t.includedWith(offer.provider?.name ?? t.yourPlanFallback)
+                : t.offerRow(item.service.name, offer.plan, offer.provider?.name ?? null, Boolean(offer.promo))}
+            </th>
+            <td>{comparison.monthlyEquivalent === null ? t.notStated : billMoney(comparison.monthlyEquivalent, currency, locale)}{offer.period === "annual" && comparison.monthlyEquivalent !== null ? "*" : ""}</td>
           </tr>
         </tbody>
         {difference !== null && !included && (
           <tfoot>
-            <tr><th scope="row">{difference >= 0 ? "Estimated monthly difference" : "Extra cost a month"}</th><td>{difference > 0 ? "−" : ""}{billMoney(Math.abs(difference), currency)}</td></tr>
+            <tr><th scope="row">{difference >= 0 ? t.estMonthlyDiff : t.extraMonthlyCost}</th><td>{difference > 0 ? "−" : ""}{billMoney(Math.abs(difference), currency, locale)}</td></tr>
           </tfoot>
         )}
       </table>
       {offer.period === "annual" && comparison.monthlyEquivalent !== null && (
-        <p className="pulse-field-hint">* {billMoney(offer.ongoingMinor!, currency)} is charged once a year. The monthly figure only helps you compare.</p>
+        <p className="pulse-field-hint">{t.annualFootnote(billMoney(offer.ongoingMinor!, currency, locale))}</p>
       )}
-      {comparison.introLabel && <p><strong>Promotion:</strong> {comparison.introLabel}{offer.ongoingMinor !== null ? `, then ${formatMinorUnits(offer.ongoingMinor, currency)} ${per(offer.period)}` : ""}.</p>}
+      {comparison.introLabel && (
+        <p>
+          <strong>{t.promotionLabel}</strong> {comparison.introLabel}
+          {offer.ongoingMinor !== null ? t.thenPrice(locale === "th" ? billMoney(offer.ongoingMinor, currency, locale) : formatMinorUnits(offer.ongoingMinor, currency), per(offer.period)) : ""}
+          {locale === "en" ? "." : ""}
+        </p>
+      )}
       {comparison.difference12Months !== null && !included && comparison.offer12Months !== null && (
         <p>
-          Over 12 months: <span className="pulse-tabular">{billMoney(comparison.current12Months, currency)}</span> now,{" "}
-          <span className="pulse-tabular">{billMoney(comparison.offer12Months, currency)}</span> with this offer
-          {comparison.difference12Months !== 0 && <>, {comparison.difference12Months > 0 ? "an estimated " : "which is "}<strong className="pulse-tabular">{billMoney(Math.abs(comparison.difference12Months), currency)}</strong> {comparison.difference12Months > 0 ? "less" : "more"}</>}.
+          {p12.lead}<span className="pulse-tabular">{billMoney(comparison.current12Months, currency, locale)}</span>{p12.between}
+          <span className="pulse-tabular">{billMoney(comparison.offer12Months, currency, locale)}</span>
+          {comparison.difference12Months !== 0 ? (
+            <>
+              {p12.afterOffer}
+              {comparison.difference12Months > 0 ? p12.lessPrefix : p12.morePrefix}
+              <strong className="pulse-tabular">{billMoney(Math.abs(comparison.difference12Months), currency, locale)}</strong>
+              {comparison.difference12Months > 0 ? p12.lessSuffix : p12.moreSuffix}
+            </>
+          ) : (
+            locale === "en" ? p12.afterOffer : ""
+          )}
+          {locale === "en" ? "." : ""}
         </p>
       )}
       {comparison.commitmentBeyond12Months > 0 && (
-        <p className="pulse-feed-note" data-tone="warn">The contract goes past 12 months. Another {billMoney(comparison.commitmentBeyond12Months, currency)} is due after that.</p>
+        <p className="pulse-feed-note" data-tone="warn">{t.contractBeyond12(billMoney(comparison.commitmentBeyond12Months, currency, locale))}</p>
       )}
-      {gap && <p className="pulse-feed-note">This offer also replaces your {offer.provider?.name ?? "provider"} plan. {item.questions.includes("internet_price") ? "Add what you pay for it to see the difference." : "Without its price, there is no difference to show."}</p>}
+      {gap && <p className="pulse-feed-note">{t.replacesProviderGap(offer.provider?.name ?? t.providerFallback, item.questions.includes("internet_price"))}</p>}
       {comparison.missing.length > 0 && (
         <ul className="pulse-feed-missing">
-          {comparison.missing.map((fact) => <li key={fact}>{MISSING_FACT[fact]}</li>)}
+          {comparison.missing.map((fact) => <li key={fact}>{ft.missingFacts[fact]}</li>)}
         </ul>
       )}
     </section>
@@ -335,23 +364,26 @@ function ComparisonSection({ item, offer, comparison }: { item: FeedItemDetail; 
 }
 
 function TermsSection({ offer }: { offer: FeedOfferDetail }) {
+  const { locale } = useLocale();
+  const t = useCatalog(feedCatalog).detail;
+  const per = (period: "monthly" | "annual" | null) => (period === "annual" ? t.perYear : period === "monthly" ? t.perMonth : "");
   const rows: [string, string][] = [];
-  rows.push(["Sold by", offer.seller]);
-  if (offer.ongoingMinor !== null) rows.push(["Price", offer.ongoingMinor === 0 && offer.provider ? "Included at no extra cost" : `${billMoney(offer.ongoingMinor, offer.currency)} ${per(offer.period)}`.trim()]);
-  rows.push(["Joining fee", offer.upfrontMinor === null ? "Not stated" : offer.upfrontMinor === 0 ? "None" : billMoney(offer.upfrontMinor, offer.currency)]);
-  rows.push(["Contract", offer.contractMonths === null ? "Not stated" : offer.contractMonths === 0 ? "None" : `${offer.contractMonths} months`]);
-  rows.push(["Tax", offer.taxIncluded === null ? "Not stated" : offer.taxIncluded ? "Included" : "Not included"]);
+  rows.push([t.soldBy, offer.seller]);
+  if (offer.ongoingMinor !== null) rows.push([t.price, offer.ongoingMinor === 0 && offer.provider ? t.includedNoExtra : `${billMoney(offer.ongoingMinor, offer.currency, locale)} ${per(offer.period)}`.trim()]);
+  rows.push([t.joiningFee, offer.upfrontMinor === null ? t.notStated : offer.upfrontMinor === 0 ? t.none : billMoney(offer.upfrontMinor, offer.currency, locale)]);
+  rows.push([t.contract, offer.contractMonths === null ? t.notStated : offer.contractMonths === 0 ? t.none : t.contractMonths(offer.contractMonths)]);
+  rows.push([t.tax, offer.taxIncluded === null ? t.notStated : offer.taxIncluded ? t.included : t.notIncluded]);
   const who = [
-    offer.newSubscribersOnly ? "New members only" : offer.newSubscribersOnly === null ? "Not stated" : "",
-    offer.studentOnly ? "Students" : "",
-    offer.provider ? `${offer.provider.name} customers${offer.provider.plans.length ? ` (${offer.provider.plans.join(" or ")})` : ""}` : "",
+    offer.newSubscribersOnly ? t.newMembersOnly : offer.newSubscribersOnly === null ? t.notStated : "",
+    offer.studentOnly ? t.students : "",
+    offer.provider ? t.providerCustomers(offer.provider.name, offer.provider.plans.join(t.orWord)) : "",
   ].filter(Boolean).join(", ");
-  rows.push(["Who can take it", who || "Anyone"]);
-  if (offer.validFrom) rows.push(["Starts", billDate(offer.validFrom)]);
-  rows.push(["Ends", offer.validUntil ? billDate(offer.validUntil) : "Not stated"]);
+  rows.push([t.whoCanTake, who || t.anyone]);
+  if (offer.validFrom) rows.push([t.starts, billDate(offer.validFrom, locale)]);
+  rows.push([t.ends, offer.validUntil ? billDate(offer.validUntil, locale) : t.notStated]);
   return (
     <section className="pulse-feed-section">
-      <h2>Terms</h2>
+      <h2>{t.termsHeading}</h2>
       <dl className="pulse-info-grid">{rows.map(([label, value]) => <Fact key={label} label={label} value={value} />)}</dl>
       {offer.termsNote && <p className="pulse-field-hint">{offer.termsNote}</p>}
     </section>
@@ -362,6 +394,8 @@ const MEMBER = { yes: true, no: false } as const;
 
 /** Asks only the next thing that would settle this card, and lets the user skip it. */
 function FeedQuestionCard({ item, onAnswered }: { item: FeedItemDetail; onAnswered: () => Promise<void> }) {
+  const q = useCatalog(feedCatalog).detail.question;
+  const common = useMessages();
   const [skipped, setSkipped] = useState<readonly FeedQuestion[]>([]);
   const [settings, setSettings] = useState<FeedSettingsResponse | null>(null);
   const [value, setValue] = useState("");
@@ -370,7 +404,7 @@ function FeedQuestionCard({ item, onAnswered }: { item: FeedItemDetail; onAnswer
   const [answered, setAnswered] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useId();
-  const question = item.questions.find((q) => !skipped.includes(q)) ?? null;
+  const question = item.questions.find((entry) => !skipped.includes(entry)) ?? null;
   const [editingPlan, setEditingPlan] = useState(false);
   const asked: FeedQuestion | null = editingPlan ? "plan" : question;
   const needsOptions = asked === "mobile_provider" || asked === "internet_provider" || asked === "membership";
@@ -378,9 +412,9 @@ function FeedQuestionCard({ item, onAnswered }: { item: FeedItemDetail; onAnswer
   useEffect(() => {
     if (!needsOptions || settings) return;
     let live = true;
-    feedApi.settings().then((s) => { if (live) setSettings(s); }, () => { if (live) setError("Couldn’t load the choices. Try again from Feed settings."); });
+    feedApi.settings().then((s) => { if (live) setSettings(s); }, () => { if (live) setError(q.loadChoicesError); });
     return () => { live = false; };
-  }, [needsOptions, settings]);
+  }, [needsOptions, settings, q.loadChoicesError]);
   useEffect(() => { setValue(""); setError(""); }, [asked]);
 
   async function send(action: () => Promise<unknown>, done: string) {
@@ -393,12 +427,12 @@ function FeedQuestionCard({ item, onAnswered }: { item: FeedItemDetail; onAnswer
       setAnswered(done);
       heading.current?.focus({ preventScroll: true });
     } catch {
-      setError("Couldn’t save your answer. Try again.");
+      setError(q.saveAnswerError);
     } finally {
       setBusy(false);
     }
   }
-  const save = (patch: FeedPreferencePatch, done = "Answer saved. You can change it in Feed settings.") => send(() => feedApi.saveSettings(patch), done);
+  const save = (patch: FeedPreferencePatch, done = q.answerSaved) => send(() => feedApi.saveSettings(patch), done);
   const skip = () => {
     if (editingPlan) setEditingPlan(false);
     else if (asked) setSkipped((all) => [...all, asked]);
@@ -409,7 +443,7 @@ function FeedQuestionCard({ item, onAnswered }: { item: FeedItemDetail; onAnswer
   const yesNo = (onPick: (answer: boolean) => void) => (
     <div className="pulse-feed-choices">
       {(["yes", "no"] as const).map((key) => (
-        <button key={key} type="button" className="pulse-btn pulse-btn-surface" disabled={busy} onClick={() => onPick(MEMBER[key])}>{key === "yes" ? "Yes" : "No"}</button>
+        <button key={key} type="button" className="pulse-btn pulse-btn-surface" disabled={busy} onClick={() => onPick(MEMBER[key])}>{key === "yes" ? q.yes : q.no}</button>
       ))}
     </div>
   );
@@ -417,55 +451,55 @@ function FeedQuestionCard({ item, onAnswered }: { item: FeedItemDetail; onAnswer
     <form className="pulse-feed-answer" onSubmit={(e: FormEvent) => { e.preventDefault(); if (value) onSave(value); }}>
       <label className="pulse-field" htmlFor={field}><span>{label}</span>
         <select id={field} className="pulse-select" value={value} onChange={(e) => setValue(e.target.value)}>
-          <option value="">Choose one</option>
+          <option value="">{q.chooseOne}</option>
           {[...options, ...extra].map((o) => <option key={o.key} value={o.key}>{o.name}</option>)}
         </select>
       </label>
-      <button type="submit" className="pulse-btn pulse-btn-dark" disabled={!value || busy}>Save</button>
+      <button type="submit" className="pulse-btn pulse-btn-dark" disabled={!value || busy}>{common.actions.save}</button>
     </form>
   );
-  const none = [{ key: "other", name: "Another provider" }, { key: "none", name: "None" }];
+  const none = [{ key: "other", name: q.anotherProvider }, { key: "none", name: q.none }];
 
   let title = "";
   let body: ReactNode = null;
   switch (asked) {
     case "plan":
-      title = `Which ${item.service.name} plan do you have?`;
+      title = q.whichPlan(item.service.name);
       body = item.bill && (
-        <form className="pulse-feed-answer" onSubmit={(e) => { e.preventDefault(); if (value.trim()) void send(() => feedApi.confirmPlan(item.bill!.id, value.trim()), "Plan confirmed. Your bill was not changed."); }}>
+        <form className="pulse-feed-answer" onSubmit={(e) => { e.preventDefault(); if (value.trim()) void send(() => feedApi.confirmPlan(item.bill!.id, value.trim()), q.planConfirmed); }}>
           {item.planOptions.length > 0 && (
-            <div className="pulse-feed-choices" role="group" aria-label="Plans">
+            <div className="pulse-feed-choices" role="group" aria-label={q.plansAria}>
               {item.planOptions.map((plan) => (
                 <button key={plan} type="button" className="pulse-btn pulse-btn-surface" aria-pressed={plan === item.bill?.plan} disabled={busy}
-                  onClick={() => void send(() => feedApi.confirmPlan(item.bill!.id, plan), "Plan confirmed. Your bill was not changed.")}>{plan}</button>
+                  onClick={() => void send(() => feedApi.confirmPlan(item.bill!.id, plan), q.planConfirmed)}>{plan}</button>
               ))}
             </div>
           )}
-          <label className="pulse-field" htmlFor={field}><span>Another plan</span>
-            <input id={field} className="pulse-input" maxLength={120} value={value} onChange={(e) => setValue(e.target.value)} placeholder="Plan name on your bill" />
+          <label className="pulse-field" htmlFor={field}><span>{q.anotherPlan}</span>
+            <input id={field} className="pulse-input" maxLength={120} value={value} onChange={(e) => setValue(e.target.value)} placeholder={q.planPlaceholder} />
           </label>
-          <button type="submit" className="pulse-btn pulse-btn-dark" disabled={!value.trim() || busy}>Save</button>
+          <button type="submit" className="pulse-btn pulse-btn-dark" disabled={!value.trim() || busy}>{common.actions.save}</button>
         </form>
       );
       break;
     case "prior_membership":
-      title = `Have you been a ${item.service.name} member before?`;
+      title = q.priorMember(item.service.name);
       body = yesNo((answer) => void save({ priorServices: { [item.service.key]: answer } }));
       break;
     case "student":
-      title = "Are you a student right now?";
-      body = <>{yesNo((answer) => void save({ student: answer }))}<p className="pulse-field-hint">Feed never asks for a student card. The provider checks that itself.</p></>;
+      title = q.studentQuestion;
+      body = <>{yesNo((answer) => void save({ student: answer }))}<p className="pulse-field-hint">{q.studentHint}</p></>;
       break;
     case "mobile_provider":
-      title = "Which mobile network do you use?";
-      body = settings && select("Mobile network", settings.options.mobile, (key) => void save({ mobileProvider: key }), none);
+      title = q.mobileQuestion;
+      body = settings && select(q.mobileLabel, settings.options.mobile, (key) => void save({ mobileProvider: key }), none);
       break;
     case "internet_provider":
-      title = "Who provides your home internet?";
-      body = settings && select("Home internet", settings.options.internet, (key) => void save({ internetProvider: key }), none);
+      title = q.internetQuestion;
+      body = settings && select(q.internetLabel, settings.options.internet, (key) => void save({ internetProvider: key }), none);
       break;
     case "membership":
-      title = "Do you have this membership?";
+      title = q.membershipQuestion;
       body = settings && yesNo((answer) => {
         const key = settings.options.memberships.find((m) => m.name === provider?.name)?.key;
         const others = settings.preferences.memberships.filter((m) => m !== key);
@@ -474,22 +508,22 @@ function FeedQuestionCard({ item, onAnswered }: { item: FeedItemDetail; onAnswer
       });
       break;
     case "internet_plan":
-      title = `Which ${provider?.name ?? "home internet"} plan do you have?`;
-      body = select("Internet plan", plans.map((p) => ({ key: p, name: p })), (plan) => void save({ internetPlan: plan === "other" ? "Another plan" : plan }), [{ key: "other", name: "Another plan" }]);
+      title = q.internetPlanQuestion(provider?.name ?? q.internetPlanFallback);
+      body = select(q.internetPlanLabel, plans.map((p) => ({ key: p, name: p })), (plan) => void save({ internetPlan: plan === "other" ? q.anotherPlan : plan }), [{ key: "other", name: q.anotherPlan }]);
       break;
     case "internet_price":
-      title = "What do you pay for home internet a month?";
+      title = q.internetPriceQuestion;
       body = (
         <form className="pulse-feed-answer" onSubmit={(e) => {
           e.preventDefault();
           const minor = parseAmountInput(value);
-          if (minor === null) setError("Enter an amount like 599 or 599.50.");
+          if (minor === null) setError(q.internetPriceError);
           else void save({ internetMonthlyMinor: minor });
         }}>
-          <label className="pulse-field" htmlFor={field}><span>Monthly price (THB)</span>
+          <label className="pulse-field" htmlFor={field}><span>{q.internetPriceLabel}</span>
             <input id={field} className="pulse-input pulse-tabular" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} />
           </label>
-          <button type="submit" className="pulse-btn pulse-btn-dark" disabled={!value.trim() || busy}>Save</button>
+          <button type="submit" className="pulse-btn pulse-btn-dark" disabled={!value.trim() || busy}>{common.actions.save}</button>
         </form>
       );
       break;
@@ -504,14 +538,14 @@ function FeedQuestionCard({ item, onAnswered }: { item: FeedItemDetail; onAnswer
           <h2 id={`${field}-q`} ref={heading} tabIndex={-1}>{title}</h2>
           {body}
           {error && <p role="alert" className="pulse-feed-error">{error}</p>}
-          <button type="button" className="pulse-section-link" disabled={busy} onClick={skip}>{editingPlan ? "Cancel" : "Skip"}</button>
+          <button type="button" className="pulse-section-link" disabled={busy} onClick={skip}>{editingPlan ? common.actions.cancel : common.actions.skip}</button>
         </section>
       )}
       {planLine && (
         <p className="pulse-feed-plan">
-          Your plan: <strong>{item.bill!.plan}</strong>
-          <button type="button" className="pulse-section-link" onClick={() => setEditingPlan(true)}>Change</button>
-          <button type="button" className="pulse-section-link" disabled={busy} onClick={() => void send(() => feedApi.confirmPlan(item.bill!.id, null), "Plan cleared.")}>Clear</button>
+          {q.yourPlanPrefix}<strong>{item.bill!.plan}</strong>
+          <button type="button" className="pulse-section-link" onClick={() => setEditingPlan(true)}>{q.changeBtn}</button>
+          <button type="button" className="pulse-section-link" disabled={busy} onClick={() => void send(() => feedApi.confirmPlan(item.bill!.id, null), q.planCleared)}>{q.clearBtn}</button>
         </p>
       )}
     </>

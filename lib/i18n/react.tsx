@@ -114,8 +114,16 @@ export function LocaleProvider({
     const resolved = isLocale(domLocale) ? domLocale : detectClientLocale();
     setLocaleState(resolved);
     setReady(true);
-    syncDocumentLocale(resolved);
-  }, []);
+    if (resolved === initialLocale) {
+      syncDocumentLocale(resolved);
+    }
+  }, [initialLocale]);
+
+  // Clear pending paint lock only after the resolved locale has committed to the DOM.
+  useIsomorphicLayoutEffect(() => {
+    if (!ready) return;
+    syncDocumentLocale(locale);
+  }, [locale, ready]);
 
   // Keep open tabs in sync when language changes in another tab.
   useEffect(() => {

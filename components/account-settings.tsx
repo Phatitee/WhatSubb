@@ -25,9 +25,13 @@ import {
   type TrackerBill,
 } from "../lib/tracker-api";
 import { currentLocation, loginUrl } from "../lib/app-actions";
+import { isLocale } from "../lib/i18n";
+import { useCatalog, useLocale, useMessages } from "../lib/i18n/react";
+import { accountCatalog } from "../lib/i18n/messages/account";
 import { userInitials } from "../lib/user-initials";
 import { useAppShell, useRegisterAppHeader } from "./app-shell";
-import { BillLogo, billDate } from "./bill-dashboard";
+import { BillLogo, billDate, billMoney } from "./bill-dashboard";
+import { LanguageSwitch } from "./language-switch";
 import {
   InlineRetryCard,
   SectionRowsSkeleton,
@@ -63,6 +67,9 @@ function localToday() {
 }
 
 export function AccountSettings() {
+  const { locale, applyAccountLocale } = useLocale();
+  const t = useCatalog(accountCatalog);
+  const common = useMessages();
   const shell = useAppShell();
   const initialAccount = getVerifiedAccount();
   const initialBillsCache = initialAccount
@@ -138,14 +145,14 @@ export function AccountSettings() {
           return;
         }
         if (!cached) {
-          setBillsError("Couldn’t load per-bill reminder settings.");
+          setBillsError(t.loadBillsError);
         }
       } finally {
         setBillsLoading(false);
         billsInFlightRef.current = false;
       }
     },
-    [redirectToLogin],
+    [redirectToLogin, t.loadBillsError],
   );
 
   const loadAll = useCallback(async () => {
@@ -169,7 +176,9 @@ export function AccountSettings() {
         emailVerified: Boolean(me.emailVerified),
         timezone: me.timezone || "Asia/Bangkok",
         remindersEnabled: me.remindersEnabled ?? true,
+        locale: isLocale(me.locale) ? me.locale : null,
       };
+      applyAccountLocale(verified.locale ?? null);
       setVerifiedAccount(verified);
       setAccount(verified);
       setMode("ready");
@@ -188,7 +197,7 @@ export function AccountSettings() {
         setMode("error");
       }
     }
-  }, [loadBillsOnly, redirectToLogin, shell]);
+  }, [applyAccountLocale, loadBillsOnly, redirectToLogin, shell]);
 
   // Synchronously promote already-verified bootstrap /me before first paint on reload
   useIsomorphicLayoutEffect(() => {
@@ -246,11 +255,11 @@ export function AccountSettings() {
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) redirectToLogin(undefined, false);
       else {
-        setError("Couldn’t sign out. Try again.");
+        setError(t.signOutFailed);
         setBusy(false);
       }
     }
-  }, [redirectToLogin, shell]);
+  }, [redirectToLogin, shell, t.signOutFailed]);
 
   const handleLogout = useCallback(() => {
     void logout();
@@ -294,20 +303,21 @@ export function AccountSettings() {
         ...previous,
         timezone: updated.timezone || previous.timezone,
         remindersEnabled: updated.remindersEnabled ?? previous.remindersEnabled,
+        locale: isLocale(updated.locale) ? updated.locale : previous.locale,
       };
       setVerifiedAccount(nextProfile);
       setAccount(nextProfile);
       setNotice(
         patch.remindersEnabled !== undefined
           ? patch.remindersEnabled
-            ? "Email reminders turned on."
-            : "Email reminders paused."
-          : "Timezone updated.",
+            ? t.remindersOnNotice
+            : t.remindersPausedNotice
+          : t.timezoneUpdatedNotice,
       );
     } catch (e) {
       setAccount(previous);
       if (e instanceof ApiError && e.status === 401) redirectToLogin("expired");
-      else setError("Couldn’t save account preferences.");
+      else setError(t.savePrefsError);
     } finally {
       setBusy(false);
     }
@@ -351,9 +361,7 @@ export function AccountSettings() {
         ),
       );
       setNotice(
-        nextEnabled
-          ? `Reminders turned on for ${bill.name}.`
-          : `Reminders turned off for ${bill.name}.`,
+        nextEnabled ? t.billRemindersOn(bill.name) : t.billRemindersOff(bill.name),
       );
     } catch (e) {
       setBills((items) =>
@@ -363,10 +371,10 @@ export function AccountSettings() {
       );
       if (e instanceof ApiError && e.status === 401) redirectToLogin("expired");
       else if (e instanceof ApiError && e.status === 412) {
-        setError("That bill changed on another device. Reloading…");
+        setError(t.billChangedElsewhere);
         void loadAll();
       } else {
-        setError("Couldn’t update reminder settings.");
+        setError(t.updateReminderError);
       }
     } finally {
       setBusy(false);
@@ -383,10 +391,10 @@ export function AccountSettings() {
       setBills([]);
       setConfirmDataOpen(false);
       setConfirmDataText("");
-      setNotice("All bills, payment history, and scheduled reminders were deleted.");
+      setNotice(t.dataDeletedNotice);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) redirectToLogin("expired");
-      else setError("Couldn’t delete your data. Try again.");
+      else setError(t.deleteDataError);
     } finally {
       setBusy(false);
     }
@@ -403,7 +411,7 @@ export function AccountSettings() {
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) redirectToLogin(undefined, false);
       else {
-        setError("Couldn’t delete your account. Try again.");
+        setError(t.deleteAccountError);
         setBusy(false);
       }
     }
@@ -432,9 +440,7 @@ export function AccountSettings() {
       <main id="main" className="pulse-main" tabIndex={-1} aria-busy="true">
         {showAuthChecking && (
           <p role="status" className="pulse-loading-card">
-            {slowAuthChecking
-              ? "Still checking your account — this is taking longer than usual."
-              : "Checking your account…"}
+            {slowAuthChecking ? t.slowCheckingAccount : t.checkingAccount}
           </p>
         )}
       </main>
@@ -445,7 +451,7 @@ export function AccountSettings() {
     return (
       <main id="main" className="pulse-main" tabIndex={-1}>
         <InlineRetryCard
-          message="Couldn’t load your account."
+          message={t.loadError}
           onRetry={() => {
             setMode("loading");
             void loadAll();
@@ -460,15 +466,20 @@ export function AccountSettings() {
   const previewDueDate = previewTarget?.date ?? (today || "2026-12-20");
   const previewIsTrial = previewTarget?.isTrial ?? false;
   const previewAmount = previewTarget
-    ? formatMinorUnits(
-        getNextDueAmountInMinorUnits(previewTarget.bill, previewDueDate),
-        previewTarget.bill.currency,
-      )
-    : formatMinorUnits(34900, "THB");
+    ? locale === "th"
+      ? billMoney(getNextDueAmountInMinorUnits(previewTarget.bill, previewDueDate), previewTarget.bill.currency, locale)
+      : formatMinorUnits(
+          getNextDueAmountInMinorUnits(previewTarget.bill, previewDueDate),
+          previewTarget.bill.currency,
+        )
+    : locale === "th"
+      ? billMoney(34900, "THB", locale)
+      : formatMinorUnits(34900, "THB");
   const previewDays = previewTarget?.bill.reminderOffsets?.[0] ?? 3;
+  const previewSubjectDate = locale === "th" ? billDate(previewDueDate, locale) : previewDueDate;
   const previewSubject = previewIsTrial
-    ? `WhatSubb reminder: ${previewBillName} trial ends on ${previewDueDate}`
-    : `WhatSubb reminder: ${previewBillName} due on ${previewDueDate}`;
+    ? t.previewSubjectTrial(previewBillName, previewSubjectDate)
+    : t.previewSubjectDue(previewBillName, previewSubjectDate);
   const timezoneOptions = TIMEZONES.includes(account.timezone as (typeof TIMEZONES)[number])
     ? [...TIMEZONES]
     : [account.timezone, ...TIMEZONES];
@@ -477,8 +488,8 @@ export function AccountSettings() {
     <main id="main" className="pulse-main" tabIndex={-1}>
         <div className="pulse-page-head">
           <div>
-            <h1>Account &amp; reminders</h1>
-            <p className="pulse-page-sub">Reminders, timezone &amp; data</p>
+            <h1>{t.pageTitle}</h1>
+            <p className="pulse-page-sub">{t.pageSub}</p>
           </div>
         </div>
 
@@ -495,7 +506,7 @@ export function AccountSettings() {
 
         <div className="pulse-settings-grid">
           <div className="pulse-settings-col">
-            <section className="pulse-card" aria-label="Account profile">
+            <section className="pulse-card" aria-label={t.profileAria}>
               <div className="pulse-profile-row">
                 <div className="pulse-profile-id">
                   <span className="pulse-avatar pulse-avatar-lg" aria-hidden="true">
@@ -503,7 +514,7 @@ export function AccountSettings() {
                   </span>
                   <div>
                     <strong>{account.name}</strong>
-                    <span>{account.email} · Synced across devices</span>
+                    <span>{account.email} · {t.syncedAcrossDevices}</span>
                   </div>
                 </div>
                 <button
@@ -512,9 +523,32 @@ export function AccountSettings() {
                   disabled={busy}
                   onClick={() => void logout()}
                 >
-                  Sign out
+                  {common.nav.signOut}
                 </button>
               </div>
+            </section>
+
+            <section className="pulse-card pulse-language-card" aria-labelledby="language-heading">
+              <div className="pulse-section-head" style={{ marginBottom: 12 }}>
+                <div>
+                  <h2 id="language-heading" className="pulse-section-title">
+                    {t.languageSectionTitle}
+                  </h2>
+                  <p className="pulse-section-sub">{t.languageSectionSub}</p>
+                </div>
+              </div>
+              <LanguageSwitch
+                variant="full"
+                onSwitched={(next) => {
+                  const updatedProfile: AccountProfile = { ...account, locale: next };
+                  setVerifiedAccount(updatedProfile);
+                  setAccount(updatedProfile);
+                  setNotice(next === "th" ? "บันทึกภาษาที่แสดงแล้ว" : "Display language saved.");
+                }}
+              />
+              <p className="pulse-field-hint" style={{ marginTop: 10 }}>
+                {common.language.hint}
+              </p>
             </section>
 
             <ReceiptForwardingSection accountId={account.id} />
@@ -524,10 +558,10 @@ export function AccountSettings() {
             <section className="pulse-card" aria-labelledby="feed-settings-heading">
               <div className="pulse-section-head" style={{ marginBottom: 0 }}>
                 <div>
-                  <h2 id="feed-settings-heading" className="pulse-section-title">Feed</h2>
-                  <p className="pulse-section-sub">Country, providers and other optional answers for offers.</p>
+                  <h2 id="feed-settings-heading" className="pulse-section-title">{t.feedTitle}</h2>
+                  <p className="pulse-section-sub">{t.feedSub}</p>
                 </div>
-                <Link href="/app/feed/?settings=1" className="pulse-btn pulse-btn-sm pulse-btn-surface">Feed settings</Link>
+                <Link href="/app/feed/?settings=1" className="pulse-btn pulse-btn-sm pulse-btn-surface">{t.feedSettingsBtn}</Link>
               </div>
             </section>
 
@@ -535,25 +569,25 @@ export function AccountSettings() {
 
             <section className="pulse-card" aria-labelledby="reminders-heading">
               <h2 id="reminders-heading" className="pulse-section-title">
-                Email reminders
+                {t.remindersTitle}
               </h2>
               <p className="pulse-section-sub" style={{ marginBottom: 10 }}>
-                Delivered at 09:00 local time before each bill or free trial ends.
+                {t.remindersSub}
               </p>
 
               <div className="pulse-switch-row">
                 <div className="pulse-switch-info">
-                  <strong>Master reminder switch</strong>
+                  <strong>{t.masterSwitchTitle}</strong>
                   <small>
                     {remindersOn
-                      ? `Send reminders to ${account.email}`
-                      : "All reminder emails are currently paused."}
+                      ? t.masterSwitchOn(account.email)
+                      : t.masterSwitchOff}
                   </small>
                 </div>
                 <label className="pulse-toggle">
                   <input
                     type="checkbox"
-                    aria-label="Enable account email reminders"
+                    aria-label={t.masterSwitchAria}
                     checked={remindersOn}
                     disabled={busy}
                     onChange={(event) =>
@@ -566,11 +600,11 @@ export function AccountSettings() {
 
               <div className="pulse-switch-row" style={{ flexWrap: "wrap" }}>
                 <div className="pulse-switch-info">
-                  <strong>Timezone</strong>
-                  <small>Used to schedule 09:00 delivery</small>
+                  <strong>{t.timezoneTitle}</strong>
+                  <small>{t.timezoneSub}</small>
                 </div>
                 <select
-                  aria-label="Account timezone"
+                  aria-label={t.timezoneAria}
                   className="pulse-select"
                   style={{ width: "auto", minWidth: 180, height: 40, fontSize: 13.5 }}
                   value={account.timezone}
@@ -596,18 +630,18 @@ export function AccountSettings() {
               ) : billsLoading ? (
                 showBillsSkeleton ? (
                   <div style={{ marginTop: 14 }}>
-                    <p className="pulse-eyebrow-label">Per-bill alerts</p>
+                    <p className="pulse-eyebrow-label">{t.perBillAlerts}</p>
                     <SectionRowsSkeleton
                       rows={2}
                       testId="account-bills-skeleton"
                       slowWait={slowBillsWait}
-                      slowLabel="Still loading per-bill alerts…"
+                      slowLabel={t.slowBillsLabel}
                     />
                   </div>
                 ) : null
               ) : bills.length > 0 ? (
                 <>
-                  <p className="pulse-eyebrow-label">Per-bill alerts</p>
+                  <p className="pulse-eyebrow-label">{t.perBillAlerts}</p>
                   <ul className="pulse-bill-alert-list">
                     {bills.map((bill) => {
                       const enabled = bill.remindersEnabled ?? true;
@@ -619,16 +653,14 @@ export function AccountSettings() {
                             <div className="pulse-switch-info">
                               <strong>{bill.name}</strong>
                               <small>
-                                {offset === 0
-                                  ? "On due date"
-                                  : `${offset} ${offset === 1 ? "day" : "days"} before`}
+                                {offset === 0 ? t.onDueDate : t.daysBefore(offset)}
                               </small>
                             </div>
                           </div>
                           <label className="pulse-toggle">
                             <input
                               type="checkbox"
-                              aria-label={`Email reminders for ${bill.name}`}
+                              aria-label={t.billReminderAria(bill.name)}
                               checked={enabled}
                               disabled={busy}
                               onChange={(event) =>
@@ -650,7 +682,7 @@ export function AccountSettings() {
             <aside className="pulse-card-lime" aria-labelledby="email-preview-heading">
               <div className="pulse-email-preview-head">
                 <span className="pulse-badge pulse-badge-lime">
-                  {remindersOn ? "Next scheduled email" : "Reminders paused"}
+                  {remindersOn ? t.previewBadgeOn : t.previewBadgePaused}
                 </span>
                 <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--ink-green)" }}>
                   09:00 · {account.timezone}
@@ -660,12 +692,11 @@ export function AccountSettings() {
                 {previewSubject}
               </h3>
               <p className="pulse-email-preview-body">
-                {previewAmount} due on {billDate(previewDueDate)}. Scheduled{" "}
-                {previewDays} {previewDays === 1 ? "day" : "days"} before at 09:00.
+                {t.previewBody(previewAmount, billDate(previewDueDate, locale), previewDays)}
               </p>
               <div className="pulse-email-preview-meta">
                 <span>
-                  <strong>To:</strong> {account.email}
+                  <strong>{t.previewTo}</strong> {account.email}
                 </span>
               </div>
             </aside>
@@ -674,10 +705,10 @@ export function AccountSettings() {
 
             <section className="pulse-card" aria-labelledby="deletion-heading">
               <h2 id="deletion-heading" className="pulse-section-title">
-                Data &amp; account deletion
+                {t.deletionTitle}
               </h2>
               <p className="pulse-section-sub">
-                Both actions are permanent and logged in the deletion audit trail.
+                {t.deletionSub}
               </p>
 
               <div className="pulse-danger-actions">
@@ -693,17 +724,15 @@ export function AccountSettings() {
                     }}
                   >
                     <TrashIcon size={16} aria-hidden="true" />
-                    Delete all data
+                    {t.deleteAllDataBtn}
                   </button>
                 ) : (
                   <div className="pulse-confirm-panel">
                     <p>
-                      Permanently removes all {bills.length}{" "}
-                      {bills.length === 1 ? "bill" : "bills"}, payment history, splits
-                      with friends, your PromptPay number, and scheduled reminders. Your account stays open.
+                      {t.deleteAllDataConfirmBody(bills.length)}
                     </p>
                     <label className="pulse-field">
-                      <span>Type DELETE DATA to confirm</span>
+                      <span>{t.typeDeleteData}</span>
                       <input
                         className="pulse-input"
                         type="text"
@@ -719,7 +748,7 @@ export function AccountSettings() {
                         disabled={busy || confirmDataText.trim() !== "DELETE DATA"}
                         onClick={() => void deleteAllData()}
                       >
-                        Confirm delete all data
+                        {t.confirmDeleteDataBtn}
                       </button>
                       <button
                         type="button"
@@ -729,7 +758,7 @@ export function AccountSettings() {
                           setConfirmDataText("");
                         }}
                       >
-                        Cancel
+                        {common.actions.cancel}
                       </button>
                     </div>
                   </div>
@@ -747,16 +776,15 @@ export function AccountSettings() {
                     }}
                   >
                     <WarningIcon size={16} aria-hidden="true" />
-                    Delete account
+                    {t.deleteAccountBtn}
                   </button>
                 ) : (
                   <div className="pulse-confirm-panel">
                     <p>
-                      Permanently deletes your WhatSubb account, bills, payment
-                      history, reminders, and active sessions.
+                      {t.deleteAccountConfirmBody}
                     </p>
                     <label className="pulse-field">
-                      <span>Type DELETE ACCOUNT to confirm</span>
+                      <span>{t.typeDeleteAccount}</span>
                       <input
                         className="pulse-input"
                         type="text"
@@ -772,7 +800,7 @@ export function AccountSettings() {
                         disabled={busy || confirmAccountText.trim() !== "DELETE ACCOUNT"}
                         onClick={() => void deleteAccount()}
                       >
-                        Confirm delete account
+                        {t.confirmDeleteAccountBtn}
                       </button>
                       <button
                         type="button"
@@ -782,7 +810,7 @@ export function AccountSettings() {
                           setConfirmAccountText("");
                         }}
                       >
-                        Cancel
+                        {common.actions.cancel}
                       </button>
                     </div>
                   </div>

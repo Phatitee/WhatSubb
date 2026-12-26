@@ -130,3 +130,18 @@ div.pulse-feed-note { display: flex; flex-wrap: wrap; align-items: center; justi
   .pulse-feed-screen:has(.pulse-feed-options) { max-width: 980px; }
   .pulse-feed-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+html[lang="th"] .pulse-feed-card h2,
+html[lang="th"] .pulse-feed-screen > h1,
+html[lang="th"] .pulse-feed-screen h2 {
+  letter-spacing: 0;
+  line-height: 1.45;
+}
+html[lang="th"] .pulse-feed-summary,
+html[lang="th"] .pulse-feed-lead,
+html[lang="th"] .pulse-feed-note,
+html[lang="th"] .pulse-feed-section,
+html[lang="th"] .pulse-feed-impact,
+html[lang="th"] .pulse-feed-option-result {
+  line-height: 1.65;
+}
