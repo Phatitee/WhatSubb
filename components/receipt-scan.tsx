@@ -101,9 +101,11 @@ function cacheDocs(documents: ReceiptDocumentItem[]) {
  * reading, then the review card. Earlier receipts, running scans and retries stay below.
  */
 export function ScanReceiptStep({
+  onLeave,
   onReview,
   onManual,
 }: {
+  onLeave: () => boolean;
   /** Opens the review card for a finished scan. */
   onReview: (candidateId: string) => void;
   /** Leaves scanning for the manual form. */
@@ -508,7 +510,19 @@ export function ScanReceiptStep({
           ) : docsLoading ? (
             showDocsSkeleton ? <SectionRowsSkeleton rows={2} testId="receipt-inbox-skeleton" /> : null
           ) : documents.length === 0 ? (
-            <p className="pulse-section-sub">{t.noReceiptsYet}</p>
+            <>
+              <p className="pulse-section-sub">{t.noReceiptsYet}</p>
+              <a
+                href="/app/account/#receipt-forwarding"
+                className="pulse-section-link"
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  if (!onLeave()) event.preventDefault();
+                }}
+              >
+                {t.findAddress}
+              </a>
+            </>
           ) : (
             <ul className="pulse-inbox-list" aria-label={t.inboxAria}>
               {documents.map((doc) => {

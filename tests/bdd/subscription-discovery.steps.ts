@@ -391,6 +391,20 @@ Given("the user's Gmail access is revoked", function (this: DiscoveryWorld) {
   this.gmail.revokedTokens.add("fixture-refresh-ok");
 });
 
+Then("no Gmail search has started", async function (this: DiscoveryWorld) {
+  assert.deepEqual(await get(this, `/email-accounts/${this.mailbox}/jobs`), []);
+});
+
+When("the user searches Gmail for the last {int} days", async function (this: DiscoveryWorld, rangeDays: number) {
+  await json(await call(this.api, `/email-accounts/${this.mailbox}/sync`, "POST", { rangeDays }, this.cookie), 202);
+  await drain(this);
+});
+
+Then("the only Gmail search covers {int} days", async function (this: DiscoveryWorld, days: number) {
+  const jobs = await get<{ rangeDays: number }[]>(this, `/email-accounts/${this.mailbox}/jobs`);
+  assert.deepEqual(jobs.map((job) => job.rangeDays), [days]);
+});
+
 When("the mailbox is synced", async function (this: DiscoveryWorld) {
   await sync(this);
 });

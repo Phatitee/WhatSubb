@@ -2,6 +2,13 @@
 Feature: ค้นหา subscription อัตโนมัติจากอีเมลและใบเสร็จ โดยผู้ใช้ยืนยันก่อนบันทึก
 
   @TRK-08 @C-31
+  Scenario: เชื่อมต่อ Gmail แล้วรอให้ผู้ใช้เลือกช่วงเวลาก่อนค้นหา
+    Given a user with Gmail connected
+    Then no Gmail search has started
+    When the user searches Gmail for the last 365 days
+    Then the only Gmail search covers 365 days
+
+  @TRK-08 @C-31
   Scenario: รายการที่ระบบพบรอยืนยันและยังไม่นับในยอดรวมจนกว่าผู้ใช้ยืนยัน
     Given a user with Gmail connected
     And Gmail holds these receipts:

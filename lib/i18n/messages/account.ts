@@ -18,6 +18,11 @@ export const accountCatalog = defineCatalog({
     dataDeletedNotice: "All bills, payment history, and scheduled reminders were deleted.",
     deleteDataError: "Couldn’t delete your data. Try again.",
     deleteAccountError: "Couldn’t delete your account. Try again.",
+    sectionsLabel: "Account sections",
+    sections: {
+      profile: "Profile and language", alerts: "Notifications", money: "Money",
+      imports: "Bill import", feed: "Feed", install: "Install app", data: "Data and deletion",
+    },
     pageTitle: "Account & reminders",
     pageSub: "Language, reminders, timezone & data",
     profileAria: "Account profile",
@@ -116,6 +121,11 @@ export const accountCatalog = defineCatalog({
     dataDeletedNotice: "ลบรายการบิล ประวัติการจ่าย และการแจ้งเตือนทั้งหมดแล้ว",
     deleteDataError: "ลบข้อมูลของคุณไม่สำเร็จ กรุณาลองอีกครั้ง",
     deleteAccountError: "ลบบัญชีของคุณไม่สำเร็จ กรุณาลองอีกครั้ง",
+    sectionsLabel: "หมวดการตั้งค่าบัญชี",
+    sections: {
+      profile: "โปรไฟล์และภาษา", alerts: "การแจ้งเตือน", money: "การเงิน",
+      imports: "นำเข้าบิล", feed: "ฟีด", install: "ติดตั้งแอป", data: "ข้อมูลและการลบ",
+    },
     pageTitle: "บัญชีและการแจ้งเตือน",
     pageSub: "ภาษา การแจ้งเตือน เขตเวลา และข้อมูลของคุณ",
     profileAria: "โปรไฟล์บัญชี",

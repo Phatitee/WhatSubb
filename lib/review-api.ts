@@ -230,7 +230,17 @@ export const reviewApi = {
   revokeRule: (id: string) => request<void>(`/ignore-rules/${encodeURIComponent(id)}/revoke`, "POST", {}),
   emailAccounts: () =>
     expectShape(request<{ gmailAvailable: boolean; gmailTesting?: boolean; accounts: EmailAccount[] }>("/email-accounts"), (v) => Boolean(v) && Array.isArray(v.accounts)),
-  connectGmail: (rangeDays: 90 | 365) => request<{ authorizationUrl: string }>("/email-accounts/gmail/connect", "POST", { rangeDays }),
+  connectGmail: async (rangeDays: 90 | 365, fromAdd = false) => {
+    // During rollout, never follow an authorization URL whose callback would start a search.
+    const result = await request<{ authorizationUrl: string; manualSearch?: boolean }>(
+      "/email-accounts/gmail/connect", "POST", { rangeDays, fromAdd },
+    ).catch((error) => {
+      if (error instanceof ReviewApiError && error.status === 400) throw new ReviewApiError(400, "manual_search_unavailable");
+      throw error;
+    });
+    if (!result.manualSearch) throw new ReviewApiError(503, "manual_search_unavailable");
+    return result;
+  },
   sync: (id: string, rangeDays?: 90 | 365) =>
     request<EmailSyncJob>(`/email-accounts/${encodeURIComponent(id)}/sync`, "POST", rangeDays ? { rangeDays } : {}),
   disconnect: (id: string) => request<void>(`/email-accounts/${encodeURIComponent(id)}`, "DELETE"),

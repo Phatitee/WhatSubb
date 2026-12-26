@@ -23,7 +23,11 @@ import { GmailConfigError, GmailScopeMissingError } from "./gmail";
  * Where the Gmail callback sends the browser. The outcome names only what WhatSubb knows: Google
  * answers "access_denied" for a Cancel and for an account that is not an invited tester alike.
  */
-export function gmailOutcomeLocation(outcome: GmailConnectOutcome): string {
+export function gmailOutcomeLocation(outcome: GmailConnectOutcome, state?: string): string {
+  if (state?.startsWith("add.")) {
+    return `/app/?addGmail=${outcome}&rangeDays=${state.startsWith("add.365.") ? 365 : 90}`;
+  }
+  if (state?.startsWith("account.365.")) return `/app/account/?gmail=${outcome}&rangeDays=365#email-sync`;
   return `/app/account/?gmail=${outcome}#email-sync`;
 }
 
@@ -148,8 +152,8 @@ export class DiscoveryController {
   @HttpCode(200)
   async connectGmail(@Req() req: Request, @Body() input: unknown) {
     const account = await this.identity.account(req);
-    const body = fields(input ?? {}, ["rangeDays"]);
-    return this.discovery.startGmailConnect(account.id, body.rangeDays);
+    const body = fields(input ?? {}, ["rangeDays", "fromAdd"]);
+    return this.discovery.startGmailConnect(account.id, body.rangeDays, body.fromAdd === true);
   }
 
   @Get("email-accounts/gmail/callback")
@@ -167,21 +171,22 @@ export class DiscoveryController {
       res.redirect(302, "/login/?next=/app/account/%23email-sync");
       return;
     }
+    const redirect = (outcome: GmailConnectOutcome) => res.redirect(302, gmailOutcomeLocation(outcome, state));
     if (error) {
       // access_denied covers both Cancel and an account Google does not allow while the app is
       // in Testing; other codes come from Google's own checks.
-      res.redirect(302, gmailOutcomeLocation(error === "access_denied" ? "denied" : "failed"));
+      redirect(error === "access_denied" ? "denied" : "failed");
       return;
     }
     if (!state || !code) {
-      res.redirect(302, gmailOutcomeLocation("cancelled"));
+      redirect("cancelled");
       return;
     }
     try {
       await this.discovery.completeGmailConnect(accountId, state, code);
-      res.redirect(302, gmailOutcomeLocation("connected"));
+      redirect("connected");
     } catch (failure) {
-      res.redirect(302, gmailOutcomeLocation(gmailOutcomeForError(failure)));
+      redirect(gmailOutcomeForError(failure));
     }
   }
 

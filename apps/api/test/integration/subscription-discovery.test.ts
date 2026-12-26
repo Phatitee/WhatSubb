@@ -101,6 +101,14 @@ async function connectGmail(cookie: string, rangeDays = 90, code = "ok"): Promis
   return accounts.accounts[0].id;
 }
 
+// Existing discovery scenarios need a completed initial search. Linking alone no longer starts one.
+async function connectAndSearch(cookie: string, rangeDays = 90, code = "ok") {
+  const mailbox = await connectGmail(cookie, rangeDays, code);
+  await json(await call(`/email-accounts/${mailbox}/sync`, "POST", { rangeDays }, { cookie }), 202);
+  await drain();
+  return mailbox;
+}
+
 async function summary(cookie: string) {
   return json<{ pendingCount: number; unreadNotifications: number; unconfirmedMonthlyEstimates: { currency: string; amountInMinorUnits: number }[] }>(
     await call("/review/summary", "GET", undefined, { cookie }),
@@ -275,7 +283,7 @@ describe("Subscription discovery and confirmation", () => {
 
   it("keeps the pending count when all notifications are marked read", async () => {
     const cookie = await signup("bell@example.test");
-    const mailbox = await connectGmail(cookie);
+    const mailbox = await connectAndSearch(cookie);
     gmail.messages = [
       receiptEmail({ id: "b1", merchant: "StreamBox", account: "bell@example.test", paidOn: "2026-12-01", amount: "149.00", cycle: "Monthly" }),
       receiptEmail({ id: "b2", merchant: "MusicHub", account: "bell@example.test", paidOn: "2026-12-02", amount: "129.00", cycle: "Monthly" }),
@@ -298,7 +306,7 @@ describe("Subscription discovery and confirmation", () => {
 
   it("groups three monthly receipts into one card and records each payment once", async () => {
     const cookie = await signup("group@example.test");
-    const mailbox = await connectGmail(cookie);
+    const mailbox = await connectAndSearch(cookie);
     gmail.messages = ["2026-10-05", "2026-11-05", "2026-12-05"].map((paidOn, i) =>
       receiptEmail({ id: `g${i}`, merchant: "StreamBox", account: "ploy@example.test", invoice: `SBX-${i}`, paidOn, amount: "149.00" }),
     );
@@ -369,7 +377,7 @@ describe("Subscription discovery and confirmation", () => {
     const png = buildSyntheticDocumentBytes("png", ["Payment Receipt", "Service: CloudDrive", "Invoice No: CD-7781", "Billing Cycle: Monthly", "Total: THB 79.00", "Paid Date: 2026-12-04"].join("\n"));
     await json(await call("/documents", "POST", { filename: "cd.png", contentBase64: png.bytes.toString("base64"), runOcr: true }, { cookie }), 201);
     await drain();
-    const mailbox = await connectGmail(cookie);
+    const mailbox = await connectAndSearch(cookie);
     gmail.messages = [receiptEmail({ id: "cd-mail", merchant: "CloudDrive", account: "twin@example.test", invoice: "CD-7781", paidOn: "2026-12-04", amount: "79.00", cycle: "Monthly" })];
     await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
     await drain();
@@ -387,7 +395,7 @@ describe("Subscription discovery and confirmation", () => {
 
   it("keeps the same service in two accounts separate, and ignoring one leaves the other", async () => {
     const cookie = await signup("two-accounts@example.test");
-    const mailbox = await connectGmail(cookie);
+    const mailbox = await connectAndSearch(cookie);
     gmail.messages = [
       receiptEmail({ id: "a1", merchant: "StreamBox", account: "first@example.test", paidOn: "2026-12-01", amount: "149.00", cycle: "Monthly" }),
       receiptEmail({ id: "b1", merchant: "StreamBox", account: "second@example.test", paidOn: "2026-12-01", amount: "149.00", cycle: "Monthly" }),
@@ -419,7 +427,7 @@ describe("Subscription discovery and confirmation", () => {
 
   it("ignoring one receipt leaves the next bill eligible", async () => {
     const cookie = await signup("ignore-one@example.test");
-    const mailbox = await connectGmail(cookie);
+    const mailbox = await connectAndSearch(cookie);
     gmail.messages = [receiptEmail({ id: "i1", merchant: "FitApp", account: "ignore-one@example.test", paidOn: "2026-12-01", amount: "199.00", extra: ["Subscription payment received"] })];
     await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
     await drain();
@@ -436,7 +444,7 @@ describe("Subscription discovery and confirmation", () => {
 
   it("lets exactly one decision win when two devices confirm, or Confirm races Dismiss", async () => {
     const cookie = await signup("race@example.test");
-    const mailbox = await connectGmail(cookie);
+    const mailbox = await connectAndSearch(cookie);
     gmail.messages = [
       receiptEmail({ id: "r1", merchant: "VideoMax", account: "race@example.test", paidOn: "2026-12-10", amount: "299.00", cycle: "Monthly" }),
       receiptEmail({ id: "r2", merchant: "PodPlus", account: "race@example.test", paidOn: "2026-12-11", amount: "89.00", cycle: "Monthly" }),
@@ -473,7 +481,7 @@ describe("Subscription discovery and confirmation", () => {
 
   it("explains revoked Gmail access, keeps existing data, creates no false items, and resumes after reconnecting", async () => {
     const cookie = await signup("revoked@example.test");
-    const mailbox = await connectGmail(cookie, 90, "first");
+    const mailbox = await connectAndSearch(cookie, 90, "first");
     gmail.messages = [receiptEmail({ id: "v1", merchant: "StreamBox", account: "revoked@example.test", paidOn: "2026-12-01", amount: "149.00", cycle: "Monthly" })];
     await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
     await drain();
@@ -496,7 +504,7 @@ describe("Subscription discovery and confirmation", () => {
     const retryWhileRevoked = await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie });
     expect(retryWhileRevoked.status).toBe(400);
 
-    await connectGmail(cookie, 90, "second");
+    await connectAndSearch(cookie, 90, "second");
     expect((await pending(cookie)).map((c) => c.serviceName).sort()).toEqual(["MusicHub", "StreamBox"]);
     // Logs carry ids and counts only.
     expect(JSON.stringify(discoveryLogs)).not.toMatch(/StreamBox|MusicHub|fixture-refresh|revoked@example/);
@@ -509,8 +517,8 @@ describe("Subscription discovery and confirmation", () => {
     );
     gmail.messages.push(receiptEmail({ id: "annual", merchant: "AnnualVPN", account: "resume@example.test", paidOn: "2026-03-01", amount: "1990.00", cycle: "Annual" }));
     gmail.failAfterReads = 3;
-    // Connecting starts the first 90-day search, which is interrupted on the second page.
-    const mailbox = await connectGmail(cookie);
+    // The user starts the first 90-day search, which is interrupted on the second page.
+    const mailbox = await connectAndSearch(cookie);
     const jobs = await json<{ state: string; errorCode: string; messagesScanned: number }[]>(await call(`/email-accounts/${mailbox}/jobs`, "GET", undefined, { cookie }));
     expect(jobs[0]).toMatchObject({ state: "failed", errorCode: "sync_interrupted", messagesScanned: 3 });
     expect(await pending(cookie)).toHaveLength(3);
@@ -537,7 +545,7 @@ describe("Subscription discovery and confirmation", () => {
 
   it("links a pending item while saving a manual entry, resolving both in one step", async () => {
     const cookie = await signup("manual-link@example.test");
-    const mailbox = await connectGmail(cookie);
+    const mailbox = await connectAndSearch(cookie);
     gmail.messages = [receiptEmail({ id: "m1", merchant: "LangLearn", account: "manual-link@example.test", paidOn: "2026-12-09", amount: "250.00", cycle: "Monthly" })];
     await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie }), 202);
     await drain();
@@ -555,7 +563,7 @@ describe("Subscription discovery and confirmation", () => {
   it("denies another user viewing or linking a candidate and leaves every record unchanged", async () => {
     const owner = await signup("owner@example.test");
     const other = await signup("other@example.test");
-    const mailbox = await connectGmail(owner);
+    const mailbox = await connectAndSearch(owner);
     gmail.messages = [receiptEmail({ id: "o1", merchant: "SecretApp", account: "owner@example.test", paidOn: "2026-12-01", amount: "10.00", cycle: "Monthly" })];
     await json(await call(`/email-accounts/${mailbox}/sync`, "POST", {}, { cookie: owner }), 202);
     await drain();
@@ -588,7 +596,7 @@ describe("Subscription discovery and confirmation", () => {
       receiptEmail({ id: "b3", merchant: "PhotoVault", account: "bulk@example.test", paidOn: "2026-12-10", amount: "990.00", cycle: "Annual" }),
       receiptEmail({ id: "b4", merchant: "MysteryApp", account: "bulk@example.test", paidOn: "2026-12-11", amount: "59.00", extra: ["Subscription payment received"] }),
     ];
-    await connectGmail(cookie);
+    await connectAndSearch(cookie);
     const cards = await pending(cookie);
     const byName = (name: string) => cards.find((c) => c.serviceName === name)!;
     expect(byName("NoteKeep").bulkBlockers).toEqual([]);
@@ -666,14 +674,48 @@ describe("Subscription discovery and confirmation", () => {
     expect((await call("/subscriptions", "GET", undefined, { cookie })).status).toBe(200);
   });
 
-  it("searches 12 months on first connect, repeats Sync now without duplicates, and reconnects the same mailbox", async () => {
+  it("returns to Add a bill with the chosen range and advertises manual search", async () => {
+    const cookie = await signup("add@example.test");
+    const start = await json<{ authorizationUrl: string; manualSearch: boolean }>(
+      await call("/email-accounts/gmail/connect", "POST", { rangeDays: 365, fromAdd: true }, { cookie }),
+    );
+    expect(start.manualSearch).toBe(true);
+    const state = new URL(start.authorizationUrl).searchParams.get("state");
+    const result = await call(`/email-accounts/gmail/callback?state=${state}&code=ok`, "GET", undefined, { cookie });
+    expect(result.headers.get("location")).toBe("/app/?addGmail=connected&rangeDays=365");
+  });
+
+  it("waits for Search on connect and reconnect, even when the worker runs", async () => {
+    const cookie = await signup("manual-search@example.test");
+    const mailbox = await connectGmail(cookie, 365);
+    const service = app.get(DiscoveryService);
+    expect(await service.processPending()).toBe(0);
+    expect(await json(await call(`/email-accounts/${mailbox}/jobs`, "GET", undefined, { cookie }))).toEqual([]);
+    const search = async (rangeDays: number) => {
+      const job = await json(await call(`/email-accounts/${mailbox}/sync`, "POST", { rangeDays }, { cookie }), 202);
+      await drain();
+      return job;
+    };
+    expect(await search(90)).toMatchObject({ mode: "initial", rangeDays: 90 });
+    expect(await search(365)).toMatchObject({ mode: "extend", rangeDays: 365 });
+    expect(await search(90)).toMatchObject({ mode: "initial", rangeDays: 90 });
+    await pool.query(`INSERT INTO email_sync_jobs (account_id,email_account_id,mode,range_days,created_at)
+      SELECT account_id,id,'incremental',365,now() FROM email_accounts WHERE id=$1`, [mailbox]);
+    expect(await connectGmail(cookie)).toBe(mailbox);
+    expect(await service.processPending()).toBe(0);
+    expect(gmail.reads).toBe(0);
+    const list = await json<{ accounts: { latestJob: unknown }[] }>(await call("/email-accounts", "GET", undefined, { cookie }));
+    expect(list.accounts[0].latestJob).toBeNull();
+  });
+
+  it("searches 12 months on first search, repeats Sync now without duplicates, and reconnects the same mailbox", async () => {
     const cookie = await signup("tester@example.test");
     gmail.messages = [
       receiptEmail({ id: "y1", merchant: "AnnualVPN", account: "tester@example.test", paidOn: "2026-03-01", amount: "1990.00", cycle: "Annual" }),
       receiptEmail({ id: "m1", merchant: "StreamBox", account: "tester@example.test", paidOn: "2026-11-01", amount: "149.00" }),
       receiptEmail({ id: "m2", merchant: "StreamBox", account: "tester@example.test", paidOn: "2026-12-01", amount: "149.00" }),
     ];
-    const mailbox = await connectGmail(cookie, 365, "tester-first");
+    const mailbox = await connectAndSearch(cookie, 365, "tester-first");
     const firstCards = await pending(cookie);
     expect(firstCards.map((c) => c.serviceName).sort()).toEqual(["AnnualVPN", "StreamBox"]);
     expect(firstCards.every((c) => c.state === "pending")).toBe(true);
@@ -702,7 +744,7 @@ describe("Subscription discovery and confirmation", () => {
 
     // Disconnect, then reconnect the same Google account: the same mailbox comes back, connected
     expect((await call(`/email-accounts/${mailbox}`, "DELETE", undefined, { cookie })).status).toBe(204);
-    const again = await connectGmail(cookie, 90, "tester-second");
+    const again = await connectAndSearch(cookie, 90, "tester-second");
     expect(again).toBe(mailbox);
     const accounts = await json<{ accounts: { id: string; status: string }[] }>(await call("/email-accounts", "GET", undefined, { cookie }));
     expect(accounts.accounts).toEqual([expect.objectContaining({ id: mailbox, status: "connected" })]);
@@ -713,7 +755,7 @@ describe("Subscription discovery and confirmation", () => {
 
   it("offers Reconnect when a stored grant can't be opened, and keeps the mailbox when Google setup is at fault", async () => {
     const cookie = await signup("setup@example.test");
-    const mailbox = await connectGmail(cookie, 90, "setup-first");
+    const mailbox = await connectAndSearch(cookie, 90, "setup-first");
 
     // The Gmail API was turned off in the Google Cloud project: the grant is kept
     gmail.apiDisabled = true;
@@ -734,7 +776,7 @@ describe("Subscription discovery and confirmation", () => {
     view = await json(await call("/email-accounts", "GET", undefined, { cookie }));
     expect(view.accounts[0].status).toBe("revoked");
     expect(view.accounts[0].latestJob).toMatchObject({ errorCode: "token_unreadable" });
-    expect(await connectGmail(cookie, 90, "setup-second")).toBe(mailbox);
+    expect(await connectAndSearch(cookie, 90, "setup-second")).toBe(mailbox);
   });
 
   it("requires sign-in for the review queue", async () => {
@@ -762,7 +804,7 @@ describe("Subscription discovery and confirmation", () => {
   it("skips new Spam and Trash in a later sync, keeping pages, checkpoint and earlier items", async () => {
     const cookie = await signup("spam-history@example.test");
     gmail.messages = [spamReceipt("s-first", "KeptCloud", ["INBOX"])];
-    const mailbox = await connectGmail(cookie);
+    const mailbox = await connectAndSearch(cookie);
     gmail.messages.push(
       spamReceipt("s-spam", "SpamCloud", ["SPAM"]),
       spamReceipt("s-trash", "TrashCloud", ["TRASH"]),
@@ -787,7 +829,7 @@ describe("Subscription discovery and confirmation", () => {
       return read(token, id);
     });
     try {
-      await connectGmail(cookie);
+      await connectAndSearch(cookie);
     } finally {
       spy.mockRestore();
     }
@@ -796,7 +838,7 @@ describe("Subscription discovery and confirmation", () => {
 
   it("does not pick up mail that leaves Spam until a wider search runs", async () => {
     const cookie = await signup("spam-rescued@example.test");
-    const mailbox = await connectGmail(cookie);
+    const mailbox = await connectAndSearch(cookie);
     gmail.messages.push(spamReceipt("r-1", "RescuedCloud", ["SPAM"]));
     await sync(cookie, mailbox);
     gmail.messages[0].labelIds = ["INBOX"];
@@ -1231,5 +1273,59 @@ describe("Subscription discovery and confirmation", () => {
     );
     expect(await summary(onlyWrongCookie)).toMatchObject({ pendingCount: 0, unreadNotifications: 0 });
     expect(await pending(onlyWrongCookie)).toEqual([]);
+  });
+
+  it("resumes an interrupted one-time v2 rules rescan from its saved page token and resets last_synced_at on reconnect", async () => {
+    const cookie = await signup("rescan-resume@example.test");
+    const mailbox = await connectAndSearch(cookie);
+    // Downgrade the already-synced mailbox to rules_version = 1 to simulate pre-deploy state.
+    await pool.query(
+      "UPDATE email_accounts SET rules_version = 1, synced_range_days = 90, history_checkpoint = '10' WHERE id = $1",
+      [mailbox],
+    );
+    const service = app.get(DiscoveryService);
+    // Waiting for an explicit user search: the background worker never auto-rescans.
+    expect(await service.processPending()).toBe(0);
+
+    gmail.messages = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"].map((d, i) =>
+      receiptEmail({
+        id: `rr-${i}`,
+        merchant: `Plan ${String.fromCharCode(65 + i)}`,
+        account: "rescan-resume@example.test",
+        paidOn: d,
+        amount: "99.00",
+        cycle: "Monthly",
+      }),
+    );
+    gmail.failAfterReads = 3;
+    gmail.reads = 0;
+    // User starts an incremental search; rules_version = 1 forces a full-window rescan, interrupted after page 1.
+    await sync(cookie, mailbox);
+    const failedJob = await job(mailbox);
+    expect(failedJob.state).toBe("failed");
+    expect(failedJob.page_token).not.toBeNull();
+    expect(await pending(cookie)).toHaveLength(3);
+    // rules_version stays 1 until the rescan finishes.
+    expect((await pool.query<{ rules_version: number }>("SELECT rules_version FROM email_accounts WHERE id = $1", [mailbox])).rows[0].rules_version).toBe(1);
+
+    // Retry resumes from page_token without re-reading page 1, then bumps rules_version to 2.
+    gmail.failAfterReads = null;
+    gmail.reads = 0;
+    await sync(cookie, mailbox);
+    expect(gmail.reads).toBe(2);
+    expect(await pending(cookie)).toHaveLength(4);
+    expect((await pool.query<{ rules_version: number; last_synced_at: Date | null }>(
+      "SELECT rules_version, last_synced_at FROM email_accounts WHERE id = $1",
+      [mailbox],
+    )).rows[0]).toMatchObject({ rules_version: 2, last_synced_at: expect.any(Date) });
+
+    // Reconnecting clears last_synced_at, keeps rules_version = 2, and does not auto-start a search.
+    await pool.query("UPDATE email_accounts SET rules_version = 1 WHERE id = $1", [mailbox]);
+    expect(await connectGmail(cookie, 90, "reconnect-check")).toBe(mailbox);
+    expect(await service.processPending()).toBe(0);
+    expect((await pool.query<{ rules_version: number; last_synced_at: Date | null; synced_range_days: number }>(
+      "SELECT rules_version, last_synced_at, synced_range_days FROM email_accounts WHERE id = $1",
+      [mailbox],
+    )).rows[0]).toEqual({ rules_version: 2, last_synced_at: null, synced_range_days: 0 });
   });
 });

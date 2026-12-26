@@ -1,6 +1,6 @@
 # Gmail sync for invited testers
 
-This guide sets up **Account → Find subscriptions in Gmail** for a small group of invited testers, using a Google Cloud project that is kept apart from production. The OAuth app stays in **Testing** and is never published.
+This guide sets up **Account → Bill import → Find subscriptions in Gmail** for a small group of invited testers, using a Google Cloud project that is kept apart from production. The OAuth app stays in **Testing** and is never published.
 
 - One OAuth client serves every tester. Each tester authorizes their own mailbox with **Connect Gmail**.
 - WhatSubb asks Google for one scope only: `https://www.googleapis.com/auth/gmail.readonly`.
@@ -46,9 +46,9 @@ GMAIL_OAUTH_TESTING=1
 ## 3. Inviting a tester
 
 1. Add their Google account under **Audience → Test users** (step 5).
-2. Ask them to sign in to WhatSubb as usual, open **Account → Find subscriptions in Gmail**, pick a search range and press **Connect Gmail**.
+2. Ask them to sign in to WhatSubb as usual, open **Account → Bill import → Find subscriptions in Gmail**, pick a search range and press **Connect Gmail**.
 3. Google shows a warning that the app isn't verified. Testers choose **Continue**, then allow read access to Gmail.
-4. WhatSubb searches in the background. Found payments wait in **Pending Review** and become subscriptions only when the tester confirms them.
+4. On return, review the range and press **Search Gmail** to start the background search. Found payments wait in **Pending Review** and become subscriptions only when the tester confirms them.
 
 ## 4. What testers may see
 
@@ -68,12 +68,12 @@ Google answers with one generic "access denied" for a Cancel and for an account 
 Automated tests use a fixture mailbox and never call Google, so they can't show that the live OAuth setup works. Run this once per environment with a test account that holds a few receipt emails:
 
 1. Sign in to WhatSubb with the test account. Confirm sign-in works with Gmail not connected.
-2. **Account → Find subscriptions in Gmail:** the testing note is shown. Choose **Last 90 days**, press **Connect Gmail**, accept Google's warning and allow read access.
-3. Back in Account, "Gmail connected" appears and the search finishes with a count. Found items appear in **Pending Review** and nowhere else.
-4. Press **Search 12 months**. Yearly plans from earlier in the year appear; nothing already listed is repeated.
-5. Press **Sync now** twice. No new cards appear unless new receipts arrived.
-6. Press **Disconnect**, then **Connect Gmail** again with the same Google account. The same mailbox returns as connected without changing anything in Google Cloud.
+2. **Account → Bill import → Find subscriptions in Gmail:** the testing note is shown. Choose **Last 90 days**, press **Connect Gmail**, accept Google's warning and allow read access.
+3. Back in Account, check that “Gmail connected” appears and no search starts. Select a different range, switch back to **Last 90 days**, then press **Search Gmail**. Open **Pending Review** to see any results.
+4. Choose **Last 12 months** and press **Search Gmail**. Check that yearly plans from earlier in the year appear without duplicating existing items.
+5. Choose **New mail only** and press **Search Gmail** twice, waiting for each search to finish. No new cards appear unless new receipts arrived.
+6. Press **Disconnect**. Open **Add a bill → Find in Gmail** and connect the same Google account. Check that you return to that step, the mailbox is connected and you can change the range before searching.
 7. Sign in with a Google account that is **not** a test user and press **Connect Gmail**. Google blocks it; back in WhatSubb (or after returning with the browser's Back button) nothing changed and the rest of the app works.
-8. Optional: remove WhatSubb's access in the test account's Google Account settings, press **Sync now**, and check that **Reconnect Gmail** appears.
+8. Optional: remove WhatSubb's access in the test account's Google Account settings, press **Search Gmail**, and check that **Reconnect Gmail** appears.
 
 Do not publish the OAuth app or change production credentials as part of this test.

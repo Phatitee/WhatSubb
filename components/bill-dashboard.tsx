@@ -387,7 +387,7 @@ export function BillDetail({
 
   return (
     <dialog
-      className="pulse-dialog"
+      className="pulse-dialog pulse-bill-detail"
       ref={dialog}
       aria-labelledby="bill-detail-name"
       onClose={() => {
