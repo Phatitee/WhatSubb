@@ -145,7 +145,7 @@ Feed shows stories and offers that a daily job stored earlier. The job reads the
 | `TAVILY_API_KEY`, `OPENROUTER_API_KEY` | Required for `live` |
 | `FEED_MODEL` | Defaults to `google/gemini-3.5-flash-lite` |
 | `FEED_RUN_AT`, `FEED_TIME_ZONE` | Default `06:00` in `Asia/Bangkok` |
-| `FEED_MAX_SEARCHES`, `FEED_MAX_FETCHES`, `FEED_MAX_MODEL_CALLS`, `FEED_MAX_ATTEMPTS` | Default 10, 40, and 25 a day, and 3 tries a step |
+| `FEED_MAX_SEARCHES`, `FEED_MAX_FETCHES`, `FEED_MAX_MODEL_CALLS`, `FEED_MAX_ATTEMPTS` | Default 10, 40, and 25 a day, and 3 tries a step. Each service gets an equal share of the model calls left; a model request the provider refuses stops further calls in that run, and `feed_model_failed` lines give the status |
 | `FEED_SCHEDULER_ENABLED=1` | Runs the job inside the API. Use it only on a host that stays awake |
 
 - `npm run feed:run` runs today's job once. A second run on the same day does nothing. Add `-- --force` to run before `FEED_RUN_AT`.
