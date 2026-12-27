@@ -6,17 +6,17 @@ boundary "เว็บแอป\n(Next.js)" as W
 control "API\n(NestJS)" as A
 database "PostgreSQL" as D
 participant "Google\n(OAuth และ Gmail)" as G
-U -> W : เลือกช่วงเวลา กด Connect Gmail
+U -> W : เลือกช่วงเวลา กด เชื่อมต่อ Gmail
 W -> A : POST /email-accounts/gmail/connect
 alt ตั้งค่า Gmail แล้ว
   A --> W : ลิงก์ขออนุญาต (gmail.readonly)
   W -> G : ผู้ใช้อนุญาต
   G --> A : GET /email-accounts/gmail/callback
   A -> D : เก็บโทเค็นแบบเข้ารหัส และสร้างงานค้นหา
-  A -> G : ค้นอีเมลใบเสร็จ
+  A -> G : ค้นอีเมลใบเสร็จ\nไม่อ่านอีเมลในสแปมและถังขยะ
   A -> A : คัดเฉพาะการชำระที่สำเร็จ
   A -> D : บันทึกการชำระของบิลที่ตรงกัน\nหรือสร้างรายการรอยืนยัน
-  A --> W : กลับหน้า Account พร้อมผล
+  A --> W : กลับหน้าบัญชี พร้อมผล
 else ยังไม่ตั้งค่า
   A --> W : 503 gmail_not_configured
 else สิทธิ์ถูกเพิกถอน

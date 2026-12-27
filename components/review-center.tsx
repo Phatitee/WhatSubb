@@ -416,6 +416,9 @@ function cycleLabel(cycle: DiscoveryCycle | null, interval: number | null, t: Re
   return t.cycles[cycle];
 }
 
+// Matches the maximum batch accepted by the review API.
+const MAX_BULK = 50;
+
 function PendingList({ onOpen }: { onOpen: (id: string) => void }) {
   const { locale } = useLocale();
   const t = useCatalog(receiptsCatalog).review;
@@ -427,6 +430,8 @@ function PendingList({ onOpen }: { onOpen: (id: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState("");
   const review = useReview();
+  const result = useRef<HTMLParagraphElement>(null);
+  const reviewSelection = useRef<HTMLButtonElement>(null);
   const summaryHeading = useRef<HTMLHeadingElement>(null);
   const load = useCallback(async () => {
     setError("");
@@ -447,7 +452,8 @@ function PendingList({ onOpen }: { onOpen: (id: string) => void }) {
   }, [load]);
   useEffect(() => {
     if (summaryOpen) summaryHeading.current?.focus();
-  }, [summaryOpen]);
+    else if (outcome) result.current?.focus();
+  }, [summaryOpen, outcome]);
 
   function toggle(id: string, checked: boolean) {
     setOutcome("");
@@ -527,17 +533,21 @@ function PendingList({ onOpen }: { onOpen: (id: string) => void }) {
               isBusy={busy}
             />
           </button>
-          <button type="button" className="pulse-btn pulse-btn-surface" disabled={busy} onClick={() => setSummaryOpen(false)}>{common.actions.back}</button>
+          <button type="button" className="pulse-btn pulse-btn-surface" disabled={busy} onClick={() => {
+            setSummaryOpen(false);
+            requestAnimationFrame(() => reviewSelection.current?.focus());
+          }}>{common.actions.back}</button>
         </div>
         {outcome && <p className="pulse-review-note" role="alert">{outcome}</p>}
       </section>
     );
   }
 
-  const readyCount = items.filter((c) => !c.bulkBlockers.length).length;
+  const ready = items.filter(c => !c.bulkBlockers.length);
+  const readyCount = ready.length;
   return (
     <>
-      <p className="pulse-center-status" role="status">{outcome}</p>
+      <p ref={result} tabIndex={-1} className="pulse-center-status" role="status">{outcome}</p>
       {!items.length ? (
         <div className="pulse-center-empty">
           <p><strong>{t.nothingToReviewTitle}</strong></p>
@@ -551,6 +561,17 @@ function PendingList({ onOpen }: { onOpen: (id: string) => void }) {
               <button
                 type="button"
                 className="pulse-btn pulse-btn-surface"
+                onClick={() => {
+                  setOutcome("");
+                  setSelected(new Set(chosen.length ? [] : ready.slice(0, MAX_BULK).map(c => c.id)));
+                }}
+              >
+                {chosen.length ? t.clearSelection : readyCount > MAX_BULK ? t.selectFirst(MAX_BULK) : t.selectReady(readyCount)}
+              </button>
+              <button
+                ref={reviewSelection}
+                type="button"
+                className="pulse-btn pulse-btn-dark"
                 disabled={!chosen.length}
                 onClick={() => setSummaryOpen(true)}
               >
@@ -567,6 +588,7 @@ function PendingList({ onOpen }: { onOpen: (id: string) => void }) {
                       <input
                         type="checkbox"
                         checked={selected.has(item.id)}
+                        disabled={selected.size >= MAX_BULK && !selected.has(item.id)}
                         onChange={(event) => toggle(item.id, event.target.checked)}
                         aria-label={t.selectForBulkAria(item.serviceName ?? t.thisSubscription)}
                       />

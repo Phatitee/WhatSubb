@@ -313,15 +313,7 @@ export function BillDetail({
     (!currentScheduledDue || currentScheduledDue === entry.date);
   const nextDueAfterPayment = recordedForOccurrence ? currentScheduledDue : null;
 
-  const reminderOffset = bill.reminderOffsets?.[0] ?? 3;
-  const reminderSummary =
-    !currentScheduledDue
-      ? t.noScheduledCharge
-      : bill.remindersEnabled === false
-        ? t.reminderPaused
-        : reminderOffset === 0
-          ? t.reminderOnDueDate
-          : t.reminderDaysBefore(reminderOffset);
+  const reminderSummary = currentScheduledDue ? billReminder(bill, t) : t.noScheduledCharge;
 
   async function handleMarkPaid() {
     if (!onMarkPaid || paying) return;
@@ -387,7 +379,7 @@ export function BillDetail({
 
   return (
     <dialog
-      className="pulse-dialog"
+      className="pulse-dialog pulse-bill-detail"
       ref={dialog}
       aria-labelledby="bill-detail-name"
       onClose={() => {
@@ -856,6 +848,7 @@ function SpendingSummaryCard({
   today,
   bills,
   agenda,
+  remaining,
   currency,
   presentCurrencies,
   onSelectCurrency,
@@ -863,6 +856,7 @@ function SpendingSummaryCard({
   bills: readonly Bill[];
   today: string;
   agenda: readonly BillOccurrence[];
+  remaining: number;
   currency: Bill["currency"];
   presentCurrencies: readonly Bill["currency"][];
   onSelectCurrency: (currency: Bill["currency"]) => void;
@@ -883,11 +877,11 @@ function SpendingSummaryCard({
   return (
     <section
       className="pulse-card-dark pulse-home-summary"
-      aria-labelledby="pulse-average-title"
+      aria-labelledby="pulse-remaining-title pulse-average-title"
     >
       <div className="pulse-hero-top">
         <h2 className="pulse-hero-label">
-          <span id="pulse-average-title">{t.monthlyAverage}</span>{presentCurrencies.length === 1 && ` · ${common.currencies[currency]}`}
+          <span id="pulse-remaining-title">{t.remaining}</span>{presentCurrencies.length === 1 && ` · ${common.currencies[currency]}`}
         </h2>
         {presentCurrencies.length > 1 && (
           <div className="pulse-seg pulse-seg-dark" role="group" aria-label={t.summaryCurrency}>
@@ -906,10 +900,13 @@ function SpendingSummaryCard({
         )}
       </div>
 
-      <p className="pulse-hero-amount">
-        {billMoney(activeTotal, currency, locale)}
-        <span className="pulse-hero-unit">{common.cycles.perMonth}</span>
-      </p>
+      <div className="pulse-month-figures" key={currency}>
+        <p className="pulse-hero-amount">{billMoney(remaining, currency, locale)}</p>
+        <div className="pulse-month-average">
+          <span id="pulse-average-title">{t.monthlyAverage}</span>
+          <strong>{billMoney(activeTotal, currency, locale)}</strong>
+        </div>
+      </div>
 
       <dl className="pulse-cash">
         <div><dt>{t.dueNext30}
@@ -972,18 +969,19 @@ function SpendingSummaryCard({
 }
 
 function ForecastCard({
+  months,
   bills,
   today,
   currency,
 }: {
+  months: ReturnType<typeof forecastMonths>;
   bills: readonly Bill[];
   today: string;
   currency: Bill["currency"];
 }) {
   const { locale } = useLocale();
   const common = useMessages();
-  const t = useCatalog(scheduleCatalog).forecast;
-  const months = useMemo(() => forecastMonths(bills, today), [bills, today]);
+  const { forecast: t, summary } = useCatalog(scheduleCatalog);
   const amounts = months.map(({ totals }) => totals.get(currency) ?? 0);
   const remaining = useMemo(() => rangeEntries(bills, today, months[1].month)
     .filter(e => e.bill.currency === currency && e.amountInMinorUnits !== null), [bills, today, months, currency]);
@@ -1028,7 +1026,7 @@ function ForecastCard({
       </div>
 
       <details className="pulse-breakdown">
-        <summary>{t.remainingThisMonth(billMoney(amounts[0], currency, locale))}
+        <summary>{summary.remaining} · {billMoney(amounts[0], currency, locale)}
           <small>{billShortDate(today, locale)} – {billShortDate(shiftCalendarDays(months[1].month, -1), locale)}</small>
         </summary>
         <p>{t.earlierNote}</p>
@@ -1364,6 +1362,10 @@ function ScheduleColumn({
           {visibleEntries.map((entry, index) => {
             const tone = entryTone(entry, today);
             const isNextUp = !selectedDay && index === firstUpcomingIdx;
+            // Normal timing includes the estimate. A trial badge replaces that timing.
+            const showNextTiming = isNextUp && tone !== "trial";
+            const estimated = isEstimatedBill(entry.bill);
+            const trialEstimate = isNextUp && tone === "trial" && estimated;
             const group = groupFor(entry.date);
             const showGroup = !selectedDay && (!index || groupFor(visibleEntries[index - 1].date) !== group);
             const statusText = humanEntryTiming(entry, today, locale);
@@ -1383,6 +1385,7 @@ function ScheduleColumn({
                   data-next={isNextUp || undefined}
                   aria-haspopup="dialog"
                   aria-label={t.viewBillAria(entry.bill.name, billDate(entry.date, locale))}
+                  aria-description={estimated ? common.cycles.estimate : undefined}
                   onFocus={event => {
                     const row = event.currentTarget;
                     if (row.matches(":focus-visible")) row.scrollIntoView({ block: "nearest", behavior: "instant" });
@@ -1401,14 +1404,16 @@ function ScheduleColumn({
                           {t.trialEndsShort(billShortDate(entry.date, locale))}
                         </span>
                       )}
-                      {isNextUp && tone !== "trial" && (
+                      {showNextTiming && (
                         <span className="pulse-badge pulse-badge-lime">{t.nextUp}</span>
                       )}
                     </div>
                     <div className="pulse-bill-meta">
-                      {billShortDate(entry.date, locale)}<span className="pulse-agenda-category"> · {billCategory(entry.bill, locale)}</span>
+                      {showNextTiming && <><strong className="pulse-next-timing">{statusText}</strong> · </>}
+                      {trialEstimate ? common.cycles.estimate : <time dateTime={entry.date}>{billShortDate(entry.date, locale)}</time>}
+                      <span className="pulse-agenda-category"> · {billCategory(entry.bill, locale)}</span>
                       {entry.bill.vehicleId && <VehicleLabel vehicleId={entry.bill.vehicleId} />}
-                      {isEstimatedBill(entry.bill) ? ` · ${common.cycles.estimate}` : ""}
+                      {!isNextUp && estimated ? ` · ${common.cycles.estimate}` : ""}
                     </div>
                   </div>
                   <div className="pulse-bill-right">
@@ -1442,7 +1447,14 @@ function ScheduleColumn({
   );
 }
 
-export function SavedBillNotice({ bill, today, updated, onView, onEdit }: {
+function billReminder(bill: Bill, t: (typeof scheduleCatalog)[Locale]["detail"]) {
+  if (bill.remindersEnabled === false) return t.reminderPaused;
+  const offset = bill.reminderOffsets?.[0] ?? 3;
+  return offset === 0 ? t.reminderOnDueDate : t.reminderDaysBefore(offset);
+}
+
+export function SavedBillNotice({ bill, today, updated, onView, onEdit, accountReminders }: {
+  accountReminders: boolean;
   bill: TrackerBill;
   today: string;
   updated: boolean;
@@ -1450,7 +1462,7 @@ export function SavedBillNotice({ bill, today, updated, onView, onEdit }: {
   onEdit?: (bill: TrackerBill, trigger: HTMLButtonElement) => void;
 }) {
   const { locale } = useLocale();
-  const t = useCatalog(scheduleCatalog).savedNotice;
+  const { savedNotice: t, detail } = useCatalog(scheduleCatalog);
   const summary = useRef<HTMLParagraphElement>(null);
   const due = getNextDueDate(bill, today);
   const closed = isBillClosed(bill);
@@ -1463,12 +1475,19 @@ export function SavedBillNotice({ bill, today, updated, onView, onEdit }: {
   return (
     <div className="pulse-save-result pulse-card-lime">
       <div>
-        <p ref={summary} tabIndex={-1}>
+        <p ref={summary} tabIndex={-1} aria-describedby={due ? "saved-reminder" : undefined}>
           {due ? t.dueSummary(bill.name, updated, billShortDate(due, locale))
             : closed ? t.closedSummary(bill.name)
             : bill.cycle === "one_time" ? t.oneTimeSummary(bill.name)
             : t.avgSummary(bill.name, billMoney(average, bill.currency, locale), isEstimatedBill(bill))}
         </p>
+        {due && (
+          <small id="saved-reminder">
+            {accountReminders
+              ? <>{detail.reminder} · {billReminder(bill, detail)}</>
+              : <Link href="/app/account/#notifications">{t.accountPaused}</Link>}
+          </small>
+        )}
         {!due && !closed && <small>{t.noDateHint}</small>}
       </div>
       {due ? (
@@ -1485,6 +1504,7 @@ export function SavedBillNotice({ bill, today, updated, onView, onEdit }: {
 }
 
 export function BillDashboard({
+  accountReminders,
   savedBill,
   updated,
   bills,
@@ -1496,6 +1516,7 @@ export function BillDashboard({
   onMarkPaid,
   onUndoPayment,
 }: {
+  accountReminders: boolean;
   savedBill: TrackerBill | null;
   updated: boolean;
   bills: readonly TrackerBill[];
@@ -1520,6 +1541,7 @@ export function BillDashboard({
       : presentCurrencies[0] ?? "THB";
 
   const agenda = useMemo(() => agendaEntries(bills, today), [bills, today]);
+  const months = useMemo(() => forecastMonths(bills, today), [bills, today]);
   const onReceipt: OpenReceipt = (entry, trigger) => setSelectedDetail({ entry, trigger });
   const activeDetailBill = selectedDetail
     ? bills.find((item) => item.id === selectedDetail.entry.bill.id) ?? selectedDetail.entry.bill
@@ -1527,18 +1549,19 @@ export function BillDashboard({
 
   return (
     <>
-      {savedBill && <SavedBillNotice bill={savedBill} today={today} updated={updated}
+      {savedBill && <SavedBillNotice accountReminders={accountReminders} bill={savedBill} today={today} updated={updated}
         onView={onReceipt} onEdit={onEditBill} />}
       <div className="pulse-home-grid">
         <SpendingSummaryCard
           bills={bills}
           today={today}
           agenda={agenda}
+          remaining={months[0].totals.get(activeCurrency) ?? 0}
           currency={activeCurrency}
           presentCurrencies={presentCurrencies}
           onSelectCurrency={setSelectedCurrency}
         />
-        <ForecastCard bills={bills} today={today} currency={activeCurrency} />
+        <ForecastCard months={months} bills={bills} today={today} currency={activeCurrency} />
         <MethodBreakdownCard
           bills={bills}
           today={today}

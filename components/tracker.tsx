@@ -299,6 +299,7 @@ export function Tracker({
           </section>
         ) : ready && today ? (
           <BillDashboard
+            accountReminders={account.remindersEnabled !== false}
             savedBill={savedBill}
             updated={Boolean(editing)}
             bills={bills.filter(isActiveBill)}

@@ -128,8 +128,12 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
 
   const { settings, promptPay } = view;
   const { current, carried, carriedTotal, yours, collected, outstanding } = splitSummary(view.collections);
+  const waiting = current?.shares.filter(share => share.status === "unpaid") ?? [];
+  const earlierNames = carried.map(({ collection, share }) =>
+    `${share.name ?? t.removedFriend} (${shortDate(collection.dueDate)})`,
+  );
   const canStart = view.amountToSplit !== null;
-  const rule = sharingRule(bill);
+  const rule = sharingRule(bill, locale);
   const showQr = (share: SplitShare) => {
     const qr: Qr = { kind: "qr", shareId: share.id, friend: share.name ?? t.removedFriend };
     setNotice("");
@@ -251,6 +255,14 @@ export function BillSplitCard({ bill, disabled }: { bill: TrackerBill; disabled?
               <dd className="pulse-tabular">{totals(outstanding, yours.currency)}</dd>
             </div>
           </dl>
+          {(waiting.length > 0 || carried.length > 0) && (
+            <div className="pulse-split-owing">
+              {waiting.length > 0 && <p className="pulse-split-waiting">{t.waitingNow(waiting.map(share => share.name ?? t.removedFriend).join(", "))}</p>}
+              {carried.length > 0 && (
+                <p className="pulse-split-waiting">{t.waitingEarlier(earlierNames.join(", "))}</p>
+              )}
+            </div>
+          )}
           <div>
             <h4 className="pulse-split-period">
               <span>{t.chargeOnPrefix}<time dateTime={current.dueDate}>{fullDate(current.dueDate)}</time></span>

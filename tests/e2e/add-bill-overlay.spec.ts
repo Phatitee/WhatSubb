@@ -255,3 +255,17 @@ test.describe("Find in Gmail step", () => {
     expect(state.writes).toEqual([]);
   });
 });
+
+for (const path of ["/app/", "/app/account/"]) {
+  test(`empty receipt history opens forwarding from ${path} without writes`, async ({ page }) => {
+    const state = await mockApp(page);
+    await page.goto(path + "?action=scan");
+    const dialog = page.getByRole("dialog", { name: "Scan receipt" });
+    await expect(dialog).toContainText("No receipts yet");
+    await dialog.getByRole("link", { name: "Find my forwarding address" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(/\/app\/account\/#receipt-forwarding$/);
+    await expect(page.getByRole("region", { name: /Receipt email forwarding/ })).toBeInViewport();
+    expect(state.writes).toEqual([]);
+  });
+}

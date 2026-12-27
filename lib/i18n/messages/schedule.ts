@@ -33,10 +33,11 @@ export const scheduleCatalog = defineCatalog({
       sectionSlow: "Still loading this section…",
     },
     summary: {
+      remaining: "Left to pay this month",
       monthlyAverage: "Monthly average",
       summaryCurrency: "Summary currency",
       dueNext30: "Due in the next 30 days",
-      overdue: "Overdue",
+      overdue: "Overdue (separate)",
       totalToSetAside: "Total to set aside",
       categories: "Categories",
       yearlyNote: "Each yearly charge contributes one twelfth to the monthly average.",
@@ -44,8 +45,7 @@ export const scheduleCatalog = defineCatalog({
     },
     forecast: {
       title: "12-month forecast",
-      remainingThisMonth: (amount: string) => `Remaining this month · ${amount}`,
-      earlierNote: "Earlier dates are included only in the full calendar month.",
+      earlierNote: "Overdue bills are listed separately. See the calendar for earlier dates.",
       heaviestSuffix: ", heaviest month",
       viewMonth: "View month",
     },
@@ -111,6 +111,7 @@ export const scheduleCatalog = defineCatalog({
       cycleInstallments: (paid: number, total: number) => `${paid}/${total} installments`,
     },
     savedNotice: {
+      accountPaused: "Account reminders paused · Open settings",
       dueSummary: (name: string, updated: boolean, shortDate: string) =>
         `${name} ${updated ? "updated" : "added"} · Due ${shortDate}`,
       closedSummary: (name: string) => `${name} saved · Bill closed`,
@@ -200,10 +201,11 @@ export const scheduleCatalog = defineCatalog({
       sectionSlow: "กำลังโหลดส่วนนี้…",
     },
     summary: {
+      remaining: "ยังต้องจ่ายเดือนนี้",
       monthlyAverage: "เฉลี่ยต่อเดือน",
       summaryCurrency: "เลือกสกุลเงินสรุปยอด",
       dueNext30: "ครบกำหนดใน 30 วันข้างหน้า",
-      overdue: "เกินกำหนด",
+      overdue: "เกินกำหนด (แยกต่างหาก)",
       totalToSetAside: "ยอดที่ควรเตรียมไว้รวม",
       categories: "แยกตามหมวดหมู่",
       yearlyNote: "บิลรายปีแต่ละรายการจะถูกหาร 12 เพื่อคำนวณเป็นยอดเฉลี่ยต่อเดือน",
@@ -211,8 +213,7 @@ export const scheduleCatalog = defineCatalog({
     },
     forecast: {
       title: "คาดการณ์ 12 เดือน",
-      remainingThisMonth: (amount: string) => `ที่เหลือในเดือนนี้ · ${amount}`,
-      earlierNote: "วันที่ผ่านมาแล้วจะแสดงเฉพาะในหน้าปฏิทินเต็มเดือน",
+      earlierNote: "ยอดเกินกำหนดแสดงแยกต่างหาก ดูวันที่ผ่านมาแล้วได้ในปฏิทิน",
       heaviestSuffix: " เดือนที่ยอดสูงสุด",
       viewMonth: "ดูเดือนนี้",
     },
@@ -278,6 +279,7 @@ export const scheduleCatalog = defineCatalog({
       cycleInstallments: (paid: number, total: number) => `ผ่อน ${paid}/${total} งวด`,
     },
     savedNotice: {
+      accountPaused: "ปิดการแจ้งเตือนทั้งบัญชีอยู่ · เปิดการตั้งค่า",
       dueSummary: (name: string, updated: boolean, shortDate: string) =>
         `${updated ? "อัปเดต" : "เพิ่ม"} ${name} แล้ว · ครบกำหนด ${shortDate}`,
       closedSummary: (name: string) => `บันทึก ${name} แล้ว · ปิดรายการแล้ว`,

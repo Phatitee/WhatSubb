@@ -15,6 +15,7 @@
   reminder_send_hour smallint not null
   ocr_consent_accepted_at timestamp with time zone
   ocr_consent_version text
+  locale text
 
 [auth_codes]
   id uuid not null PK
@@ -420,6 +421,18 @@
   expires_at timestamp with time zone not null
   consent_accepted boolean not null
 
+[payment_methods]
+  id uuid not null PK
+  account_id uuid not null FK
+  kind text not null
+  label text not null
+  issuer text
+  last4 text
+  color text not null
+  version integer not null
+  created_at timestamp with time zone not null
+  updated_at timestamp with time zone not null
+
 [payments]
   id uuid not null PK
   account_id uuid not null
@@ -578,6 +591,7 @@
   vehicle_renewal_type text
   space_id uuid FK
   built_in_space text
+  payment_method_id uuid FK
 
 [vehicles]
   id uuid not null PK
@@ -594,6 +608,7 @@
 accounts: CHECK (((display_name IS NULL) OR ((length(btrim(display_name)) >= 1) AND (length(btrim(display_name)) <= 120))))
 accounts: CHECK (((email = btrim(email)) AND ((length(email) >= 1) AND (length(email) <= 254))))
 accounts: CHECK (((google_sub IS NULL) OR (length(btrim(google_sub)) > 0)))
+accounts: CHECK ((locale = ANY (ARRAY['en'::text, 'th'::text])))
 accounts: CHECK (((ocr_consent_version IS NULL) OR ((length(btrim(ocr_consent_version)) >= 1) AND (length(btrim(ocr_consent_version)) <= 64))))
 accounts: CHECK (((password_hash IS NULL) OR (password_hash ~~ 'scrypt$%'::text)))
 accounts: PRIMARY KEY (id)
@@ -865,6 +880,15 @@ notifications: PRIMARY KEY (id)
 notifications: FOREIGN KEY (account_id, subscription_id) REFERENCES subscriptions(account_id, id) ON DELETE CASCADE
 notifications: CHECK (((length(btrim(title)) >= 1) AND (length(btrim(title)) <= 160)))
 oauth_states: PRIMARY KEY (digest)
+payment_methods: FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+payment_methods: UNIQUE (account_id, id)
+payment_methods: CHECK ((color = ANY (ARRAY['obsidian'::text, 'forest'::text, 'lime'::text, 'ocean'::text, 'violet'::text, 'coral'::text, 'sand'::text, 'slate'::text])))
+payment_methods: CHECK (((issuer IS NULL) OR ((issuer = btrim(issuer)) AND ((length(issuer) >= 1) AND (length(issuer) <= 40)) AND (length(regexp_replace(issuer, '[^0-9๐-๙０-９]'::text, ''::text, 'g'::text)) <= 4))))
+payment_methods: CHECK ((kind = ANY (ARRAY['card'::text, 'bank'::text, 'wallet'::text, 'cash'::text, 'other'::text])))
+payment_methods: CHECK (((label = btrim(label)) AND ((length(label) >= 1) AND (length(label) <= 40)) AND (length(regexp_replace(label, '[^0-9๐-๙０-９]'::text, ''::text, 'g'::text)) <= 4)))
+payment_methods: CHECK (((last4 IS NULL) OR (last4 ~ '^[0-9]{4}$'::text)))
+payment_methods: PRIMARY KEY (id)
+payment_methods: CHECK ((version > 0))
 payments: UNIQUE (account_id, id)
 payments: FOREIGN KEY (account_id, subscription_id) REFERENCES subscriptions(account_id, id) ON DELETE CASCADE
 payments: CHECK (((amount_in_minor_units >= 1) AND (amount_in_minor_units <= '9999999900'::bigint)))
@@ -959,6 +983,7 @@ subscriptions: CHECK ((((cycle = 'installments'::text) AND ((installments_total 
 subscriptions: CHECK (((logo IS NULL) OR ((length(logo) <= 260) AND ((logo ~ '^si:[a-z0-9][a-z0-9_-]{0,63}$'::text) OR (logo ~ '^domain:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'::text)))))
 subscriptions: CHECK (((length(btrim(name)) > 0) AND (length(name) <= 120)))
 subscriptions: CHECK ((num_nonnulls(vehicle_id, space_id, built_in_space) <= 1))
+subscriptions: FOREIGN KEY (account_id, payment_method_id) REFERENCES payment_methods(account_id, id) ON DELETE SET NULL (payment_method_id)
 subscriptions: PRIMARY KEY (id)
 subscriptions: FOREIGN KEY (account_id, source_candidate_id) REFERENCES subscription_candidates(account_id, id) ON DELETE SET NULL (source_candidate_id)
 subscriptions: FOREIGN KEY (account_id, space_id) REFERENCES bill_spaces(account_id, id)
@@ -1045,6 +1070,9 @@ CREATE UNIQUE INDEX logo_cache_pkey ON public.logo_cache USING btree (domain)
 CREATE UNIQUE INDEX notifications_dedupe_unique ON public.notifications USING btree (account_id, dedupe_key)
 CREATE UNIQUE INDEX notifications_pkey ON public.notifications USING btree (id)
 CREATE UNIQUE INDEX oauth_states_pkey ON public.oauth_states USING btree (digest)
+CREATE UNIQUE INDEX payment_methods_account_id_id_key ON public.payment_methods USING btree (account_id, id)
+CREATE UNIQUE INDEX payment_methods_label_unique ON public.payment_methods USING btree (account_id, lower(label), COALESCE(last4, ''::text))
+CREATE UNIQUE INDEX payment_methods_pkey ON public.payment_methods USING btree (id)
 CREATE UNIQUE INDEX payments_account_id_id_key ON public.payments USING btree (account_id, id)
 CREATE UNIQUE INDEX payments_evidence_unique ON public.payments USING btree (account_id, subscription_id, evidence_key) WHERE (evidence_key IS NOT NULL)
 CREATE UNIQUE INDEX payments_idempotency_unique ON public.payments USING btree (account_id, subscription_id, idempotency_key) WHERE (idempotency_key IS NOT NULL)

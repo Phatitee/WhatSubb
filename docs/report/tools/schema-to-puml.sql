@@ -8,7 +8,7 @@ CREATE TEMP TABLE grp (g text, tab text, ord int);
 INSERT INTO grp VALUES
   ('bills','accounts',1),('bills','subscriptions',2),('bills','subscription_custom_dates',3),
   ('bills','payments',4),('bills','vehicles',5),('bills','bill_spaces',6),
-  ('bills','reminder_offsets',7),('bills','reminder_jobs',8),
+  ('bills','reminder_offsets',7),('bills','reminder_jobs',8),('bills','payment_methods',9),
   ('splits','accounts',1),('splits','subscriptions',2),('splits','promptpay_profiles',3),
   ('splits','bill_splits',4),('splits','bill_split_members',5),('splits','bill_collections',6),
   ('splits','bill_collection_shares',7),

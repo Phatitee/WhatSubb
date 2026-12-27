@@ -112,7 +112,9 @@ All routes below are under `/api/v1`. Requests that change data must send an `Or
 
 To let invited testers use Gmail sync from a separate Google Cloud project in Testing, follow [Gmail sync for invited testers](docs/gmail-testing-setup.md). When a setting is missing or invalid, Gmail stays off, the rest of the app keeps working, and the API logs the setting names (never values) at start-up.
 
-Gmail sync reads 90 days of mail first and can be extended to 12 months. Only successful payments become Pending Review cards. Nothing becomes an active subscription until the user confirms it, and email bodies, receipt images and tokens are never logged.
+Connecting or reconnecting a mailbox leaves Gmail idle. In **Account → Bill import** or **Add a bill → Find in Gmail**, choose the last 90 days or 12 months and press **Search Gmail**. After a successful search, **New mail only** uses the previous checkpoint. A worker can resume a search the user started. Only successful payments become Pending Review cards. Nothing becomes an active subscription until the user confirms it, and email bodies, receipt images and tokens are never logged.
+
+During rollout, update the API before the web app. The new API accepts earlier connection requests and waits for an explicit search. The new web app stops before opening Google if the server lacks manual search support.
 
 Receipt controls remain visible on Render. Actions with missing storage, OCR, or forwarding settings return HTTP 503 with a setup message. An attachment can be uploaded to a configured bucket while OCR and email forwarding are still being set up. See [.env.example](.env.example) and the [receipt OCR architecture](outputs/archive/whatsubb-phase-4-architecture.md).
 

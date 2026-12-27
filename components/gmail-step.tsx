@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowsClockwiseIcon, EnvelopeSimpleIcon } from "@phosphor-icons/react";
 import { announceReviewChange, reviewApi, type EmailAccount, type EmailSyncJob } from "../lib/review-api";
-import { gmailAccessEndedText, gmailTestingNote } from "../lib/gmail-connect";
+import { gmailOutcomeMessage, type GmailConnectOutcome, gmailAccessEndedText, gmailTestingNote } from "../lib/gmail-connect";
 import { pickCatalog, type Locale } from "../lib/i18n";
 import { receiptsCatalog } from "../lib/i18n/messages/receipts";
 import { billsCatalog } from "../lib/i18n/messages/bills";
@@ -50,10 +50,12 @@ function gmailStepError(err: unknown, fallback: string, locale: Locale): string 
  * an action here; results only ever wait in Pending Review for confirmation.
  */
 export function GmailStep({
+  returned,
   onOpenReview,
   onScan,
   onManual,
 }: {
+  returned?: { outcome: GmailConnectOutcome; range: Range };
   onOpenReview: () => void;
   onScan: () => void;
   onManual: () => void;
@@ -68,7 +70,7 @@ export function GmailStep({
   const [testing, setTesting] = useState(false);
   const [accounts, setAccounts] = useState<EmailAccount[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
-  const [range, setRange] = useState<Range>(90);
+  const [range, setRange] = useState<Range | 0>(returned?.range ?? 90);
   const [busy, setBusy] = useState<"connect" | "search" | null>(null);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
@@ -126,7 +128,7 @@ export function GmailStep({
     setBusy("connect");
     setError("");
     try {
-      const { authorizationUrl } = await reviewApi.connectGmail(range);
+      const { authorizationUrl } = await reviewApi.connectGmail(range || 90, true);
       window.location.assign(authorizationUrl);
     } catch (err) {
       setError(gmailStepError(err, t.connectFailed, locale));
@@ -139,7 +141,7 @@ export function GmailStep({
     setBusy("search");
     setError("");
     try {
-      await reviewApi.sync(selected.id, range);
+      await reviewApi.sync(selected.id, range || undefined);
       setStarted(true);
       announceReviewChange();
       await load();
@@ -186,6 +188,7 @@ export function GmailStep({
   }
 
   const latest = selected?.latestJob ?? null;
+  const outcome = returned && !started ? gmailOutcomeMessage(returned.outcome, testing, locale) : null;
   const rangeSelect = (
     <label className="pulse-field" htmlFor={`${fieldId}-range`}>
       <span>{t.searchRange}</span>
@@ -196,6 +199,7 @@ export function GmailStep({
         disabled={running || busy !== null}
         onChange={(e) => setRange(Number(e.target.value) as Range)}
       >
+        {selected && selected.syncedRangeDays > 0 && <option value={0}>{t.onlyNew}</option>}
         <option value={90}>{t.range90Option}</option>
         <option value={365}>{t.range365Option}</option>
       </select>
@@ -209,6 +213,7 @@ export function GmailStep({
           {error}
         </p>
       )}
+      {outcome && <p role={outcome.tone === "alert" ? "alert" : "status"} className={`pulse-banner pulse-banner-${outcome.tone}`}>{outcome.text}</p>}
       <p className="pulse-section-sub">{t.description}</p>
 
       {connected.length === 0 ? (
@@ -241,7 +246,7 @@ export function GmailStep({
                 className="pulse-select"
                 value={selectedId}
                 disabled={running || busy !== null}
-                onChange={(e) => setSelectedId(e.target.value)}
+                onChange={(e) => { setSelectedId(e.target.value); setRange(90); setStarted(false); }}
               >
                 {connected.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -253,6 +258,7 @@ export function GmailStep({
           ) : (
             <p className="pulse-scan-panel-title">{connected[0].address}</p>
           )}
+          {!outcome && <strong>{t.connectedLabel}</strong>}
           {rangeSelect}
           {latest && (
             <p className="pulse-section-sub" aria-live="polite">

@@ -54,6 +54,9 @@ async function installReviewApi(page: Page, options: { pending?: number; ready?:
     card("40000000-0000-4000-8000-000000000001", "StreamBox", 14900, ready),
     card("40000000-0000-4000-8000-000000000002", "MusicHub", 12900, ready),
     card("40000000-0000-4000-8000-000000000003", "NewsDaily", 5900, { missingFields: ["renewalDate"], renewalDate: null, bulkBlockers: ["missing_fields"] }),
+    ...Array.from({ length: Math.max(0, (options.pending ?? 3) - 3) }, (_, index) =>
+      card("40000000-0000-4000-8000-" + String(index + 4).padStart(12, "0"), "Service " + index, 9900, index ? ready : {}),
+    ),
   ].slice(0, options.pending ?? 3);
   const bulkRequests: { id: string; version: number }[][] = [];
   const bills: Record<string, unknown>[] = [];
@@ -315,4 +318,34 @@ test.describe("Notification Center and Pending Review", () => {
     await expect(center.getByText("Linked the evidence to StreamBox.", { exact: false })).toBeVisible();
     expect(links[1]).toEqual({ subscriptionId: target, vehicleId: civic.id, vehicleRenewalType: "annual_tax", moveBill: true });
   });
+});
+
+test("TRK-08 select ready skips both blocked cards and still requires a summary", async ({ page }) => {
+  const api = await installReviewApi(page, { pending: 10, ready: true });
+  await page.goto("/app/?action=review");
+  const center = page.getByRole("dialog", { name: "Notification Center" });
+  const select = center.getByRole("button", { name: "Select ready (8)" });
+  await select.click();
+  await expect(center.getByRole("checkbox", { checked: true })).toHaveCount(8);
+  await center.getByRole("button", { name: "Clear selection" }).click();
+  await expect(center.getByRole("checkbox", { checked: true })).toHaveCount(0);
+  await select.click();
+  await center.getByRole("button", { name: "Confirm selected (8)" }).click();
+  await expect(center.getByRole("heading", { name: "Confirm 8 subscriptions?" })).toBeFocused();
+  expect(api.bulkRequests).toHaveLength(0);
+  await center.getByRole("button", { name: "Confirm 8 subscriptions" }).click();
+  await expect(center.getByRole("status").filter({ hasText: "Confirmed 1 subscription." })).toBeVisible();
+  await expect(center.locator(".pulse-center-status")).toBeFocused();
+  expect(api.bulkRequests[0].map(item => item.id)).toEqual(api.pending.filter(item => !item.bulkBlockers.length).map(item => item.id));
+});
+
+test("TRK-08 select ready respects the 50 card limit without locking checked cards", async ({ page }) => {
+  await installReviewApi(page, { pending: 54, ready: true });
+  await page.goto("/app/?action=review");
+  await page.getByRole("button", { name: "Select first 50 ready" }).click();
+  const boxes = page.getByRole("checkbox");
+  await expect(page.getByRole("checkbox", { checked: true })).toHaveCount(50);
+  await expect(boxes.last()).toBeDisabled();
+  await boxes.first().uncheck();
+  await expect(boxes.last()).toBeEnabled();
 });

@@ -1,0 +1,29 @@
+@startuml seq-uc20
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+U -> W : เปิดเว็บไซต์
+W -> W : ใช้ภาษาที่เคยบันทึกไว้ในเบราว์เซอร์\nหากไม่มีใช้ภาษาของเบราว์เซอร์ หรืออังกฤษ
+U -> W : กดเลือก ไทย หรือ English
+W -> W : เปลี่ยนข้อความทันที\nและบันทึกในเบราว์เซอร์
+W --> U : แสดงภาษาใหม่ ข้อมูลที่กรอกไว้ยังอยู่
+alt เข้าสู่ระบบแล้ว
+  W -> A : PATCH /me (locale)
+  alt ค่าเป็น th หรือ en
+    A -> D : บันทึก accounts.locale
+    A --> W : 200
+  else ค่าอื่น
+    A --> W : 400
+  end
+else ยังไม่เข้าสู่ระบบ
+  W -> W : จำว่าเลือกภาษาไว้\nแล้วบันทึกกับบัญชีหลังเข้าสู่ระบบ
+end
+== เข้าสู่ระบบจากอุปกรณ์อื่น ==
+W -> A : GET /me
+A -> D : อ่านภาษาของบัญชี
+A --> W : 200 พร้อม locale
+W --> U : แสดงภาษาของบัญชี
+@enduml

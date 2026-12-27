@@ -15,6 +15,7 @@ import { TokenCipher } from "../cipher";
 import { API_OPTIONS, type ApiOptions, transaction } from "../shared";
 import { runSplitPass } from "../splits/split-core";
 import {
+  GMAIL_RULES_VERSION,
   bulkConfirmOne,
   confirmCandidate,
   dismissCandidate,
@@ -31,6 +32,7 @@ import {
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  reconcileLegacyGmailCandidates,
   refreshNotifications,
   reviewSummary,
   revokeIgnoreRule,
@@ -87,7 +89,9 @@ export interface EmailSyncJobView {
   finishedAt: string | null;
 }
 
-const SEARCH_TERMS = '(receipt OR invoice OR payment OR subscription OR renewal OR renews OR "order" OR ใบเสร็จ OR ชำระ)';
+export const GMAIL_SEARCH_TERMS =
+  '(receipt OR invoice OR payment OR subscription OR membership OR renewal OR renews OR "auto-renew" OR billing OR statement OR ใบเสร็จ OR ใบแจ้งค่าบริการ OR ค่าบริการ OR ชำระ OR ต่ออายุ OR รายเดือน OR รายปี OR ค่าสมาชิก)';
+const SEARCH_TERMS = GMAIL_SEARCH_TERMS;
 const JOB_LEASE_MS = 5 * 60 * 1000;
 
 function digest(value: string): string {
@@ -141,15 +145,31 @@ export class DiscoveryService {
   // Review queue
   // -------------------------------------------------------------------------
 
-  summary(accountId: string) {
+  private async ensureLegacyReconciled(accountId: string): Promise<void> {
+    const legacy = await this.pool.query(
+      `SELECT 1 FROM subscription_candidates
+       WHERE account_id = $1 AND state = 'pending' AND kind = 'new' AND rules_version < $2
+       LIMIT 1`,
+      [accountId, GMAIL_RULES_VERSION],
+    );
+    if (legacy.rowCount) {
+      await transaction(this.pool, (db) => reconcileLegacyGmailCandidates(db, accountId, this.now()));
+    }
+  }
+
+  async summary(accountId: string) {
+    await this.ensureLegacyReconciled(accountId);
     return reviewSummary(this.pool, accountId);
   }
 
-  list(accountId: string, state: unknown) {
-    return listCandidates(this.pool, accountId, assertCandidateState(state));
+  async list(accountId: string, state: unknown) {
+    const valid = assertCandidateState(state);
+    if (valid === "pending") await this.ensureLegacyReconciled(accountId);
+    return listCandidates(this.pool, accountId, valid);
   }
 
-  get(accountId: string, candidateId: string) {
+  async get(accountId: string, candidateId: string) {
+    await this.ensureLegacyReconciled(accountId);
     return getCandidate(this.pool, accountId, candidateId);
   }
 
@@ -224,6 +244,7 @@ export class DiscoveryService {
   }
 
   async notifications(accountId: string) {
+    await this.ensureLegacyReconciled(accountId);
     await runSplitPass(this.pool, this.now(), accountId);
     await refreshNotifications(this.pool, accountId, this.now());
     return listNotifications(this.pool, accountId);
@@ -263,20 +284,21 @@ export class DiscoveryService {
     return new URL(this.options.origin).origin + "/api/v1/email-accounts/gmail/callback";
   }
 
-  async startGmailConnect(accountId: string, rangeDays: unknown): Promise<{ authorizationUrl: string }> {
+  async startGmailConnect(accountId: string, rangeDays: unknown, fromAdd = false) {
     const { client } = this.requireGmail();
     const range = rangeDays === 365 ? 365 : 90;
-    const state = randomBytes(32).toString("base64url");
+    // Keep the return destination fixed and bind it to the existing single-use state.
+    const state = `${fromAdd ? "add" : "account"}.${range}.${randomBytes(32).toString("base64url")}`;
     const now = this.now();
     await this.pool.query("DELETE FROM email_oauth_states WHERE expires_at < $1", [now]);
     await this.pool.query(
       "INSERT INTO email_oauth_states (digest, account_id, range_days, expires_at) VALUES ($1,$2,$3,$4)",
       [digest(state), accountId, range, new Date(now.getTime() + 10 * 60 * 1000)],
     );
-    return { authorizationUrl: client.authorizationUrl({ state, redirectUri: this.redirectUri() }) };
+    return { manualSearch: true, authorizationUrl: client.authorizationUrl({ state, redirectUri: this.redirectUri() }) };
   }
 
-  /** Completes the OAuth flow for the signed-in owner who started it, then starts the sync. */
+  /** Completes the OAuth flow for the signed-in owner who started it, without scheduling a search. */
   async completeGmailConnect(accountId: string, state: string, code: string): Promise<string> {
     const { client, cipher } = this.requireGmail();
     const now = this.now();
@@ -290,20 +312,26 @@ export class DiscoveryService {
     const sealed = cipher.seal(tokens.refreshToken);
     const emailAccountId = await transaction(this.pool, async (db) => {
       const res = await db.query<{ id: string }>(
-        `INSERT INTO email_accounts (account_id, provider, address_hash, address_masked, token_ciphertext, scope, status, connected_at)
-         VALUES ($1,'gmail',$2,$3,$4,$5,'connected',$6)
+        `INSERT INTO email_accounts (account_id, provider, address_hash, address_masked, token_ciphertext, scope, status, rules_version, connected_at)
+         VALUES ($1,'gmail',$2,$3,$4,$5,'connected',$6,$7)
          ON CONFLICT (account_id, provider, address_hash) DO UPDATE
            SET token_ciphertext = EXCLUDED.token_ciphertext, scope = EXCLUDED.scope, status = 'connected',
                status_reason = NULL, connected_at = EXCLUDED.connected_at, disconnected_at = NULL,
                -- Mail that arrived while access was off is found by a full search again;
                -- evidence already stored is not duplicated.
-               synced_range_days = 0, history_checkpoint = NULL
+               synced_range_days = 0, history_checkpoint = NULL, last_synced_at = NULL, rules_version = EXCLUDED.rules_version
          RETURNING id`,
-        [accountId, digest(address), maskAccount(address) ?? "Gmail", sealed, tokens.scope, now],
+        [accountId, digest(address), maskAccount(address) ?? "Gmail", sealed, tokens.scope, GMAIL_RULES_VERSION, now],
+      );
+      // A worker recovering queued or leased work must never use the new grant.
+      await db.query(
+        `UPDATE email_sync_jobs SET state = 'failed', error_code = 'reconnected',
+                finished_at = $3, lease_until = NULL
+         WHERE account_id = $1 AND email_account_id = $2 AND state IN ('queued','running')`,
+        [accountId, res.rows[0].id, now],
       );
       return res.rows[0].id;
     });
-    await this.startSync(accountId, emailAccountId, stateRow.rows[0].range_days);
     return emailAccountId;
   }
 
@@ -333,7 +361,8 @@ export class DiscoveryService {
         syncedRangeDays: row.synced_range_days,
         lastSyncedAt: row.last_synced_at ? row.last_synced_at.toISOString() : null,
         connectedAt: row.connected_at.toISOString(),
-        latestJob: jobs[0] ?? null,
+        latestJob: jobs[0] && jobs[0].errorCode !== "reconnected" && new Date(jobs[0].createdAt) >= row.connected_at
+          ? jobs[0] : null,
       });
     }
     return views;
@@ -374,7 +403,7 @@ export class DiscoveryService {
     }));
   }
 
-  /** Queues a sync. 90 days on first connect; 365 extends the search for annual plans. */
+  /** Queues a sync. An omitted range checks new mail. Explicit ranges search the requested window. */
   async startSync(accountId: string, emailAccountId: string, rangeDays?: unknown): Promise<EmailSyncJobView> {
     this.requireGmail();
     if (rangeDays !== undefined && rangeDays !== null && rangeDays !== 90 && rangeDays !== 365) {
@@ -396,13 +425,15 @@ export class DiscoveryService {
       if (open.rowCount) return open.rows[0].id;
       const synced = acct.rows[0].synced_range_days;
       const requested = typeof rangeDays === "number" ? rangeDays : synced || 90;
-      const mode = synced === 0 ? "initial" : requested > synced ? "extend" : "incremental";
+      const mode = synced === 0 ? "initial" : requested > synced ? "extend" : rangeDays == null ? "incremental" : "initial";
       const range = mode === "incremental" ? synced : requested;
       // Resume from the last successful page of an interrupted run of the same kind.
       const resume = await db.query<{ page_token: string | null }>(
         `SELECT page_token FROM email_sync_jobs
          WHERE account_id = $1 AND email_account_id = $2 AND state = 'failed' AND mode = $3 AND range_days = $4
            AND error_code = 'sync_interrupted'
+           AND created_at >= (SELECT connected_at FROM email_accounts WHERE id = $2)
+           AND seq = (SELECT max(seq) FROM email_sync_jobs WHERE email_account_id = $2)
          ORDER BY seq DESC LIMIT 1`,
         [accountId, emailAccountId, mode, range],
       );
@@ -473,15 +504,27 @@ export class DiscoveryService {
     );
     if (!claimed.rowCount) return;
     const job = claimed.rows[0];
-    const acct = await this.pool.query<{ token_ciphertext: string | null; status: string; history_checkpoint: string | null; last_synced_at: Date | null }>(
-      "SELECT token_ciphertext, status, history_checkpoint, last_synced_at FROM email_accounts WHERE account_id = $1 AND id = $2",
-      [job.account_id, job.email_account_id],
+    const acct = await this.pool.query<{
+      token_ciphertext: string | null;
+      status: string;
+      history_checkpoint: string | null;
+      last_synced_at: Date | null;
+      synced_range_days: number;
+      rules_version: number;
+    }>(
+      `SELECT token_ciphertext, status, history_checkpoint, last_synced_at, synced_range_days, rules_version
+       FROM email_accounts
+       WHERE account_id = $1 AND id = $2 AND EXISTS (
+         SELECT 1 FROM email_sync_jobs WHERE id = $3 AND state = 'running'
+       )`,
+      [job.account_id, job.email_account_id, jobId],
     );
+    if (!acct.rowCount) return;
     const account = acct.rows[0];
     const fail = async (code: string, message: string) => {
       await this.pool.query(
         `UPDATE email_sync_jobs SET state = 'failed', error_code = $2, error_message = $3, finished_at = $4, lease_until = NULL
-         WHERE id = $1`,
+         WHERE id = $1 AND state = 'running'`,
         [jobId, code, message, this.now()],
       );
       this.logger({ event: "gmail_sync_failed", jobId, accountHash: hashIdentifier(job.account_id), errorCode: code });
@@ -496,7 +539,7 @@ export class DiscoveryService {
     } catch {
       // The stored grant can't be opened, for example after EMAIL_TOKEN_ENCRYPTION_KEY changed.
       // Show Reconnect instead of a connected mailbox whose every sync fails.
-      await this.markAccessEnded(job.account_id, job.email_account_id);
+      await this.markAccessEnded(job.account_id, job.email_account_id, jobId);
       await fail("token_unreadable", "Reconnect Gmail to keep syncing.");
       return;
     }
@@ -529,6 +572,7 @@ export class DiscoveryService {
               renewalDate: item.renewalDate,
               trialEndDate: item.trialEndDate,
               invoiceRef: item.invoiceRef,
+              recurringSignal: item.recurringSignal,
             }, this.now());
             if (outcome.result === "candidate_created") created += 1;
             if (outcome.result === "renewal_recorded" || outcome.result === "price_change") matched += 1;
@@ -541,15 +585,16 @@ export class DiscoveryService {
       await this.pool.query(
         `UPDATE email_sync_jobs SET page_token = $2, messages_scanned = $3, candidates_created = $4,
                 payments_matched = $5, lease_until = $6
-         WHERE id = $1`,
+         WHERE id = $1 AND state = 'running'`,
         [jobId, pageToken, scanned, created, matched, new Date(this.now().getTime() + JOB_LEASE_MS)],
       );
     };
 
     try {
       const startHistory = await client.currentHistoryId(token);
+      const needsRulesRescan = account.rules_version < GMAIL_RULES_VERSION;
       let usedHistory = false;
-      if (job.mode === "incremental" && account.history_checkpoint) {
+      if (job.mode === "incremental" && account.history_checkpoint && !needsRulesRescan) {
         try {
           let pageToken: string | null = job.page_token;
           do {
@@ -564,9 +609,11 @@ export class DiscoveryService {
         }
       }
       if (!usedHistory) {
-        const sinceDays = job.mode === "incremental" && account.last_synced_at
-          ? Math.max(1, Math.ceil((now.getTime() - account.last_synced_at.getTime()) / 86_400_000) + 1)
-          : job.range_days;
+        const sinceDays = needsRulesRescan
+          ? Math.max(job.range_days, account.synced_range_days || 90)
+          : job.mode === "incremental" && account.last_synced_at
+            ? Math.max(1, Math.ceil((now.getTime() - account.last_synced_at.getTime()) / 86_400_000) + 1)
+            : job.range_days;
         const query = `after:${dateDaysBefore(now, sinceDays)} ${SEARCH_TERMS}`;
         let pageToken: string | null = job.page_token;
         do {
@@ -578,17 +625,23 @@ export class DiscoveryService {
       }
       const finished = this.now();
       await transaction(this.pool, async (db) => {
-        await db.query(
+        // Lock in the same order as reconnect before publishing this job's checkpoint.
+        await db.query("SELECT id FROM email_accounts WHERE id = $1 FOR UPDATE", [job.email_account_id]);
+        const completed = await db.query(
           `UPDATE email_sync_jobs SET state = 'succeeded', page_token = NULL, finished_at = $2, lease_until = NULL,
                   messages_scanned = $3, candidates_created = $4, payments_matched = $5
-           WHERE id = $1`,
+           WHERE id = $1 AND state = 'running'`,
           [jobId, finished, scanned, created, matched],
         );
+        if (!completed.rowCount) return;
+        if (needsRulesRescan) {
+          await reconcileLegacyGmailCandidates(db, job.account_id, finished);
+        }
         await db.query(
           `UPDATE email_accounts SET history_checkpoint = $3, last_synced_at = $4,
-                  synced_range_days = GREATEST(synced_range_days, $5)
+                  synced_range_days = GREATEST(synced_range_days, $5), rules_version = $6
            WHERE account_id = $1 AND id = $2`,
-          [job.account_id, job.email_account_id, startHistory, finished, job.range_days],
+          [job.account_id, job.email_account_id, startHistory, finished, job.range_days, GMAIL_RULES_VERSION],
         );
         if (created > 0) {
           const locale = await accountLocale(db, job.account_id);
@@ -609,7 +662,7 @@ export class DiscoveryService {
     } catch (error) {
       const locale = await accountLocale(this.pool, job.account_id).catch(() => "en" as const);
       if (error instanceof GmailAuthError) {
-        await this.markAccessEnded(job.account_id, job.email_account_id);
+        await this.markAccessEnded(job.account_id, job.email_account_id, jobId);
         await fail(
           "access_revoked",
           locale === "th"
@@ -650,12 +703,13 @@ export class DiscoveryService {
    * (seven days for an app in Testing), was removed in the Google Account, or the password
    * changed, so the reason names none of them.
    */
-  private async markAccessEnded(accountId: string, emailAccountId: string): Promise<void> {
+  private async markAccessEnded(accountId: string, emailAccountId: string, jobId: string): Promise<void> {
     await this.pool.query(
       `UPDATE email_accounts SET status = 'revoked', token_ciphertext = NULL, history_checkpoint = NULL,
               status_reason = 'Gmail access has ended.'
-       WHERE account_id = $1 AND id = $2`,
-      [accountId, emailAccountId],
+       WHERE account_id = $1 AND id = $2
+         AND EXISTS (SELECT 1 FROM email_sync_jobs WHERE id = $3 AND state = 'running')`,
+      [accountId, emailAccountId, jobId],
     );
   }
 

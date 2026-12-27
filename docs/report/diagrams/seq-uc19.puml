@@ -1,0 +1,34 @@
+@startuml seq-uc19
+!include style.iuml
+autonumber
+actor "ผู้ใช้" as U
+boundary "เว็บแอป\n(Next.js)" as W
+control "API\n(NestJS)" as A
+database "PostgreSQL" as D
+U -> W : เปิดส่วนวิธีชำระเงินในหน้าบัญชี
+W -> A : GET /payment-methods
+A -> D : อ่านวิธีชำระของบัญชี
+A --> W : 200 รายการวิธีชำระ
+U -> W : กรอกประเภท ชื่อเรียก ผู้ให้บริการ\nเลข 4 ตัวท้าย และสี
+W -> W : ตรวจว่าไม่มีเลขบัตรเต็ม\nวันหมดอายุ หรือ CVV
+W -> A : POST /payment-methods
+A -> A : ตรวจข้อมูลอีกครั้ง
+alt ข้อมูลถูกต้อง
+  A -> D : บันทึกวิธีชำระ
+  A --> W : 201
+else มีเลขเกิน 4 หลัก วันหมดอายุ หรือ CVV
+  A --> W : 400 payment_secret_not_accepted
+else ชื่อและเลขท้ายซ้ำกับรายการเดิม
+  A --> W : 409 payment_method_taken
+end
+opt แก้ไขวิธีชำระ
+  W -> A : PATCH /payment-methods/:id (If-Match)
+  A --> W : 200 หรือ 412 เมื่อถูกแก้จากอุปกรณ์อื่น
+end
+opt ลบวิธีชำระ
+  U -> W : กด ลบ และยืนยัน
+  W -> A : DELETE /payment-methods/:id (If-Match)
+  A -> D : ล้างวิธีชำระของบิลที่ใช้อยู่\nแล้วลบวิธีชำระ
+  A --> W : 200 จำนวนบิลที่ไม่ระบุวิธีชำระแล้ว
+end
+@enduml
